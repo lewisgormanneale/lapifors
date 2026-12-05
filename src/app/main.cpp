@@ -30,7 +30,8 @@ constexpr Command kCommands[] = {
     {"import", "Import game data from a disc image or install folder", lapifors::run_import},
     {"pkg", "Inspect Unreal packages (.u, .unr, .utx, ...)", lapifors::run_pkg},
     {"tex", "List, check and export textures", lapifors::run_tex},
-    {"mesh", "List, check and export static meshes", lapifors::run_mesh},
+    {"mesh", "List, check and export static and skeletal meshes", lapifors::run_mesh},
+    {"anim", "List skeletal animations", lapifors::run_anim},
     {"sound", "List, check and export sounds", lapifors::run_sound},
 #ifdef LAPIFORS_HAVE_VIEWER
     {"view", "Browse a package's textures in a window", lapifors::run_view},
