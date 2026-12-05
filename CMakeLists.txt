@@ -42,12 +42,14 @@ add_library(lapifors_core STATIC
     src/import/iso9660.cpp
     src/import/zip_reader.cpp
     src/import/importer.cpp
-    src/platform/paths.cpp)
+    src/platform/paths.cpp
+    src/unreal/archive.cpp
+    src/unreal/package.cpp)
 target_include_directories(lapifors_core PUBLIC src)
 target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_warnings)
 
-add_executable(lapifors src/app/main.cpp)
-target_include_directories(lapifors PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+add_executable(lapifors src/app/main.cpp src/app/import_command.cpp src/app/pkg_command.cpp)
+target_include_directories(lapifors PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated src)
 target_link_libraries(lapifors PRIVATE lapifors_core lapifors_warnings)
 
 include(CTest)
