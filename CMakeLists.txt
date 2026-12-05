@@ -81,6 +81,7 @@ add_library(lapifors_core STATIC
     src/unreal/static_mesh.cpp
     src/unreal/terrain.cpp
     src/unreal/texture.cpp
+    src/vm/decompile.cpp
     src/vm/interpreter.cpp
     src/vm/names.cpp
     src/vm/natives_core.cpp

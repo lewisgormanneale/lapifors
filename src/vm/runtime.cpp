@@ -273,6 +273,7 @@ struct Runtime::Impl {
         f->function_flags = data.flags;
         f->native_index = data.native;
         f->operator_precedence = data.operator_precedence;
+        if (data.friendly_name >= 0) f->friendly_name = pkg.name(data.friendly_name);
         f->owner = cls;
         f->state = state;
         link_children(pkg, data.children, *f, cls, state);
@@ -512,13 +513,28 @@ struct Runtime::Impl {
         if (!c) {
             c = std::make_unique<Class>();
             c->name = name;
-            c->path = "Core." + name_text(name);
-            c->package_name = intern("Core");
-            c->super_class = find_loaded("core.object");
-            c->super = c->super_class;
+            // Engine-only subclasses of script classes keep their parent's properties.
+            static const std::map<std::string, std::pair<const char*, const char*>> parents = {
+                {"viewport", {"Engine", "Player"}}, {"client", {"Engine", "Object"}}};
+            Class* super = nullptr;
+            std::string package = "Core";
+            if (auto it = parents.find(to_lower(name_text(name))); it != parents.end()) {
+                package = it->second.first;
+                super = rt.find_class(package, it->second.second);
+            }
+            if (!super) super = find_loaded("core.object");
+            c->path = package + "." + name_text(name);
+            c->package_name = intern(package);
+            c->super_class = super;
+            c->super = super;
+            if (super) {
+                c->properties = super->properties;
+                c->num_slots = super->num_slots;
+            }
             c->class_object = new_object(nullptr, nullptr, name, false);
             c->class_object->as_class = c.get();
             classes_by_name.emplace(to_lower(name_text(name)), c.get());
+            classes_by_name.emplace(to_lower(c->path), c.get());
         }
         return c->class_object;
     }
@@ -578,6 +594,8 @@ Class* Runtime::find_class(std::string_view qualified) {
     auto it = impl_->classes_by_name.find(to_lower(qualified));
     return it == impl_->classes_by_name.end() ? nullptr : it->second;
 }
+
+Class* Runtime::intrinsic_class(std::string_view name) { return impl_->intrinsic_class(intern(name))->as_class; }
 
 Object* Runtime::new_object(Class* cls, Object* outer, NameId name) { return impl_->new_object(cls, outer, name); }
 

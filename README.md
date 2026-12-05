@@ -111,7 +111,16 @@ now it can call individual functions:
 ```sh
 ./build/lapifors vm path/to/system --link-all
 ./build/lapifors vm path/to/system --call Engine.GameInfo.ParseOption "?Name=Harry?Team=1" Name
-./build/lapifors vm path/to/system --map path/to/maps/HP_Preamble.unr --seconds 10
+./build/lapifors vm path/to/system --map path/to/maps/HP_Preamble.unr --seconds 10 --dump MovieTrigger
+```
+
+Most of the game's packages ship without their script source, so `--decompile`
+prints compiled script as readable text: a whole package, a class, or one
+function or state.
+
+```sh
+./build/lapifors vm path/to/system --decompile HGame.HPPageFrontend
+./build/lapifors vm path/to/system --decompile GUI > gui.txt
 ```
 
 ## Sounds
