@@ -34,6 +34,7 @@ constexpr Command kCommands[] = {
     {"anim", "List skeletal animations", lapifors::run_anim},
     {"level", "Read, check and export a map's level geometry", lapifors::run_level},
     {"sound", "List, check and export sounds", lapifors::run_sound},
+    {"script", "Read and check compiled UnrealScript", lapifors::run_script},
 #ifdef LAPIFORS_HAVE_VIEWER
     {"view", "Browse a package's textures in a window", lapifors::run_view},
     {"fly", "Fly through a map in a window", lapifors::run_fly},

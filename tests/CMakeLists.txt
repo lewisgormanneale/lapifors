@@ -51,3 +51,8 @@ if(Python3_Interpreter_FOUND AND LAPIFORS_VIEWER)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_render.py $<TARGET_FILE:lapifors>)
     set_tests_properties(renderer PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME scripts
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_script.py $<TARGET_FILE:lapifors>)
+endif()

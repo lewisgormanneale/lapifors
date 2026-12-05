@@ -94,6 +94,17 @@ Shaders are written in GLSL (`src/render/shaders/`) and compiled to SPIR-V and M
 by `tools/build_shaders.py` (needs `glslangValidator` and `spirv-cross`); the
 generated headers are committed, so building Lapifors does not need either tool.
 
+## Scripts
+
+The game's logic is compiled UnrealScript inside its `.u` packages. `lapifors script`
+reads it all (classes, states, functions with their bytecode, properties, constants,
+enums) and checks that every piece parses exactly.
+
+```sh
+./build/lapifors script path/to/system/HGame.u
+./build/lapifors script --scan path/to/system
+```
+
 ## Sounds
 
 ```sh

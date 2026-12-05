@@ -11,6 +11,7 @@ int run_mesh(std::span<char*> args);
 int run_anim(std::span<char*> args);
 int run_level(std::span<char*> args);
 int run_sound(std::span<char*> args);
+int run_script(std::span<char*> args);
 #ifdef LAPIFORS_HAVE_VIEWER
 int run_view(std::span<char*> args);
 int run_fly(std::span<char*> args);

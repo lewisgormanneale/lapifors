@@ -75,6 +75,7 @@ add_library(lapifors_core STATIC
     src/unreal/package_set.cpp
     src/unreal/properties.cpp
     src/unreal/pose.cpp
+    src/unreal/script.cpp
     src/unreal/skeletal.cpp
     src/unreal/sound.cpp
     src/unreal/static_mesh.cpp
@@ -89,6 +90,7 @@ endif()
 
 add_executable(lapifors src/app/main.cpp src/app/import_command.cpp src/app/pkg_command.cpp src/app/tex_command.cpp src/app/mesh_command.cpp
     src/app/sound_command.cpp
+    src/app/script_command.cpp
     src/app/level_command.cpp)
 target_include_directories(lapifors PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated src)
 target_link_libraries(lapifors PRIVATE lapifors_core lapifors_warnings)
