@@ -105,6 +105,14 @@ enums) and checks that every piece parses exactly.
 ./build/lapifors script --scan path/to/system
 ```
 
+The script runtime (`src/vm`) links those classes and runs their bytecode. For
+now it can call individual functions:
+
+```sh
+./build/lapifors vm path/to/system --link-all
+./build/lapifors vm path/to/system --call Engine.GameInfo.ParseOption "?Name=Harry?Team=1" Name
+```
+
 ## Sounds
 
 ```sh

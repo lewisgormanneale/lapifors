@@ -80,7 +80,11 @@ add_library(lapifors_core STATIC
     src/unreal/sound.cpp
     src/unreal/static_mesh.cpp
     src/unreal/terrain.cpp
-    src/unreal/texture.cpp)
+    src/unreal/texture.cpp
+    src/vm/interpreter.cpp
+    src/vm/names.cpp
+    src/vm/natives_core.cpp
+    src/vm/runtime.cpp)
 target_include_directories(lapifors_core PUBLIC src)
 target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_warnings)
 if(LAPIFORS_HAVE_FFMPEG)
@@ -91,6 +95,7 @@ endif()
 add_executable(lapifors src/app/main.cpp src/app/import_command.cpp src/app/pkg_command.cpp src/app/tex_command.cpp src/app/mesh_command.cpp
     src/app/sound_command.cpp
     src/app/script_command.cpp
+    src/app/vm_command.cpp
     src/app/level_command.cpp)
 target_include_directories(lapifors PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated src)
 target_link_libraries(lapifors PRIVATE lapifors_core lapifors_warnings)

@@ -1,0 +1,196 @@
+#pragma once
+
+// The UnrealScript runtime: classes linked from script packages, objects with
+// their property values, and the interpreter that runs compiled bytecode.
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "unreal/package_set.h"
+#include "unreal/script.h"
+#include "vm/names.h"
+#include "vm/value.h"
+
+namespace lapifors::vm {
+
+struct Class;
+struct Function;
+struct State;
+struct ScriptStructType;
+struct Enum;
+
+enum class PropKind : std::uint8_t {
+    Byte, Int, Bool, Float, Object, Class, Name, String, Struct, Array, Delegate, Map, FixedArray, Pointer
+};
+
+// Property flags (CPF_*) that the VM uses.
+constexpr std::uint32_t kParm = 0x80, kOutParm = 0x100, kReturnParm = 0x400, kOptionalParm = 0x10,
+                        kCoerceParm = 0x800, kSkipParm = 0x200, kConfig = 0x4000, kLocalized = 0x8000;
+// Function flags (FUNC_*).
+constexpr std::uint32_t kFuncFinal = 0x1, kFuncIterator = 0x4, kFuncLatent = 0x8, kFuncSingular = 0x20,
+                        kFuncNative = 0x400, kFuncEvent = 0x800, kFuncOperator = 0x1000, kFuncStatic = 0x2000,
+                        kFuncDelegate = 0x100000;
+
+struct Property {
+    NameId name = 0;
+    PropKind kind = PropKind::Int;
+    std::uint32_t flags = 0;
+    int array_dim = 1;
+    int slot = 0;                       // first slot in the owner's storage
+    Class* cls = nullptr;               // Object: its class; Class: the meta class
+    ScriptStructType* struct_type = nullptr;  // Struct
+    Enum* enum_type = nullptr;          // Byte
+    std::unique_ptr<Property> inner;    // Array: element type
+    Function* delegate_sig = nullptr;   // Delegate
+    Value default_value() const;        // zero value of this type
+};
+
+// Anything that holds properties in slots: structs, functions (params and locals), classes.
+struct Struct {
+    NameId name = 0;
+    std::string path;                   // Package.Outer.Name, for messages
+    Struct* super = nullptr;
+    std::vector<Property*> properties;  // own and inherited, by slot order
+    std::vector<std::unique_ptr<Property>> own_properties;
+    int num_slots = 0;
+    // Bytecode
+    std::vector<unreal::Expr> code;
+    std::unordered_map<std::uint32_t, std::size_t> statement_at;  // memory offset -> index in code
+    const unreal::Package* package = nullptr;  // where the bytecode's references point
+    virtual ~Struct() = default;
+    Property* find_property(NameId n) const;
+};
+
+struct ScriptStructType : Struct {};
+
+struct Enum {
+    NameId name = 0;
+    std::vector<NameId> values;
+};
+
+struct Function : Struct {
+    std::uint32_t function_flags = 0;
+    int native_index = 0;
+    std::uint8_t operator_precedence = 0;
+    std::vector<Property*> params;  // in order, excluding the return value
+    Property* return_value = nullptr;
+    Class* owner = nullptr;         // the class (or state's class) it was declared in
+    State* state = nullptr;         // set for functions declared inside a state
+    bool is(std::uint32_t f) const { return (function_flags & f) != 0; }
+};
+
+struct State : Struct {
+    std::unordered_map<NameId, Function*> functions;  // own functions only
+    std::uint64_t ignore_mask = 0;
+    std::uint32_t state_flags = 0;
+    std::uint16_t label_table_offset = 0xFFFF;
+    Class* owner = nullptr;
+    std::vector<NameId> ignores;  // names of ignored functions
+};
+
+struct Object;
+
+struct Class : State {
+    std::uint32_t class_flags = 0;
+    Class* super_class = nullptr;
+    Class* within = nullptr;
+    NameId config_name = 0;
+    NameId package_name = 0;
+    std::unordered_map<NameId, State*> states;         // own states
+    std::unordered_map<NameId, Function*> all_functions;  // own and inherited, class-level only
+    std::unordered_map<NameId, State*> all_states;        // own and inherited
+    Object* defaults = nullptr;
+    Object* class_object = nullptr;  // the object scripts see for this class
+    bool is_a(const Class* other) const;
+};
+
+struct Object {
+    Class* cls = nullptr;
+    NameId name = 0;
+    Object* outer = nullptr;
+    std::vector<Value> props;  // cls->num_slots values
+    State* state = nullptr;    // current state, or nullptr
+    std::uint32_t flags = 0;
+    // For objects created from a package export that is not script (textures, sounds...).
+    unreal::ObjectHandle source;
+    Class* as_class = nullptr;  // set when this object stands for a class
+    bool is_a(const Class* c) const { return cls && cls->is_a(c); }
+};
+
+class Runtime;
+
+// A call frame: the function being run, its locals, the object it runs on.
+struct Frame {
+    Runtime& rt;
+    Object* self = nullptr;
+    Struct* node = nullptr;       // function or state whose code runs
+    std::vector<Value> locals;
+    std::size_t pc = 0;           // next statement index
+    Value switch_value;
+    Value result;                 // set by return
+    bool has_result = false;
+    std::uint64_t omitted = 0;    // bit i set: optional parameter i was not passed
+    Frame* caller = nullptr;
+};
+
+using NativeFn = std::function<void(Frame& caller, Object* self, std::vector<Value*>& args, Value& result)>;
+
+struct RuntimeStats {
+    std::size_t classes = 0, functions = 0, states = 0, structs = 0, objects = 0;
+};
+
+class Runtime {
+public:
+    // `system` is the folder with the script packages (Core.u, Engine.u, ...);
+    // other packages are found under its parent (the game data folder).
+    explicit Runtime(std::filesystem::path system);
+    ~Runtime();
+    Runtime(const Runtime&) = delete;
+    Runtime& operator=(const Runtime&) = delete;
+
+    // Finds and links a class by name ("Engine.Actor" or just "Actor" once loaded).
+    Class* find_class(std::string_view package, std::string_view name);
+    Class* find_class(std::string_view qualified);
+
+    // Creates an object of `cls` with its defaults.
+    Object* new_object(Class* cls, Object* outer = nullptr, NameId name = 0);
+
+    // Calls `fn` on `self` with the given argument values; returns the result.
+    Value call(Object* self, Function* fn, std::vector<Value> args);
+    // Calls a function by name (virtual: the object's state and class decide).
+    Value call(Object* self, std::string_view function, std::vector<Value> args);
+    Function* find_function(Object* self, NameId name, bool global_only = false) const;
+    // Switches an object's state (0 leaves all states), calling EndState and BeginState.
+    void goto_state(Object* self, NameId state, NameId label = 0);
+
+    void register_native(std::string_view class_name, std::string_view function, NativeFn fn);
+
+    // Messages from the scripts (Log, Warn) and from the VM itself.
+    std::function<void(const std::string&)> log;
+
+    RuntimeStats stats() const;
+    std::string describe(const Value& v) const;
+
+    // Internal, used by the interpreter and natives.
+    unreal::PackageSet& packages() { return packages_; }
+    Struct* field(const unreal::Package& pkg, unreal::ObjectRef ref);  // links on demand
+    Object* object_for(const unreal::Package& pkg, unreal::ObjectRef ref);  // for object constants
+    Property* property(const unreal::Package& pkg, unreal::ObjectRef ref);   // variables in bytecode
+    Function* native_function(int index) const;                              // by native index
+    void run(Frame& frame);
+    const NativeFn* native(const Function& fn) const;
+    Value& property_ref(Object* obj, const Property& p, int index = 0);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    unreal::PackageSet packages_;
+};
+
+}  // namespace lapifors::vm

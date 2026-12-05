@@ -37,6 +37,7 @@ class ScriptTests(unittest.TestCase):
         self.assertRegex(r.stdout, r"Class\s+1 read\n")
         self.assertRegex(r.stdout, r"Function\s+1 read\n")
         self.assertRegex(r.stdout, r"IntProperty\s+1 read\n")
+        self.assertRegex(r.stdout, r"StrProperty\s+1 read\n")
         self.assertIn("bytecode:  5 statements, 37 bytes", r.stdout)
 
     def test_wrong_script_size_is_reported(self):

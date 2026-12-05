@@ -1,0 +1,601 @@
+// The bytecode interpreter: evaluates expression trees statement by statement.
+
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+
+#include "platform/text.h"
+#include "vm/runtime.h"
+
+namespace lapifors::vm {
+
+using unreal::Expr;
+
+namespace {
+
+constexpr int kMaxCallDepth = 250;
+constexpr std::size_t kMaxStatements = 10'000'000;
+
+struct ReturnSignal {};
+
+thread_local int call_depth = 0;
+
+void assign(Value& dst, const Value& src) {
+    if (dst.type == src.type || dst.type == ValueType::None || src.type == ValueType::None) {
+        const ValueType keep = dst.type;
+        dst = src;
+        if (dst.type == ValueType::None) dst.type = keep;
+        return;
+    }
+    switch (dst.type) {
+        case ValueType::Byte: dst.i = src.as_int() & 0xFF; break;
+        case ValueType::Int: dst.i = src.as_int(); break;
+        case ValueType::Bool: dst.i = src.as_bool() ? 1 : 0; break;
+        case ValueType::Float: dst.f = src.as_float(); break;
+        case ValueType::Name: case ValueType::Delegate: dst.i = src.i; dst.o = src.o; break;
+        case ValueType::Object: dst.o = src.o; break;
+        default: {
+            const ValueType keep = dst.type;
+            dst = src;
+            dst.type = keep;
+        }
+    }
+}
+
+bool equal(const Value& a, const Value& b) {
+    if (a.elems.size() != b.elems.size()) return false;
+    for (std::size_t i = 0; i < a.elems.size(); ++i)
+        if (!equal(a.elems[i], b.elems[i])) return false;
+    switch (a.type) {
+        case ValueType::Float: return a.f == b.as_float();
+        case ValueType::String: return a.s == b.s;
+        case ValueType::Object: return a.o == b.o;
+        case ValueType::Struct: case ValueType::Array: return true;
+        default: return a.i == b.i;
+    }
+}
+
+std::string float_text(float f) {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%f", static_cast<double>(f));
+    return buf;
+}
+
+}  // namespace
+
+class Interpreter {
+public:
+    explicit Interpreter(Runtime& rt) : rt_(rt) {}
+
+    Runtime& rt_;
+    Value dummy_;
+
+    void warn(Frame& f, const std::string& msg) {
+        if (rt_.log) rt_.log((f.node ? f.node->path : std::string("?")) + ": " + msg);
+    }
+
+    const unreal::Package& pkg(Frame& f) { return *f.node->package; }
+
+    Property* prop(Frame& f, const Expr& e) {
+        Property* p = rt_.property(pkg(f), e.object);
+        if (!p) throw std::runtime_error("unknown variable in " + f.node->path);
+        return p;
+    }
+
+    // ---- L-values ----
+
+    Value* ref(Frame& f, const Expr& e, Object* ctx) {
+        switch (e.token) {
+            case 0x00: {  // LocalVariable
+                Property* p = prop(f, e);
+                return &f.locals.at(static_cast<std::size_t>(p->slot));
+            }
+            case 0x01: {  // InstanceVariable
+                Property* p = prop(f, e);
+                if (!ctx || static_cast<std::size_t>(p->slot) >= ctx->props.size()) return &(dummy_ = Value());
+                return &ctx->props[static_cast<std::size_t>(p->slot)];
+            }
+            case 0x02: {  // DefaultVariable
+                Property* p = prop(f, e);
+                Object* d = ctx ? (ctx->as_class ? ctx->as_class->defaults : (ctx->cls ? ctx->cls->defaults : nullptr)) : nullptr;
+                if (!d || static_cast<std::size_t>(p->slot) >= d->props.size()) return &(dummy_ = Value());
+                return &d->props[static_cast<std::size_t>(p->slot)];
+            }
+            case 0x2D:  // BoolVariable
+                return ref(f, e.args[0], ctx);
+            case 0x1A: {  // ArrayElement: index, variable (consecutive slots)
+                const std::int32_t index = eval(f, e.args[0], f.self).as_int();
+                const Expr& var = e.args[1];
+                Value* base = ref(f, var, ctx);
+                int dim = 1;
+                if (var.token <= 0x02) dim = prop(f, var)->array_dim;
+                if (index < 0 || index >= dim) {
+                    warn(f, "array index " + std::to_string(index) + " out of bounds");
+                    return base;
+                }
+                return base + index;
+            }
+            case 0x10: {  // DynArrayElement: index, array
+                const std::int32_t index = eval(f, e.args[0], f.self).as_int();
+                Value* arr = ref(f, e.args[1], ctx);
+                if (index < 0 || index > (1 << 20)) {
+                    warn(f, "dynamic array index " + std::to_string(index) + " out of bounds");
+                    return &(dummy_ = Value());
+                }
+                if (static_cast<std::size_t>(index) >= arr->elems.size()) {
+                    Value proto = element_default(f, e.args[1]);
+                    arr->elems.resize(static_cast<std::size_t>(index) + 1, proto);
+                }
+                return &arr->elems[static_cast<std::size_t>(index)];
+            }
+            case 0x36: {  // StructMember: member property, struct
+                Property* p = prop(f, e);
+                Value* s = ref(f, e.args[0], ctx);
+                if (static_cast<std::size_t>(p->slot) >= s->elems.size()) return &(dummy_ = Value());
+                return &s->elems[static_cast<std::size_t>(p->slot)];
+            }
+            case 0x19: case 0x12: {  // Context, ClassContext
+                Object* target = context_object(f, e, ctx);
+                if (!target) return &(dummy_ = Value());
+                return ref(f, e.args[1], target);
+            }
+            default:
+                dummy_ = eval(f, e, ctx);
+                return &dummy_;
+        }
+    }
+
+    Value element_default(Frame& f, const Expr& array_expr) {
+        if (array_expr.token <= 0x02) {
+            Property* p = prop(f, array_expr);
+            if (p->inner) return p->inner->default_value();
+        }
+        if (array_expr.token == 0x36) {
+            Property* p = prop(f, array_expr);
+            if (p->inner) return p->inner->default_value();
+        }
+        if ((array_expr.token == 0x19 || array_expr.token == 0x12) && array_expr.args.size() > 1)
+            return element_default(f, array_expr.args[1]);
+        return Value();
+    }
+
+    Object* context_object(Frame& f, const Expr& e, Object* ctx) {
+        Value obj = eval(f, e.args[0], ctx);
+        Object* target = obj.o;
+        if (e.token == 0x12 && target && target->as_class) target = target->as_class->defaults;
+        if (!target) warn(f, "accessed None");
+        return target;
+    }
+
+    // ---- Calls ----
+
+    Value call_with_exprs(Frame& f, Object* self, Function* fn, const std::vector<Expr>& arg_exprs, Object* ctx) {
+        if (!fn) return Value();
+        Frame callee{rt_};
+        callee.self = self;
+        callee.node = fn;
+        callee.caller = &f;
+        callee.locals.resize(static_cast<std::size_t>(fn->num_slots));
+        for (const Property* p : fn->properties)
+            for (int i = 0; i < p->array_dim; ++i) callee.locals[static_cast<std::size_t>(p->slot + i)] = p->default_value();
+        std::vector<Value*> out_refs(fn->params.size(), nullptr);
+        const bool short_circuit = fn->is(kFuncNative) && fn->is(kFuncOperator) &&
+                                   (fn->native_index == 130 || fn->native_index == 132);  // && and ||
+        for (std::size_t i = 0; i < fn->params.size(); ++i) {
+            const Property* p = fn->params[i];
+            Value& slot = callee.locals[static_cast<std::size_t>(p->slot)];
+            if (i >= arg_exprs.size() || arg_exprs[i].token == 0x0B) {  // omitted optional
+                if (i < 64) callee.omitted |= std::uint64_t{1} << i;
+                continue;
+            }
+            if (short_circuit && i == 1) {
+                const bool first = callee.locals[static_cast<std::size_t>(fn->params[0]->slot)].as_bool();
+                if ((fn->native_index == 130 && !first) || (fn->native_index == 132 && first)) return Value::boolean(first);
+            }
+            if (p->flags & kOutParm) {
+                Value* r = ref(f, arg_exprs[i], ctx);
+                out_refs[i] = r;
+                assign(slot, *r);
+            } else {
+                assign(slot, eval(f, arg_exprs[i], ctx));
+            }
+        }
+        Value result = invoke(callee, fn);
+        for (std::size_t i = 0; i < fn->params.size(); ++i)
+            if (out_refs[i]) assign(*out_refs[i], callee.locals[static_cast<std::size_t>(fn->params[i]->slot)]);
+        return result;
+    }
+
+    Value invoke(Frame& callee, Function* fn) {
+        if (++call_depth > kMaxCallDepth) {
+            --call_depth;
+            warn(callee, "script recursion too deep");
+            return Value();
+        }
+        struct Depth { ~Depth() { --call_depth; } } depth_guard;
+        Value result = fn->return_value ? fn->return_value->default_value() : Value();
+        if (fn->is(kFuncNative)) {
+            const NativeFn* nf = rt_.native(*fn);
+            if (!nf) {
+                warn(callee, "native function not implemented yet");
+                return result;
+            }
+            std::vector<Value*> args;
+            for (const Property* p : fn->params) args.push_back(&callee.locals[static_cast<std::size_t>(p->slot)]);
+            (*nf)(callee, callee.self, args, result);
+            return result;
+        }
+        execute(callee);
+        if (fn->return_value) {
+            Value r = callee.locals[static_cast<std::size_t>(fn->return_value->slot)];
+            if (callee.has_result) assign(r, callee.result);
+            return r;
+        }
+        return result;
+    }
+
+    // ---- Statements ----
+
+    void execute(Frame& f) {
+        std::size_t steps = 0;
+        const auto& code = f.node->code;
+        while (f.pc < code.size()) {
+            if (++steps > kMaxStatements) {
+                warn(f, "runaway loop");
+                return;
+            }
+            const Expr& s = code[f.pc++];
+            if (!statement(f, s)) return;
+        }
+    }
+
+    void jump(Frame& f, std::int32_t offset) {
+        auto it = f.node->statement_at.find(static_cast<std::uint32_t>(offset));
+        if (it == f.node->statement_at.end()) throw std::runtime_error("bad jump target in " + f.node->path);
+        f.pc = it->second;
+    }
+
+    // Returns false when the code should stop (return, stop).
+    bool statement(Frame& f, const Expr& s) {
+        switch (s.token) {
+            case 0x04:  // Return
+                if (!s.args.empty() && s.args[0].token != 0x0B) {
+                    f.result = eval(f, s.args[0], f.self);
+                    f.has_result = true;
+                }
+                return false;
+            case 0x08:  // Stop
+                return false;
+            case 0x06:
+                jump(f, s.i);
+                return true;
+            case 0x07:
+                if (!eval(f, s.args[0], f.self).as_bool()) jump(f, s.i);
+                return true;
+            case 0x05:
+                f.switch_value = eval(f, s.args[0], f.self);
+                return true;
+            case 0x0A:  // Case
+                if (s.i != 0xFFFF && !equal(f.switch_value, eval(f, s.args[0], f.self))) jump(f, s.i);
+                return true;
+            case 0x0C:  // LabelTable: nothing to run
+                return true;
+            case 0x09:  // Assert
+                if (!eval(f, s.args[0], f.self).as_bool()) warn(f, "assertion failed on line " + std::to_string(s.i));
+                return true;
+            default:
+                eval(f, s, f.self);
+                return true;
+        }
+    }
+
+    // ---- Expressions ----
+
+    Value eval(Frame& f, const Expr& e, Object* ctx) {
+        if (e.native >= 0) return call_with_exprs(f, f.self, rt_.native_function(e.native), e.args, ctx);
+        switch (e.token) {
+            case 0x00: case 0x01: case 0x02: case 0x2D: case 0x36: case 0x19: case 0x12:
+                return *ref(f, e, ctx);
+            case 0x1A: {
+                return *ref(f, e, ctx);
+            }
+            case 0x10: {  // DynArrayElement (read: no growing)
+                const std::int32_t index = eval(f, e.args[0], f.self).as_int();
+                Value arr = eval(f, e.args[1], ctx);
+                if (index < 0 || static_cast<std::size_t>(index) >= arr.elems.size()) {
+                    warn(f, "dynamic array index " + std::to_string(index) + " out of bounds");
+                    return element_default(f, e.args[1]);
+                }
+                return arr.elems[static_cast<std::size_t>(index)];
+            }
+            case 0x0F: case 0x14: case 0x45: {  // Let, LetBool, LetDelegate
+                if (e.args[0].token == 0x37) {  // Array.Length = n
+                    Value* arr = ref(f, e.args[0].args[0], ctx);
+                    const std::int32_t n = eval(f, e.args[1], f.self).as_int();
+                    if (n >= 0 && n <= (1 << 20)) arr->elems.resize(static_cast<std::size_t>(n), element_default(f, e.args[0].args[0]));
+                    return Value();
+                }
+                Value v = eval(f, e.args[1], f.self);
+                Value* dst = ref(f, e.args[0], ctx);
+                assign(*dst, v);
+                return Value();
+            }
+            case 0x0B: case 0x16: return Value();
+            case 0x17: return Value::object(f.self);
+            case 0x1D: return Value::integer(e.i);
+            case 0x1E: return Value::flt(e.f[0]);
+            case 0x1F: case 0x34: return Value::string(e.str);
+            case 0x20: return Value::object(rt_.object_for(pkg(f), e.object));
+            case 0x21: return Value::name(intern(pkg(f).name(e.name)));
+            case 0x22: return rotator(e.r[0], e.r[1], e.r[2]);
+            case 0x23: return vector(e.f[0], e.f[1], e.f[2]);
+            case 0x24: return Value::byte(static_cast<std::uint8_t>(e.i));
+            case 0x2C: return Value::integer(e.i);
+            case 0x25: return Value::integer(0);
+            case 0x26: return Value::integer(1);
+            case 0x27: return Value::boolean(true);
+            case 0x28: return Value::boolean(false);
+            case 0x2A: return Value::object(nullptr);
+            case 0x29: return Value();  // NativeParm: only in native stubs
+            case 0x1B: {  // VirtualFunction
+                Object* target = ctx ? ctx : f.self;
+                Function* fn = rt_.find_function(target, intern(pkg(f).name(e.name)));
+                if (!fn) {
+                    warn(f, "no function " + pkg(f).name(e.name) + " on " + (target && target->cls ? name_text(target->cls->name) : "None"));
+                    return Value();
+                }
+                return call_with_exprs(f, target, fn, e.args, f.self);
+            }
+            case 0x1C: {  // FinalFunction
+                Function* fn = dynamic_cast<Function*>(rt_.field(pkg(f), e.object));
+                return call_with_exprs(f, ctx ? ctx : f.self, fn, e.args, f.self);
+            }
+            case 0x38: {  // GlobalFunction: ignores states
+                Object* target = ctx ? ctx : f.self;
+                Function* fn = rt_.find_function(target, intern(pkg(f).name(e.name)), true);
+                return call_with_exprs(f, target, fn, e.args, f.self);
+            }
+            case 0x43: {  // DelegateFunction
+                Expr var;
+                var.token = 0x01;
+                var.object = e.object;
+                Value* d = ref(f, var, ctx);
+                Object* target = d->o ? d->o : (ctx ? ctx : f.self);
+                NameId fname = d->o ? d->i : intern(pkg(f).name(e.name));
+                Function* fn = rt_.find_function(target, fname);
+                return call_with_exprs(f, target, fn, e.args, f.self);
+            }
+            case 0x44: {  // DelegateProperty
+                Value v;
+                v.type = ValueType::Delegate;
+                v.o = f.self;
+                v.i = intern(pkg(f).name(e.name));
+                return v;
+            }
+            case 0x0E:  // EatString
+                eval(f, e.args[0], ctx);
+                return Value();
+            case 0x18:  // Skip
+                return eval(f, e.args[0], ctx);
+            case 0x37:  // DynArrayLength
+                return Value::integer(static_cast<std::int32_t>(eval(f, e.args[0], ctx).elems.size()));
+            case 0x40: {  // DynArrayInsert
+                Value* arr = ref(f, e.args[0], ctx);
+                const std::int32_t at = eval(f, e.args[1], f.self).as_int();
+                const std::int32_t n = eval(f, e.args[2], f.self).as_int();
+                if (at < 0 || n < 0 || static_cast<std::size_t>(at) > arr->elems.size()) {
+                    warn(f, "bad array insert");
+                    return Value();
+                }
+                arr->elems.insert(arr->elems.begin() + at, static_cast<std::size_t>(n), element_default(f, e.args[0]));
+                return Value();
+            }
+            case 0x41: {  // DynArrayRemove
+                Value* arr = ref(f, e.args[0], ctx);
+                const std::int32_t at = eval(f, e.args[1], f.self).as_int();
+                const std::int32_t n = eval(f, e.args[2], f.self).as_int();
+                if (at < 0 || n < 0 || static_cast<std::size_t>(at) + n > arr->elems.size()) {
+                    warn(f, "bad array remove");
+                    return Value();
+                }
+                arr->elems.erase(arr->elems.begin() + at, arr->elems.begin() + at + n);
+                return Value();
+            }
+            case 0x13: {  // MetaCast: class to subclass
+                Class* target = dynamic_cast<Class*>(rt_.field(pkg(f), e.object));
+                Value v = eval(f, e.args[0], ctx);
+                if (!v.o || !v.o->as_class || !target || !v.o->as_class->is_a(target)) v.o = nullptr;
+                return v;
+            }
+            case 0x2E: {  // DynamicCast
+                Class* target = dynamic_cast<Class*>(rt_.field(pkg(f), e.object));
+                Value v = eval(f, e.args[0], ctx);
+                if (!v.o || !target || !v.o->is_a(target)) v.o = nullptr;
+                v.type = ValueType::Object;
+                return v;
+            }
+            case 0x32: case 0x33: {
+                const bool eq = equal(eval(f, e.args[0], ctx), eval(f, e.args[1], ctx));
+                return Value::boolean(e.token == 0x32 ? eq : !eq);
+            }
+            case 0x39:
+                return cast(static_cast<std::uint8_t>(e.i), eval(f, e.args[0], ctx));
+            case 0x11: {  // New: outer, name, flags, class
+                Value outer = eval(f, e.args[0], ctx);
+                Value name = eval(f, e.args[1], ctx);
+                eval(f, e.args[2], ctx);
+                Value cls = eval(f, e.args[3], ctx);
+                if (!cls.o || !cls.o->as_class) {
+                    warn(f, "new with no class");
+                    return Value::object(nullptr);
+                }
+                return Value::object(rt_.new_object(cls.o->as_class, outer.o, name.type == ValueType::Name ? name.i : 0));
+            }
+            case 0x2F:  // Iterator (foreach): not yet
+                warn(f, "foreach iterators are not supported yet");
+                jump(f, e.i);
+                return Value();
+            case 0x30: case 0x31:
+                return Value();
+            case 0x0D:  // GotoLabel
+                warn(f, "goto label is not supported yet");
+                return Value();
+            default:
+                throw std::runtime_error("cannot evaluate token " + std::to_string(e.token) + " in " + f.node->path);
+        }
+    }
+
+    static Value vector(float x, float y, float z) {
+        Value v;
+        v.type = ValueType::Struct;
+        v.elems = {Value::flt(x), Value::flt(y), Value::flt(z)};
+        return v;
+    }
+    static Value rotator(std::int32_t p, std::int32_t y, std::int32_t r) {
+        Value v;
+        v.type = ValueType::Struct;
+        v.elems = {Value::integer(p), Value::integer(y), Value::integer(r)};
+        return v;
+    }
+
+    Value cast(std::uint8_t type, const Value& v) {
+        switch (type) {
+            case 0x39: {  // RotatorToVector
+                const float pi = 3.14159265358979f;
+                const float pitch = v.elems.size() > 0 ? v.elems[0].as_float() * pi / 32768 : 0;
+                const float yaw = v.elems.size() > 1 ? v.elems[1].as_float() * pi / 32768 : 0;
+                return vector(std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch));
+            }
+            case 0x3A: case 0x41: case 0x44: case 0x4A: return Value::integer(type == 0x4A ? std::atoi(v.s.c_str()) : v.as_int());
+            case 0x3B: case 0x3E: case 0x45: case 0x47: case 0x48: return Value::boolean(v.as_bool() && !(type == 0x48 && v.i == 0));
+            case 0x3C: case 0x3F: case 0x42: return Value::flt(v.as_float());
+            case 0x3D: case 0x40: case 0x43: return Value::byte(static_cast<std::uint8_t>(v.as_int()));
+            case 0x49: return Value::byte(static_cast<std::uint8_t>(std::atoi(v.s.c_str())));
+            case 0x4B: return Value::boolean(iequals(v.s, "true") || std::atoi(v.s.c_str()) != 0);
+            case 0x4C: return Value::flt(static_cast<float>(std::atof(v.s.c_str())));
+            case 0x4D: {
+                float x = 0, y = 0, z = 0;
+                std::sscanf(v.s.c_str(), "%f,%f,%f", &x, &y, &z);
+                return vector(x, y, z);
+            }
+            case 0x4E: {
+                int p = 0, y = 0, r = 0;
+                std::sscanf(v.s.c_str(), "%d,%d,%d", &p, &y, &r);
+                return rotator(p, y, r);
+            }
+            case 0x4F: case 0x51: {
+                bool any = false;
+                for (const auto& c : v.elems) any = any || c.as_float() != 0;
+                return Value::boolean(any);
+            }
+            case 0x50: {  // VectorToRotator
+                const float x = v.elems[0].as_float(), y = v.elems[1].as_float(), z = v.elems[2].as_float();
+                const float k = 32768.0f / 3.14159265358979f;
+                return rotator(static_cast<std::int32_t>(std::atan2(z, std::sqrt(x * x + y * y)) * k),
+                               static_cast<std::int32_t>(std::atan2(y, x) * k), 0);
+            }
+            case 0x52: case 0x53: return Value::string(std::to_string(v.as_int()));
+            case 0x54: return Value::string(v.as_bool() ? "True" : "False");
+            case 0x55: return Value::string(float_text(v.as_float()));
+            case 0x56: return Value::string(rt_.describe(v));
+            case 0x57: return Value::string(v.type == ValueType::Name ? name_text(v.i) : "None");
+            case 0x58: return Value::string(float_text(v.elems[0].as_float()) + "," + float_text(v.elems[1].as_float()) + "," +
+                                            float_text(v.elems[2].as_float()));
+            case 0x59: return Value::string(std::to_string(v.elems[0].as_int()) + "," + std::to_string(v.elems[1].as_int()) + "," +
+                                            std::to_string(v.elems[2].as_int()));
+            case 0x5A: return Value::name(intern(v.s));
+            default:
+                return v;
+        }
+    }
+};
+
+Value& Runtime::property_ref(Object* obj, const Property& p, int index) {
+    static thread_local Value dummy;
+    if (!obj || static_cast<std::size_t>(p.slot + index) >= obj->props.size()) return dummy = Value();
+    return obj->props[static_cast<std::size_t>(p.slot + index)];
+}
+
+Function* Runtime::find_function(Object* self, NameId name, bool global_only) const {
+    if (!self) return nullptr;
+    if (!global_only && self->state) {
+        for (Struct* s = self->state; s; s = s->super) {
+            if (auto* st = dynamic_cast<State*>(s)) {
+                if (auto it = st->functions.find(name); it != st->functions.end()) return it->second;
+            }
+        }
+    }
+    Class* c = self->as_class ? self->as_class : self->cls;
+    if (!c) return nullptr;
+    if (auto it = c->all_functions.find(name); it != c->all_functions.end()) return it->second;
+    return nullptr;
+}
+
+void Runtime::goto_state(Object* self, NameId state, NameId label) {
+    (void)label;
+    if (!self || !self->cls) return;
+    State* next = nullptr;
+    if (state) {
+        auto it = self->cls->all_states.find(state);
+        if (it == self->cls->all_states.end()) {
+            if (log) log("no state " + name_text(state) + " in " + self->cls->path);
+            return;
+        }
+        next = it->second;
+    }
+    if (next == self->state) return;
+    if (self->state) call(self, "EndState", {});
+    self->state = next;
+    if (next) call(self, "BeginState", {});
+}
+
+Value Runtime::call(Object* self, Function* fn, std::vector<Value> args) {
+    if (!fn) return Value();
+    Interpreter in(*this);
+    Frame callee{*this};
+    callee.self = self;
+    callee.node = fn;
+    callee.locals.resize(static_cast<std::size_t>(fn->num_slots));
+    for (const Property* p : fn->properties)
+        for (int i = 0; i < p->array_dim; ++i) callee.locals[static_cast<std::size_t>(p->slot + i)] = p->default_value();
+    for (std::size_t i = 0; i < fn->params.size(); ++i) {
+        if (i < args.size())
+            assign(callee.locals[static_cast<std::size_t>(fn->params[i]->slot)], args[i]);
+        else if (i < 64)
+            callee.omitted |= std::uint64_t{1} << i;
+    }
+    return in.invoke(callee, fn);
+}
+
+Value Runtime::call(Object* self, std::string_view function, std::vector<Value> args) {
+    return call(self, find_function(self, intern(function)), std::move(args));
+}
+
+void Runtime::run(Frame& frame) {
+    Interpreter in(*this);
+    in.execute(frame);
+}
+
+std::string Runtime::describe(const Value& v) const {
+    switch (v.type) {
+        case ValueType::None: return "(none)";
+        case ValueType::Byte: case ValueType::Int: return std::to_string(v.i);
+        case ValueType::Bool: return v.i ? "True" : "False";
+        case ValueType::Float: return float_text(v.f);
+        case ValueType::Name: return name_text(v.i);
+        case ValueType::String: return v.s;
+        case ValueType::Object:
+            if (!v.o) return "None";
+            if (v.o->as_class) return "Class'" + v.o->as_class->path + "'";
+            return (v.o->cls ? name_text(v.o->cls->name) : std::string("Object")) + "'" + name_text(v.o->name) + "'";
+        case ValueType::Delegate: return "delegate " + name_text(v.i);
+        case ValueType::Struct: case ValueType::Array: {
+            std::string s = v.type == ValueType::Struct ? "(" : "[";
+            for (std::size_t i = 0; i < v.elems.size(); ++i) s += (i ? "," : "") + describe(v.elems[i]);
+            return s + (v.type == ValueType::Struct ? ")" : "]");
+        }
+    }
+    return "?";
+}
+
+}  // namespace lapifors::vm

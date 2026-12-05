@@ -55,7 +55,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 3. Package inspector: `lapifors pkg <file>` and `lapifors pkg --scan <folder>` (done)
 4. Asset decoders and viewers: textures (done: `lapifors tex`, `lapifors view`), static meshes (done: `lapifors mesh`), sounds (done: `lapifors sound`), skeletal meshes and animations (done: `lapifors mesh`, `lapifors anim`)
 5. First light: fly through a level's BSP and static meshes (done: `lapifors level`, `lapifors fly`, including terrain)
-6. UnrealScript VM: `Entry.unr` and the main menu run (script reader done: `lapifors script`)
+6. UnrealScript VM: `Entry.unr` and the main menu run (script reader done: `lapifors script`; runtime started: `lapifors vm`)
 7. Playable first level (`HP3_Adv1Express`)
 8. Full game, saves, movies, EU languages
 9. Later: widescreen/high-res, UE1 mode for the first two Potter games
@@ -205,6 +205,27 @@ Lapifors never runs or redistributes the original executable or DLLs.
   0x39 primitive cast (u8 type), 0x40/0x41 dynamic array insert/remove (array,
   index, count), 0x43 delegate call (property, name, arguments), 0x44 delegate
   value (name), 0x45 delegate assignment.
+
+## Script runtime notes
+
+- `src/vm`: classes are linked on demand from their packages (imports resolve through
+  `PackageSet`): property layout in slots (inherited first, then own, each taking
+  `ArrayDim` slots), functions with parameters and return value, states, script
+  structs and enums. Each class gets a default object built from its super class's
+  defaults plus its own tagged default properties.
+- Values are one `Value` type for every property kind; structs and dynamic arrays
+  hold their members or elements by value.
+- The interpreter walks the parsed expression trees. Jumps go through a map from
+  in-memory offset to statement. Out parameters are passed by reference, omitted
+  optional parameters are flagged for natives, and `&&`/`||` short-circuit.
+- Natives are registered by class and function name (for example `Object.Add_IntInt`);
+  bytecode that calls a native by index finds the function through the index it was
+  declared with. Core's Object natives (operators, maths, vectors, rotators, strings,
+  names, states) are in `natives_core.cpp`.
+- Status: all 1,669 linked US classes link with their defaults (3 struct defaults
+  still log a problem); `--call Engine.GameInfo.ParseOption` and friends run the
+  game's own code. Not yet: foreach iterators, state code and latent functions,
+  timers, config/ini values, Engine natives (actors, spawning, rendering), GC.
 
 ## Sound notes
 
