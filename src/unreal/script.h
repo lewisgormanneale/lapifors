@@ -119,6 +119,7 @@ constexpr std::uint32_t kFuncNet = 0x00000040;
 constexpr std::uint32_t kPropNet = 0x00000020;
 
 std::optional<ScriptFunction> read_script_function(const Package& pkg, ObjectRef ref, std::string& error);
+std::optional<ScriptStruct> read_script_struct(const Package& pkg, ObjectRef ref, std::string& error);
 std::optional<ScriptState> read_script_state(const Package& pkg, ObjectRef ref, std::string& error);
 std::optional<ScriptClass> read_script_class(const Package& pkg, ObjectRef ref, std::string& error);
 std::optional<ScriptProperty> read_script_property(const Package& pkg, ObjectRef ref, std::string& error);

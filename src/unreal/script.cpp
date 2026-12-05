@@ -277,6 +277,10 @@ std::optional<ScriptFunction> read_script_function(const Package& pkg, ObjectRef
     });
 }
 
+std::optional<ScriptStruct> read_script_struct(const Package& pkg, ObjectRef ref, std::string& error) {
+    return read_with<ScriptStruct>(pkg, ref, "Struct", error, [&](Reader& r, ScriptStruct& s) { read_struct(r, pkg, s); });
+}
+
 std::optional<ScriptState> read_script_state(const Package& pkg, ObjectRef ref, std::string& error) {
     return read_with<ScriptState>(pkg, ref, "State", error, [&](Reader& r, ScriptState& s) {
         read_struct(r, pkg, s);

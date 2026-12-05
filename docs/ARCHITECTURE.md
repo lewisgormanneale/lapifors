@@ -183,7 +183,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 
 ## Script notes
 
-- `lapifors script --scan` reads all 12 US script packages exactly: 1,685 classes,
+- `lapifors script --scan` reads all 12 US script packages exactly: 1,685 classes, 131 structs,
   546 states, 8,090 functions (67,804 statements, 1,088,997 bytes of bytecode), every
   property, constant, enum and the 1,770 source text buffers.
 - Struct (version 129): super, next, script text, children, friendly name, C++ text,

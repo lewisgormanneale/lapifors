@@ -53,6 +53,8 @@ void check(const Package& pkg, Tally& t, bool verbose) {
             auto f = read_script_function(pkg, ref, error);
             ok = f.has_value();
             if (f) t.statements += f->code.size(), t.bytecode += f->script_size;
+        } else if (cls == "Struct") {
+            ok = read_script_struct(pkg, ref, error).has_value();
         } else if (cls == "State") {
             auto s = read_script_state(pkg, ref, error);
             ok = s.has_value();
