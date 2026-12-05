@@ -41,6 +41,9 @@
 *.bmp
 *.tga
 *.dds
+*.png
+*.jpg
+*.jpeg
 # Disc images, installers, binaries
 *.bin
 *.cue

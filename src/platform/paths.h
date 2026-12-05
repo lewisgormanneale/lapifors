@@ -17,4 +17,8 @@ std::string path_to_utf8(const std::filesystem::path& path);
 //   Linux:   $XDG_DATA_HOME/lapifors or ~/.local/share/lapifors
 std::filesystem::path user_data_dir();
 
+// True when `path` is inside a Lapifors source checkout. Game data and anything
+// derived from it must never be written there.
+bool is_inside_lapifors_repo(const std::filesystem::path& path);
+
 }  // namespace lapifors

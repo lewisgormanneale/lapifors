@@ -20,3 +20,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME pkg_inspector
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_pkg.py $<TARGET_FILE:lapifors>)
 endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME tex_decoder
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_tex.py $<TARGET_FILE:lapifors>)
+endif()

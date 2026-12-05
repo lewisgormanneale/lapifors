@@ -40,6 +40,10 @@ class GuardTests(unittest.TestCase):
         raw[16 * 2352 + 17:16 * 2352 + 22] = b"CD001"
         self.assertTrue(check("image.dat", bytes(raw)))
 
+    def test_blocks_images(self):
+        self.assertTrue(check("docs/shot.png", b"\x89PNG\r\n"))
+        self.assertTrue(check("notes.dat", b"\x89PNG\r\n"))
+
     def test_blocks_large_files(self):
         self.assertTrue(check("big.txt", b"hello", size=6 * 1024 * 1024))
 

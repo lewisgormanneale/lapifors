@@ -53,7 +53,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 1. Scaffold and guardrails (this repo layout, CI, game-file checks) (done)
 2. Importer: `lapifors import <disc.cue | .iso | folder>` (done)
 3. Package inspector: `lapifors pkg <file>` and `lapifors pkg --scan <folder>` (done)
-4. Asset viewers (textures, meshes, sounds) via SDL_GPU
+4. Asset decoders and viewers: textures (done: `lapifors tex`), then meshes and sounds, viewed via SDL_GPU
 5. First light: fly through a level's BSP and static meshes
 6. UnrealScript VM: `Entry.unr` and the main menu run
 7. Playable first level (`HP3_Adv1Express`)
@@ -82,6 +82,19 @@ Lapifors never runs or redistributes the original executable or DLLs.
 - Script packages carry `TextBuffer` exports (1,770 in total). These usually hold the
   UnrealScript source text, which will be useful for understanding behaviour while
   building the VM. Like all game data, it must never be committed.
+
+## Texture notes
+
+- `lapifors tex --scan` decodes 3,549 of the 3,552 textures in a US import (P8, DXT1/3/5,
+  RGBA8, G16). Of the other three, two ship with no pixel data, and one uses a palette
+  (`AmbientCreatures.Skins.Palette0`) that is not in the shipped package.
+- As a check, the scan compares each decoded image's average colour with the
+  `MipZero` average the editor stored: 3,036 of 3,046 match. `MipZero` is
+  sometimes stored at a quarter of the true value, or with red and blue swapped
+  (in older packages), and the check allows for both.
+- Some textures ship without their top mip (`NormalLOD`), so use the first mip with data.
+- Exported PNGs are game data: `tex --out` refuses to write inside the repo, and the
+  guard blocks images.
 
 ## Game data rules
 

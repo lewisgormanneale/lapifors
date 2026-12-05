@@ -6,7 +6,7 @@ Named after the spell that turns things into rabbits: the goal is to make the ga
 
 **This repository contains no game content.** Lapifors reads the data files from your own copy of the game (disc image or installed folder) at runtime. Never commit game files or anything extracted from them.
 
-Status: the importer and the package inspector work; next are asset decoders and viewers. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
+Status: the importer, package inspector and texture decoder work; next are meshes, sounds and a viewer window. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
 
 ## Building
 
@@ -38,6 +38,16 @@ The data goes to a per-user folder (`~/Library/Application Support/Lapifors/hp3`
 ./build/lapifors pkg path/to/Package.utx --exports
 ./build/lapifors pkg --scan ~/Library/Application\ Support/Lapifors/hp3
 ```
+
+## Exporting textures
+
+```sh
+./build/lapifors tex path/to/HP3_Floors.utx                    # list textures
+./build/lapifors tex path/to/HP3_Floors.utx --out ~/Desktop/tex # export as PNG
+./build/lapifors tex --scan ~/Library/Application\ Support/Lapifors/hp3
+```
+
+Exported images are game data: keep them outside the repository.
 
 ## Contributing
 

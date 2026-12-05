@@ -353,19 +353,6 @@ bool import_installed(const fs::path& root, Writer* writer, ImportReport& report
     return true;
 }
 
-// Refuses to put game data inside the Lapifors source tree.
-bool inside_lapifors_repo(const fs::path& dest) {
-    std::error_code ec;
-    fs::path p = fs::weakly_canonical(fs::absolute(dest, ec), ec);
-    for (; !p.empty(); p = p.parent_path()) {
-        if (fs::exists(p / ".git", ec) && fs::exists(p / "tools" / "check_no_game_files.py", ec)) {
-            return true;
-        }
-        if (p == p.parent_path()) break;
-    }
-    return false;
-}
-
 }  // namespace
 
 std::optional<std::string> canonical_game_path(std::string_view stored) {
@@ -438,7 +425,7 @@ std::optional<ImportReport> import_game(const ImportOptions& opts, const ImportL
         return ok ? std::optional(report) : std::nullopt;
     }
 
-    if (inside_lapifors_repo(opts.dest)) {
+    if (is_inside_lapifors_repo(opts.dest)) {
         error = "refusing to import into the Lapifors source folder; game data must stay outside "
                 "the repository";
         return std::nullopt;

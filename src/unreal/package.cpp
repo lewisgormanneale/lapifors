@@ -2,6 +2,9 @@
 
 #include "unreal/archive.h"
 
+#include "platform/paths.h"
+#include "platform/text.h"
+
 namespace lapifors::unreal {
 
 namespace {
@@ -10,18 +13,21 @@ constexpr std::uint32_t kMaxTableEntries = 1u << 22;
 }  // namespace
 
 std::optional<Package> Package::open(const std::filesystem::path& path, std::string& error) {
-    auto source = FileByteSource::open(path);
+    std::shared_ptr<ByteSource> source = FileByteSource::open(path);
     if (!source) {
         error = "cannot open file";
         return std::nullopt;
     }
-    return read(*source, error);
+    auto pkg = read(std::move(source), error);
+    if (pkg) pkg->package_name_ = path_to_utf8(path.stem());
+    return pkg;
 }
 
-std::optional<Package> Package::read(ByteSource& source, std::string& error) {
+std::optional<Package> Package::read(std::shared_ptr<ByteSource> source, std::string& error) {
     Package pkg;
-    pkg.file_size_ = source.size();
-    Archive ar(source);
+    pkg.source_ = source;
+    pkg.file_size_ = source->size();
+    Archive ar(*source);
     auto& h = pkg.header_;
 
     if (ar.u32() != kPackageTag || !ar.ok()) {
@@ -132,6 +138,23 @@ std::string Package::object_path(ObjectRef ref) const {
 
 std::string Package::export_class(const ExportEntry& e) const {
     return e.class_ref == 0 ? "Class" : object_name(e.class_ref);
+}
+
+bool Package::read_export_data(const ExportEntry& e, std::vector<std::uint8_t>& out) const {
+    if (e.serial_size < 0 || e.serial_offset < 0 ||
+        std::uint64_t(e.serial_offset) + std::uint64_t(e.serial_size) > file_size_)
+        return false;
+    out.resize(static_cast<std::size_t>(e.serial_size));
+    return source_->read(static_cast<std::uint64_t>(e.serial_offset), out);
+}
+
+ObjectRef Package::find_export(std::string_view object, std::string_view class_name) const {
+    for (std::size_t i = 0; i < exports_.size(); ++i) {
+        const auto& e = exports_[i];
+        if (iequals(name(e.object_name), object) && iequals(export_class(e), class_name))
+            return static_cast<ObjectRef>(i + 1);
+    }
+    return 0;
 }
 
 std::vector<std::string> Package::validate() const {
