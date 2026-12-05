@@ -27,6 +27,8 @@ BLOCKED_EXTENSIONS = {
     ".int", ".dut", ".swe", ".ini",
     # Media
     ".bik", ".ogg", ".wav", ".bmp", ".tga", ".dds", ".png", ".jpg", ".jpeg",
+    # Exported meshes
+    ".obj", ".mtl",
     # Disc images, archives, installers, binaries
     ".bin", ".cue", ".iso", ".img", ".mdf", ".mds", ".nrg",
     ".zip", ".cab", ".msi", ".exe", ".dll", ".so",

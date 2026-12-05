@@ -44,6 +44,8 @@
 *.png
 *.jpg
 *.jpeg
+*.obj
+*.mtl
 # Disc images, installers, binaries
 *.bin
 *.cue

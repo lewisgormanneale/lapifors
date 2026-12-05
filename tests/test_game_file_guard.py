@@ -43,6 +43,7 @@ class GuardTests(unittest.TestCase):
     def test_blocks_images(self):
         self.assertTrue(check("docs/shot.png", b"\x89PNG\r\n"))
         self.assertTrue(check("notes.dat", b"\x89PNG\r\n"))
+        self.assertTrue(check("chair.obj", b"v 1 2 3\n"))
 
     def test_blocks_large_files(self):
         self.assertTrue(check("big.txt", b"hello", size=6 * 1024 * 1024))

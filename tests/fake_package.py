@@ -157,3 +157,35 @@ def build_texture_package():
              w.prop("MipZero", 10, bytes([0, 0, 255, 255]), struct="Color") + w.none())
     w.add_export(texture_cls, "SolidRed", props + compact_index(1) + mip(4, 4, red_block))
     return w.build(), b"".join(bytes(p) for p in pixels)
+
+
+def build_mesh_package():
+    """A static mesh: a unit quad (two triangles) in one section, with one material."""
+    w = PackageWriter()
+    engine = w.add_import("Core", "Package", 0, "Engine")
+    mesh_cls = w.add_import("Core", "Class", engine, "StaticMesh")
+    texture_cls = w.add_import("Core", "Class", engine, "Texture")
+    material = w.add_import("Engine", "Texture", engine, "QuadSkin")
+    del texture_cls
+
+    element = (compact_index(w.name("Material")) + bytes([0x05]) + compact_index(material) +
+               compact_index(w.name("EnableCollision")) + bytes([0x83]) + w.none())
+    array_value = compact_index(1) + element
+    materials = compact_index(w.name("Materials")) + bytes([0x09 | (5 << 4)]) + bytes([len(array_value)]) + array_value
+    props = materials + w.none()
+
+    f = lambda *v: struct.pack("<%df" % len(v), *v)
+    verts = [(0, 0, 0), (100, 0, 0), (100, 0, 100), (0, 0, 100)]
+    data = bytearray(props)
+    data += f(0, 0, 0, 100, 0, 100) + b"\x01" + f(50, 0, 50, 71)        # UPrimitive bounds
+    data += compact_index(1) + struct.pack("<iHHHHH", 0, 0, 0, 3, 2, 2)  # one section, 2 triangles
+    data += f(0, 0, 0, 100, 0, 100) + b"\x01"
+    data += compact_index(4) + b"".join(f(*v, 0, -1, 0) for v in verts) + struct.pack("<i", 1)
+    for _ in range(2):  # colour and alpha streams
+        data += compact_index(4) + bytes([255, 255, 255, 255]) * 4 + struct.pack("<i", 1)
+    data += compact_index(1) + compact_index(4) + f(0, 0, 1, 0, 1, 1, 0, 1) + struct.pack("<ii", 0, 1)
+    data += compact_index(6) + struct.pack("<6H", 0, 1, 2, 0, 2, 3) + struct.pack("<i", 1)
+    data += compact_index(0) + struct.pack("<i", 1)  # wireframe indices
+    data += compact_index(0)                          # collision model
+    w.add_export(mesh_cls, "Quad", bytes(data))
+    return w.build()
