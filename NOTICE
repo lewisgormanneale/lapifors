@@ -5,6 +5,10 @@ Lapifors is an unofficial fan project. It is not affiliated with or endorsed by
 Warner Bros., Electronic Arts, KnowWonder or Epic Games. It contains no game
 content; users supply data files from their own copy of the game.
 
-Third-party code included in this repository is listed below with its license.
-(None yet. Code adapted from SurrealEngine, https://github.com/dpjudas/SurrealEngine,
-will be credited here with its license text when it is added.)
+Third-party code:
+
+- miniz 3.0.2 (MIT), https://github.com/richgel999/miniz
+  Downloaded at build time by CMake; used for ZIP inflate and CRC-32.
+
+Code adapted from SurrealEngine (https://github.com/dpjudas/SurrealEngine) will be
+credited here with its license text when it is added.

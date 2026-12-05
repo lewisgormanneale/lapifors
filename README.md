@@ -6,7 +6,7 @@ Named after the spell that turns things into rabbits: the goal is to make the ga
 
 **This repository contains no game content.** Lapifors reads the data files from your own copy of the game (disc image or installed folder) at runtime. Never commit game files or anything extracted from them.
 
-Status: scaffolding. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
+Status: the importer works; next is the Unreal package inspector. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
 
 ## Building
 
@@ -18,6 +18,18 @@ cmake --build build
 ctest --test-dir build
 ./build/lapifors --help
 ```
+
+## Importing your game
+
+Point Lapifors at your disc image (`.cue`, `.bin` or `.iso`), a folder copied from the disc, or an installed copy:
+
+```sh
+./build/lapifors import "/path/to/HPPoA.cue"
+./build/lapifors import "/path/to/HPPoA.cue" --list        # just show what it found
+./build/lapifors import "/path/to/EU disc.cue" --language nl
+```
+
+The data goes to a per-user folder (`~/Library/Application Support/Lapifors/hp3` on macOS, `~/.local/share/lapifors/hp3` on Linux, `%APPDATA%\Lapifors\hp3` on Windows), or wherever `--dest` says. Executables and DLLs from the disc are never copied, and Lapifors refuses to import into its own source folder.
 
 ## Contributing
 

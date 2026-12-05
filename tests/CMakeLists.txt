@@ -10,3 +10,8 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_game_file_guard.py
                 ${PROJECT_SOURCE_DIR}/tools/check_no_game_files.py)
 endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME import_end_to_end
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_import.py $<TARGET_FILE:lapifors>)
+endif()
