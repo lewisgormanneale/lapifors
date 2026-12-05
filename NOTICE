@@ -11,6 +11,12 @@ Third-party code:
   Downloaded at build time by CMake; used for ZIP inflate, CRC-32 and PNG writing.
 - SDL 3.4.14 (zlib), https://github.com/libsdl-org/SDL
   Downloaded and built by CMake; used for windows, input and rendering.
+- FFmpeg 9.0.3 (LGPL 2.1 or later), https://ffmpeg.org
+  Downloaded and built by CMake as shared libraries (libavformat, libavcodec,
+  libavutil) with only the Bink demuxer and decoders; used to decode the game's
+  Bink sounds and movies. Its source is the unmodified release tag n9.0.3 from
+  https://github.com/FFmpeg/FFmpeg, and the libraries can be replaced with any
+  compatible build.
 
 Code adapted from SurrealEngine (https://github.com/dpjudas/SurrealEngine) will be
 credited here with its license text when it is added.

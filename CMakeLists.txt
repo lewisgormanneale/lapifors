@@ -49,6 +49,12 @@ if(LAPIFORS_VIEWER)
     FetchContent_MakeAvailable(SDL3)
 endif()
 
+option(LAPIFORS_BINK "Decode Bink sounds and movies (builds a minimal FFmpeg)" ON)
+set(LAPIFORS_HAVE_FFMPEG OFF)
+if(LAPIFORS_BINK)
+    include(cmake/FFmpegBink.cmake)
+endif()
+
 configure_file(src/app/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/lapifors/version.h @ONLY)
 
 add_library(lapifors_core STATIC
@@ -57,22 +63,40 @@ add_library(lapifors_core STATIC
     src/import/iso9660.cpp
     src/import/zip_reader.cpp
     src/import/importer.cpp
+    src/media/bink.cpp
+    src/media/wav.cpp
     src/platform/paths.cpp
     src/unreal/archive.cpp
     src/unreal/package.cpp
     src/unreal/properties.cpp
+    src/unreal/sound.cpp
     src/unreal/static_mesh.cpp
     src/unreal/texture.cpp)
 target_include_directories(lapifors_core PUBLIC src)
 target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_warnings)
+if(LAPIFORS_HAVE_FFMPEG)
+    target_compile_definitions(lapifors_core PRIVATE LAPIFORS_HAVE_FFMPEG)
+    target_link_libraries(lapifors_core PUBLIC lapifors::ffmpeg)
+endif()
 
-add_executable(lapifors src/app/main.cpp src/app/import_command.cpp src/app/pkg_command.cpp src/app/tex_command.cpp src/app/mesh_command.cpp)
+add_executable(lapifors src/app/main.cpp src/app/import_command.cpp src/app/pkg_command.cpp src/app/tex_command.cpp src/app/mesh_command.cpp
+    src/app/sound_command.cpp)
 target_include_directories(lapifors PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated src)
 target_link_libraries(lapifors PRIVATE lapifors_core lapifors_warnings)
 if(LAPIFORS_VIEWER)
     target_sources(lapifors PRIVATE src/app/view_command.cpp)
     target_compile_definitions(lapifors PRIVATE LAPIFORS_HAVE_VIEWER)
     target_link_libraries(lapifors PRIVATE SDL3::SDL3-static)
+endif()
+
+if(LAPIFORS_HAVE_FFMPEG AND NOT WIN32)
+    set_property(TARGET lapifors APPEND PROPERTY BUILD_RPATH ${LAPIFORS_FFMPEG_LIBRARY_DIR})
+endif()
+if(WIN32 AND LAPIFORS_HAVE_FFMPEG)
+    # Put FFmpeg's DLLs next to lapifors.exe.
+    add_custom_command(TARGET lapifors POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:lapifors> $<TARGET_FILE_DIR:lapifors>
+        COMMAND_EXPAND_LISTS)
 endif()
 
 include(CTest)

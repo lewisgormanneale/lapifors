@@ -30,3 +30,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME static_meshes
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_mesh.py $<TARGET_FILE:lapifors>)
 endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME sounds
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_sound.py $<TARGET_FILE:lapifors>)
+endif()

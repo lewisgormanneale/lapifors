@@ -44,7 +44,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 | SurrealEngine | Own codebase; borrow its UE1 VM/package code with credit | zlib-style license; credited in `NOTICE` |
 | Platform + graphics | SDL3 + SDL_GPU | |
 | UnrealScript | Interpret the original bytecode | compile-to-C++ only if profiling demands it |
-| Audio / video | miniaudio + stb_vorbis; FFmpeg for Bink 1 movies | |
+| Audio / video | miniaudio + stb_vorbis; FFmpeg for Bink (sounds and movies) | FFmpeg built by CMake with only the Bink parts, LGPL, shared |
 | Reference version | US disc first; EU language packs later | |
 | License | MIT | |
 
@@ -53,7 +53,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 1. Scaffold and guardrails (this repo layout, CI, game-file checks) (done)
 2. Importer: `lapifors import <disc.cue | .iso | folder>` (done)
 3. Package inspector: `lapifors pkg <file>` and `lapifors pkg --scan <folder>` (done)
-4. Asset decoders and viewers: textures (done: `lapifors tex`, `lapifors view`), static meshes (done: `lapifors mesh`), then skeletal meshes and sounds
+4. Asset decoders and viewers: textures (done: `lapifors tex`, `lapifors view`), static meshes (done: `lapifors mesh`), sounds (done: `lapifors sound`), then skeletal meshes
 5. First light: fly through a level's BSP and static meshes
 6. UnrealScript VM: `Entry.unr` and the main menu run
 7. Playable first level (`HP3_Adv1Express`)
@@ -109,6 +109,22 @@ Lapifors never runs or redistributes the original executable or DLLs.
   before some triangles were removed) and runs past the index buffer.
 - The `Materials` property is an array of structs. Each element is its own tagged
   property list (`Material`, `EnableCollision`).
+
+## Sound notes
+
+- `lapifors sound --scan` decodes all 3,791 sounds in a US import (206 minutes): 3,722
+  Bink audio and 69 PCM WAVE, mostly 22,050 Hz mono. Every decoded Bink sound is as long
+  as its Bink header says, to within one video frame.
+- `.uax` Sound layout: properties (none in this game), the file type as a name (`bik` or
+  `wav`), then a lazy array (uint32 position after the data, compact-index size, the
+  file), then extra bytes.
+- The extra bytes: 8 for sound effects; for dialogue (`alldialog.uax`) a block of
+  lip-sync data, 26 floats per frame after a short header. Not decoded yet.
+- Bink audio inside sounds is a whole Bink file (`BIKi`) with no video frames. FFmpeg's
+  `bink` demuxer and `binkaudio_rdft` decoder read it from memory through a custom
+  `AVIOContext`. Music is separate Ogg Vorbis files in `Music/`.
+- FFmpeg is pinned to a release tag in `cmake/FFmpegBink.cmake` and configured with
+  `--disable-everything`, so only the Bink demuxer and decoders are built.
 
 ## Game data rules
 
