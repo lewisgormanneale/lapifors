@@ -70,6 +70,29 @@ std::array<std::int32_t, 3> PropertyList::get_rotator(std::string_view name) con
     return r;
 }
 
+std::optional<PropertyList> PropertyList::struct_value(const Package& pkg, std::string_view name,
+                                                       std::int32_t index) const {
+    const Property* p = find(name, index);
+    if (!p || p->type != PropertyType::Struct) return std::nullopt;
+    std::string error;
+    auto out = read_properties(pkg, data_.subspan(0, p->value_offset + p->size), p->value_offset, error);
+    if (out) out->data_ = data_;
+    return out;
+}
+
+std::vector<std::int32_t> PropertyList::int_array(std::string_view name) const {
+    std::vector<std::int32_t> out;
+    const Property* p = find(name);
+    if (!p || p->type != PropertyType::Array) return out;
+    MemoryByteSource src(data_.subspan(p->value_offset, p->size));
+    Archive ar(src);
+    const std::int32_t count = ar.compact_index();
+    if (!ar.ok() || count < 0 || static_cast<std::uint64_t>(count) * 4 > p->size) return out;
+    for (std::int32_t i = 0; i < count; ++i) out.push_back(static_cast<std::int32_t>(ar.u32()));
+    if (!ar.ok()) out.clear();
+    return out;
+}
+
 std::vector<PropertyList> PropertyList::struct_array(const Package& pkg, std::string_view name) const {
     std::vector<PropertyList> out;
     const Property* p = find(name);

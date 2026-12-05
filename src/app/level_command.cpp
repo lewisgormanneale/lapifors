@@ -155,6 +155,7 @@ int print_scene(const fs::path& path) {
     std::printf("BSP:       %zu triangles\n", s->stats.bsp_triangles);
     std::printf("meshes:    %zu static mesh actors, %zu triangles drawn\n", s->stats.static_mesh_actors,
                 s->stats.static_mesh_triangles);
+    std::printf("terrain:   %zu (%zu triangles over all layers)\n", s->stats.terrains, s->stats.terrain_triangles);
     std::printf("textures:  %zu (%.1f megatexels)\n", s->textures.size(), static_cast<double>(texels) / 1e6);
     std::printf("draws:     %zu of %zu meshes\n", s->draws.size(), s->meshes.size());
     std::printf("start:     (%.0f, %.0f, %.0f) facing %.0f degrees\n", s->start[0], s->start[1], s->start[2],

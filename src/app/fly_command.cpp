@@ -258,8 +258,9 @@ int run_fly(std::span<char*> args) {
         std::fprintf(stderr, "lapifors fly: %s: %s\n", file.c_str(), error.c_str());
         return 1;
     }
-    std::printf("scene:     %zu BSP triangles, %zu static mesh actors (%zu triangles), %zu textures\n",
-                s->stats.bsp_triangles, s->stats.static_mesh_actors, s->stats.static_mesh_triangles, s->textures.size());
+    std::printf("scene:     %zu BSP triangles, %zu static mesh actors (%zu triangles), %zu terrains, %zu textures\n",
+                s->stats.bsp_triangles, s->stats.static_mesh_actors, s->stats.static_mesh_triangles, s->stats.terrains,
+                s->textures.size());
     if (s->stats.missing_materials) std::printf("materials: %zu could not be loaded\n", s->stats.missing_materials);
     if (!shot.empty()) return screenshot(*s, shot, w, h);
     return fly(*s, "Lapifors - " + path_to_utf8(path_from_utf8(file).stem()));

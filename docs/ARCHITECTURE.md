@@ -54,7 +54,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 2. Importer: `lapifors import <disc.cue | .iso | folder>` (done)
 3. Package inspector: `lapifors pkg <file>` and `lapifors pkg --scan <folder>` (done)
 4. Asset decoders and viewers: textures (done: `lapifors tex`, `lapifors view`), static meshes (done: `lapifors mesh`), sounds (done: `lapifors sound`), skeletal meshes and animations (done: `lapifors mesh`, `lapifors anim`)
-5. First light: fly through a level's BSP and static meshes (done: `lapifors level`, `lapifors fly`; terrain next)
+5. First light: fly through a level's BSP and static meshes (done: `lapifors level`, `lapifors fly`, including terrain)
 6. UnrealScript VM: `Entry.unr` and the main menu run
 7. Playable first level (`HP3_Adv1Express`)
 8. Full game, saves, movies, EU languages
@@ -145,6 +145,12 @@ Lapifors never runs or redistributes the original executable or DLLs.
   (Shader.Diffuse, Combiner.Material1, FinalBlend and TexModifier .Material,
   MaterialSwitch.Current); imports into other packages resolve through
   `unreal::PackageSet`. Section and static-mesh UVs are already normalised.
+- Terrain (15 of the 34 maps, mostly outdoors) is rebuilt from each TerrainInfo's
+  G16 heightmap: vertex (x, y) sits at Location + TerrainScale * (x - W/2, y - H/2,
+  (height - 32768) / 256). QuadVisibilityBitmap and EdgeTurnBitmap give holes and
+  the diagonal per quad. Layers come from the `Layers` fixed array of TerrainLayer
+  structs (texture, alpha map, TerrainMatrix for UVs); for now layer 0 is drawn
+  solid and later layers are alpha-tested by their alpha map, with no smooth blend.
 - In the US maps every material resolves; for example HP3_InsideHub draws 29,428 BSP
   triangles and 1,374 static mesh actors (147,798 triangles) with 209 textures.
 - Unreal is left-handed (X forward, Y right, Z up); the view matrix maps it to a

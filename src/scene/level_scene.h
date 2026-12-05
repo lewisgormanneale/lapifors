@@ -1,7 +1,7 @@
 #pragma once
 
-// Builds a drawable scene from a map: the level's BSP surfaces plus every
-// static mesh actor, with their materials resolved to decoded textures.
+// Builds a drawable scene from a map: the level's BSP surfaces, terrain and
+// every static mesh actor, with their materials resolved to decoded textures.
 // Needs no GPU; the fly-through view uploads the result.
 
 #include <array>
@@ -38,6 +38,8 @@ struct SceneStats {
     std::size_t bsp_triangles = 0;
     std::size_t static_mesh_actors = 0;
     std::size_t static_mesh_triangles = 0;  // summed over every actor
+    std::size_t terrains = 0;
+    std::size_t terrain_triangles = 0;  // summed over layers
     std::size_t missing_materials = 0;
     std::size_t skipped_actors = 0;
 };

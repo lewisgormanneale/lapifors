@@ -80,8 +80,8 @@ To browse textures in a window (Left/Right to step through, Up/Down to zoom, B t
 ## Flying through a level
 
 `lapifors fly` opens a window on the GPU (Metal on macOS, Vulkan on Linux and, for
-now, Windows) and draws a map's BSP and static meshes with their textures. Lighting
-is a fixed key light for now; terrain, light maps and characters come later.
+now, Windows) and draws a map's BSP, terrain and static meshes with their textures.
+Lighting is a fixed key light for now; light maps and characters come later.
 
 ```sh
 ./build/lapifors fly path/to/HP3_Adv1Express.unr        # WASD + mouse, Space/C up/down, Shift fast, Esc quits

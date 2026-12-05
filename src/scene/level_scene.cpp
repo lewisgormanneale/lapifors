@@ -10,6 +10,7 @@
 #include "unreal/package_set.h"
 #include "unreal/properties.h"
 #include "unreal/static_mesh.h"
+#include "unreal/terrain.h"
 
 namespace lapifors::scene {
 
@@ -164,6 +165,11 @@ public:
             warn("actor " + pkg.object_path(ref) + ": " + error);
             return;
         }
+        if (props->get_bool("bDeleteMe")) return;
+        if (iequals(cls, "TerrainInfo")) {
+            add_terrain(pkg, ref);
+            return;
+        }
         const V3 location = props->get_vector("Location");
         const auto rot = props->get_rotator("Rotation");
         if (lower_contains(cls, "playerstart") && !found_start_) {
@@ -188,6 +194,81 @@ public:
         for (std::size_t m : *sections) {
             scene_.draws.push_back({m, t});
             scene_.stats.static_mesh_triangles += scene_.meshes[m].indices.size() / 3;
+        }
+    }
+
+    void add_terrain(const Package& pkg, ObjectRef ref) {
+        std::string error;
+        auto t = read_terrain(set_, pkg, ref, error);
+        if (!t) {
+            warn("terrain " + pkg.object_path(ref) + ": " + error);
+            ++scene_.stats.skipped_actors;
+            return;
+        }
+        ++scene_.stats.terrains;
+        const int w = t->width, h = t->height;
+        std::vector<V3> pos(static_cast<std::size_t>(w) * h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) pos[static_cast<std::size_t>(y) * w + x] = t->vertex(x, y);
+        auto at = [&](int x, int y) { return pos[static_cast<std::size_t>(std::clamp(y, 0, h - 1)) * w + std::clamp(x, 0, w - 1)]; };
+        std::vector<std::uint8_t> light(pos.size());
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const V3 dx = at(x + 1, y), mx = at(x - 1, y), dy = at(x, y + 1), my = at(x, y - 1);
+                const V3 a{dx[0] - mx[0], dx[1] - mx[1], dx[2] - mx[2]};
+                const V3 b{dy[0] - my[0], dy[1] - my[1], dy[2] - my[2]};
+                const V3 n{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+                light[static_cast<std::size_t>(y) * w + x] = shade(n[2] < 0 ? V3{-n[0], -n[1], -n[2]} : n);
+            }
+        std::vector<std::uint32_t> indices;
+        for (int y = 0; y + 1 < h; ++y)
+            for (int x = 0; x + 1 < w; ++x) {
+                if (!t->quad_visible(x, y)) continue;
+                const auto i00 = static_cast<std::uint32_t>(y * w + x), i10 = i00 + 1;
+                const auto i01 = i00 + static_cast<std::uint32_t>(w), i11 = i01 + 1;
+                if (t->quad_turned(x, y))
+                    indices.insert(indices.end(), {i00, i10, i11, i00, i11, i01});
+                else
+                    indices.insert(indices.end(), {i00, i10, i01, i10, i11, i01});
+            }
+        if (indices.empty()) return;
+        for (std::size_t li = 0; li < t->layers.size(); ++li) {
+            const auto& layer = t->layers[li];
+            // Layer weights from its alpha map, stretched over the heightmap.
+            std::optional<RgbaImage> alpha;
+            if (li > 0 && layer.alpha_map) {
+                std::string aerr;
+                alpha = load_texture(set_, set_.resolve(pkg, layer.alpha_map), aerr);
+                if (!alpha) warn("terrain alpha map: " + aerr);
+            }
+            SceneMesh mesh;
+            mesh.name = t->name + " layer " + std::to_string(li);
+            BlendMode blend;
+            std::tie(mesh.texture, blend) = material(pkg, layer.texture);
+            mesh.blend = li == 0 ? BlendMode::Opaque : BlendMode::Masked;
+            mesh.vertices.resize(pos.size());
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const std::size_t i = static_cast<std::size_t>(y) * w + x;
+                    auto& v = mesh.vertices[i];
+                    const V3& p = pos[i];
+                    for (int k = 0; k < 3; ++k) v.position[k] = p[k];
+                    v.uv[0] = layer.u_plane[0] * p[0] + layer.u_plane[1] * p[1] + layer.u_plane[3];
+                    v.uv[1] = layer.v_plane[0] * p[0] + layer.v_plane[1] * p[1] + layer.v_plane[3];
+                    v.colour[0] = v.colour[1] = v.colour[2] = light[i];
+                    v.colour[3] = 255;
+                    if (alpha && alpha->width > 0 && alpha->height > 0) {
+                        const int ax = std::min(x * alpha->width / w, alpha->width - 1);
+                        const int ay = std::min(y * alpha->height / h, alpha->height - 1);
+                        v.colour[3] = alpha->rgba[(static_cast<std::size_t>(ay) * alpha->width + ax) * 4 + 3];
+                    } else if (li > 0) {
+                        v.colour[3] = 0;
+                    }
+                }
+            mesh.indices = indices;
+            scene_.stats.terrain_triangles += indices.size() / 3;
+            scene_.meshes.push_back(std::move(mesh));
+            scene_.draws.push_back({scene_.meshes.size() - 1, render::Mat4{}});
         }
     }
 

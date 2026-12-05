@@ -124,7 +124,7 @@ struct Renderer::Impl {
         info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         info.depth_stencil_state.enable_depth_test = true;
         info.depth_stencil_state.enable_depth_write = true;
-        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;  // terrain layers are drawn coplanar
         info.target_info.color_target_descriptions = &colour;
         info.target_info.num_color_targets = 1;
         info.target_info.depth_stencil_format = depth_format;

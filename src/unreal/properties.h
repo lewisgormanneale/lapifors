@@ -45,6 +45,11 @@ public:
     std::array<float, 3> get_vector(std::string_view name, std::array<float, 3> fallback = {}) const;
     std::array<std::int32_t, 3> get_rotator(std::string_view name) const;
 
+    // A Struct property's own tagged properties (for structs stored that way).
+    std::optional<PropertyList> struct_value(const Package& pkg, std::string_view name, std::int32_t index = 0) const;
+    // An Array property of ints (or other 4-byte values).
+    std::vector<std::int32_t> int_array(std::string_view name) const;
+
     // For an Array property whose elements are structs: each element's properties.
     std::vector<PropertyList> struct_array(const Package& pkg, std::string_view name) const;
 

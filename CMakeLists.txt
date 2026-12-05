@@ -78,6 +78,7 @@ add_library(lapifors_core STATIC
     src/unreal/skeletal.cpp
     src/unreal/sound.cpp
     src/unreal/static_mesh.cpp
+    src/unreal/terrain.cpp
     src/unreal/texture.cpp)
 target_include_directories(lapifors_core PUBLIC src)
 target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_warnings)
