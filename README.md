@@ -6,11 +6,11 @@ Named after the spell that turns things into rabbits: the goal is to make the ga
 
 **This repository contains no game content.** Lapifors reads the data files from your own copy of the game (disc image or installed folder) at runtime. Never commit game files or anything extracted from them.
 
-Status: the importer, package inspector and texture decoder work; next are meshes, sounds and a viewer window. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
+Status: the importer, package inspector, texture decoder and texture viewer work; next are meshes and sounds. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
 
 ## Building
 
-Requires CMake 3.24+ and a C++20 compiler (Xcode 15+, GCC 12+, Clang 15+ or MSVC 2022).
+Requires CMake 3.24+ and a C++20 compiler (Xcode 15+, GCC 12+, Clang 15+ or MSVC 2022). CMake downloads and builds SDL3 the first time, which takes a minute or two. On Linux, install [SDL3's build dependencies](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies) first, or pass `-DLAPIFORS_VIEWER=OFF` to build only the command-line tools.
 
 ```sh
 cmake -S . -B build
@@ -48,6 +48,12 @@ The data goes to a per-user folder (`~/Library/Application Support/Lapifors/hp3`
 ```
 
 Exported images are game data: keep them outside the repository.
+
+To browse textures in a window (Left/Right to step through, Up/Down to zoom, B to change the background):
+
+```sh
+./build/lapifors view ~/Library/Application\ Support/Lapifors/hp3/textures/HP3_Floors.utx
+```
 
 ## Contributing
 

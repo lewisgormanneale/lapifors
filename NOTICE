@@ -8,7 +8,9 @@ content; users supply data files from their own copy of the game.
 Third-party code:
 
 - miniz 3.0.2 (MIT), https://github.com/richgel999/miniz
-  Downloaded at build time by CMake; used for ZIP inflate and CRC-32.
+  Downloaded at build time by CMake; used for ZIP inflate, CRC-32 and PNG writing.
+- SDL 3.4.14 (zlib), https://github.com/libsdl-org/SDL
+  Downloaded and built by CMake; used for windows, input and rendering.
 
 Code adapted from SurrealEngine (https://github.com/dpjudas/SurrealEngine) will be
 credited here with its license text when it is added.

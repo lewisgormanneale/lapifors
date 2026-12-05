@@ -34,6 +34,21 @@ add_library(lapifors_miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
 target_include_directories(lapifors_miniz SYSTEM PUBLIC ${miniz_SOURCE_DIR})
 target_compile_definitions(lapifors_miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES MINIZ_NO_TIME)
 
+option(LAPIFORS_VIEWER "Build the windowed tools (needs SDL3, downloaded and built automatically)" ON)
+if(LAPIFORS_VIEWER)
+    # SDL3 (zlib license): windows, input, rendering.
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(SDL3
+        URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.14/SDL3-3.4.14.tar.gz
+        URL_HASH SHA256=30d4aa2b3037718142b32dffd4e72f917ebb6cc5227150e7bb9c45efb2153aeb
+        DOWNLOAD_EXTRACT_TIMESTAMP ON
+        EXCLUDE_FROM_ALL)
+    FetchContent_MakeAvailable(SDL3)
+endif()
+
 configure_file(src/app/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/lapifors/version.h @ONLY)
 
 add_library(lapifors_core STATIC
@@ -53,6 +68,11 @@ target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_warni
 add_executable(lapifors src/app/main.cpp src/app/import_command.cpp src/app/pkg_command.cpp src/app/tex_command.cpp)
 target_include_directories(lapifors PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated src)
 target_link_libraries(lapifors PRIVATE lapifors_core lapifors_warnings)
+if(LAPIFORS_VIEWER)
+    target_sources(lapifors PRIVATE src/app/view_command.cpp)
+    target_compile_definitions(lapifors PRIVATE LAPIFORS_HAVE_VIEWER)
+    target_link_libraries(lapifors PRIVATE SDL3::SDL3-static)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
