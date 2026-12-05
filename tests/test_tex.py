@@ -1,6 +1,5 @@
 """Tests for `lapifors tex` using a fake texture package. Usage: test_tex.py <lapifors binary>"""
 
-import os
 import struct
 import subprocess
 import sys
@@ -89,9 +88,8 @@ class TexTests(unittest.TestCase):
         if "view" not in help_text:
             self.skipTest("built without the viewer")
         shot = self.tmp / "shot.png"
-        env = dict(os.environ, SDL_VIDEODRIVER="offscreen", SDL_RENDER_DRIVER="software")
         r = subprocess.run([LAPIFORS, "view", self.pkg, "--name", "SolidRed", "--screenshot", shot],
-                           capture_output=True, text=True, env=env)
+                           capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         w, h, rgba = read_png_rgba(shot)
         cx, cy = w // 2, h // 2 + 12

@@ -263,19 +263,32 @@ int run_view(std::span<char*> args) {
         start = static_cast<std::size_t>(it - viewer.entries().begin());
     }
 
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        std::fprintf(stderr, "lapifors view: cannot start video: %s\n", SDL_GetError());
-        return 1;
-    }
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
-    if (!SDL_CreateWindowAndRenderer("Lapifors", 1024, 768, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY,
-                                     &window, &renderer)) {
-        std::fprintf(stderr, "lapifors view: cannot open a window: %s\n", SDL_GetError());
-        SDL_Quit();
-        return 1;
+    SDL_Surface* canvas = nullptr;
+    if (!screenshot.empty()) {
+        // Headless: draw with the software renderer into a surface, no window needed.
+        canvas = SDL_CreateSurface(1024, 768, SDL_PIXELFORMAT_ABGR8888);
+        renderer = canvas ? SDL_CreateSoftwareRenderer(canvas) : nullptr;
+        if (!renderer) {
+            std::fprintf(stderr, "lapifors view: cannot create a renderer: %s\n", SDL_GetError());
+            if (canvas) SDL_DestroySurface(canvas);
+            return 1;
+        }
+    } else {
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            std::fprintf(stderr, "lapifors view: cannot start video: %s\n", SDL_GetError());
+            return 1;
+        }
+        if (!SDL_CreateWindowAndRenderer("Lapifors", 1024, 768,
+                                         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window,
+                                         &renderer)) {
+            std::fprintf(stderr, "lapifors view: cannot open a window: %s\n", SDL_GetError());
+            SDL_Quit();
+            return 1;
+        }
     }
-    SDL_SetRenderVSync(renderer, 1);
+    if (window) SDL_SetRenderVSync(renderer, 1);
 
     int result = 0;
     viewer.select(renderer, start);
@@ -316,7 +329,8 @@ int run_view(std::span<char*> args) {
         }
     }
     SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
+    if (window) SDL_DestroyWindow(window);
+    if (canvas) SDL_DestroySurface(canvas);
     SDL_Quit();
     return result;
 }
