@@ -89,6 +89,9 @@ if(LAPIFORS_VIEWER)
     target_link_libraries(lapifors PRIVATE SDL3::SDL3-static)
 endif()
 
+if(LAPIFORS_HAVE_FFMPEG AND NOT WIN32)
+    set_property(TARGET lapifors APPEND PROPERTY BUILD_RPATH ${LAPIFORS_FFMPEG_LIBRARY_DIR})
+endif()
 if(WIN32 AND LAPIFORS_HAVE_FFMPEG)
     # Put FFmpeg's DLLs next to lapifors.exe.
     add_custom_command(TARGET lapifors POST_BUILD

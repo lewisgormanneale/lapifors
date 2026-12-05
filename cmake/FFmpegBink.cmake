@@ -80,7 +80,7 @@ foreach(_lib IN LISTS _ff_libs)
     set(_major ${_ff_${_lib}_major})
     if(WIN32)
         set(_ff_${_lib}_location ${_ff_install}/bin/${_lib}-${_major}.dll)
-        set(_ff_${_lib}_implib ${_ff_install}/lib/${_lib}.lib)
+        set(_ff_${_lib}_implib ${_ff_install}/bin/${_lib}.lib)  # FFmpeg installs it beside the DLL
         list(APPEND _ff_byproducts ${_ff_${_lib}_implib})
     elseif(APPLE)
         set(_ff_${_lib}_location ${_ff_install}/lib/lib${_lib}.${_major}.dylib)
@@ -145,6 +145,10 @@ foreach(_lib IN LISTS _ff_libs)
     add_dependencies(lapifors_ff_${_lib} ffmpeg_bink)
     target_link_libraries(lapifors_ffmpeg INTERFACE lapifors_ff_${_lib})
 endforeach()
+
+# Where the shared libraries are, for the build tree's run path (macOS needs it set:
+# FFmpeg's install names are @rpath/...).
+set(LAPIFORS_FFMPEG_LIBRARY_DIR ${_ff_install}/lib)
 
 set(LAPIFORS_HAVE_FFMPEG ON)
 message(STATUS "Bink support: FFmpeg ${LAPIFORS_FFMPEG_TAG} (Bink parts only, LGPL, shared)")
