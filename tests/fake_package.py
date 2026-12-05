@@ -310,3 +310,39 @@ def build_level_package(bad_vert_pool=False):
     lv += ci(0) + i32(7777, 1) + ci(model)
     w.add_export(level_cls, "myLevel", bytes(lv))
     return w.build()
+
+
+def build_script_package(script_size_error=0):
+    """A class "Greeter" with an int property, one function with assorted bytecode
+    (Let, DynArrayRemove, DelegateFunction, Return string, Return nothing) and
+    default properties. `script_size_error` makes the recorded size wrong."""
+    w = PackageWriter()
+    core = w.add_import("Core", "Package", 0, "Core")
+    class_cls = 0  # a class export's class is "Class"
+    int_prop_cls = w.add_import("Core", "Class", core, "IntProperty")
+    func_cls = w.add_import("Core", "Class", core, "Function")
+    obj_cls = w.add_import("Core", "Class", core, "Object")
+    i32 = lambda v: struct.pack("<i", v)
+    # Exports are numbered from 1 in the order added: 1 Greeter, 2 Count, 3 Hello.
+    greeter, count, hello = 1, 2, 3
+    code = (b"\x0f" + b"\x01" + compact_index(count) + b"\x1d" + i32(5) +             # Count = 5
+            b"\x41" + b"\x01" + compact_index(count) + b"\x25" + b"\x26" +          # Remove(Count, 0, 1)
+            b"\x43" + compact_index(count) + compact_index(w.name("OnHello")) + b"\x17\x16" +  # OnHello(self)
+            b"\x04\x1fhi\x00" +                                                    # return "hi"
+            b"\x04\x0b")                                                           # return
+    mem_size = 11 + 8 + 11 + 5 + 2
+    state_part = bytes(8) + b"\xff" * 8 + b"\xff\xff" + i32(0)
+    class_data = (compact_index(obj_cls) + compact_index(0) + compact_index(0) + compact_index(hello) +
+                  compact_index(w.name("Greeter")) + compact_index(0) + i32(-1) + i32(-1) + i32(0) +
+                  state_part + struct.pack("<I", 0) + bytes(16) +
+                  compact_index(0) + compact_index(0) + compact_index(0) + compact_index(w.name("System")) +
+                  compact_index(0) +
+                  w.prop("Count", 2, i32(3)) + w.none())
+    prop_data = w.none() + compact_index(0) + compact_index(0) + i32(1) + struct.pack("<I", 0) + compact_index(0)
+    func_data = (w.none() + compact_index(0) + compact_index(count) + compact_index(0) + compact_index(0) +
+                 compact_index(w.name("Hello")) + compact_index(0) + i32(10) + i32(100) +
+                 i32(mem_size + script_size_error) + code + struct.pack("<HBI", 0, 0, 0))
+    w.add_export(class_cls, "Greeter", class_data)
+    w.add_export(int_prop_cls, "Count", prop_data, outer=greeter)
+    w.add_export(func_cls, "Hello", func_data, outer=greeter)
+    return w.build()

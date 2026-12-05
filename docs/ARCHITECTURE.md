@@ -55,7 +55,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 3. Package inspector: `lapifors pkg <file>` and `lapifors pkg --scan <folder>` (done)
 4. Asset decoders and viewers: textures (done: `lapifors tex`, `lapifors view`), static meshes (done: `lapifors mesh`), sounds (done: `lapifors sound`), skeletal meshes and animations (done: `lapifors mesh`, `lapifors anim`)
 5. First light: fly through a level's BSP and static meshes (done: `lapifors level`, `lapifors fly`, including terrain)
-6. UnrealScript VM: `Entry.unr` and the main menu run
+6. UnrealScript VM: `Entry.unr` and the main menu run (script reader done: `lapifors script`)
 7. Playable first level (`HP3_Adv1Express`)
 8. Full game, saves, movies, EU languages
 9. Later: widescreen/high-res, UE1 mode for the first two Potter games
@@ -180,6 +180,31 @@ Lapifors never runs or redistributes the original executable or DLLs.
   textures; actors fill those from their `Skins` property.
 - Dialogue sounds carry lip-sync data, and the character animations have viseme
   sequences (`AI`, `E`, `O`, `U`, ...) that it probably drives.
+
+## Script notes
+
+- `lapifors script --scan` reads all 12 US script packages exactly: 1,685 classes, 131 structs,
+  546 states, 8,090 functions (67,804 statements, 1,088,997 bytes of bytecode), every
+  property, constant, enum and the 1,770 source text buffers.
+- Struct (version 129): super, next, script text, children, friendly name, C++ text,
+  line, text position, in-memory script size, then the bytecode. Functions add native
+  index (u16), operator precedence (u8), flags (u32) and, for net functions, a
+  replication offset. States add probe and ignore masks (u64 each), label table
+  offset (u16) and state flags (u32).
+- Classes have no tagged properties before their struct data. After the state part:
+  class flags, GUID, dependencies (class, deep, script CRC), package imports (names),
+  within, config name, hidden categories (names), then the default properties.
+- Properties: super, next, array dimension (i32), flags (u32), category (name),
+  replication offset when the property is replicated, then the class-specific
+  reference(s).
+- Bytecode is stored with compact indices but its offsets (jumps, labels, sizes)
+  count the in-memory form, where object and name references take 4 bytes. Parsing
+  tracks that size and must land exactly on the recorded script size, which catches
+  any wrong token layout. Tokens that differ from UE1: 0x0E EatString takes only an
+  expression; 0x36 struct member, 0x37 dynamic array length, 0x38 global function,
+  0x39 primitive cast (u8 type), 0x40/0x41 dynamic array insert/remove (array,
+  index, count), 0x43 delegate call (property, name, arguments), 0x44 delegate
+  value (name), 0x45 delegate assignment.
 
 ## Sound notes
 

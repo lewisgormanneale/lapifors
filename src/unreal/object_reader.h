@@ -33,6 +33,10 @@ public:
     }
 
     std::uint64_t tell() const { return ar_.tell(); }
+    void seek(std::uint64_t pos) {
+        if (pos > size()) throw ParseError("truncated");
+        ar_.seek(pos);
+    }
     std::uint64_t size() const { return ar_.size(); }
 
     std::uint8_t u8() { return check(ar_.u8()); }
