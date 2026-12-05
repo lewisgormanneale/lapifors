@@ -7,5 +7,8 @@ namespace lapifors {
 int run_import(std::span<char*> args);
 int run_pkg(std::span<char*> args);
 int run_tex(std::span<char*> args);
+#ifdef LAPIFORS_HAVE_VIEWER
+int run_view(std::span<char*> args);
+#endif
 
 }  // namespace lapifors

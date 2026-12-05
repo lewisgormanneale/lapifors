@@ -1,5 +1,6 @@
 """Tests for `lapifors tex` using a fake texture package. Usage: test_tex.py <lapifors binary>"""
 
+import os
 import struct
 import subprocess
 import sys
@@ -82,6 +83,19 @@ class TexTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("textures:  2 decoded, 0 failed", r.stdout)
         self.assertIn("colours:   2 of 2 match", r.stdout)
+
+    def test_viewer_screenshot(self):
+        help_text = subprocess.run([LAPIFORS, "--help"], capture_output=True, text=True).stdout
+        if "view" not in help_text:
+            self.skipTest("built without the viewer")
+        shot = self.tmp / "shot.png"
+        env = dict(os.environ, SDL_VIDEODRIVER="offscreen", SDL_RENDER_DRIVER="software")
+        r = subprocess.run([LAPIFORS, "view", self.pkg, "--name", "SolidRed", "--screenshot", shot],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        w, h, rgba = read_png_rgba(shot)
+        cx, cy = w // 2, h // 2 + 12
+        self.assertEqual(rgba[(cy * w + cx) * 4:(cy * w + cx) * 4 + 4], bytes([255, 0, 0, 255]))
 
     def test_refuses_output_inside_repo(self):
         repo = Path(__file__).resolve().parent.parent
