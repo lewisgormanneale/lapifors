@@ -55,6 +55,21 @@ ObjectRef PropertyList::get_object(std::string_view name) const {
     return ar.ok() ? r : 0;
 }
 
+std::array<float, 3> PropertyList::get_vector(std::string_view name, std::array<float, 3> fallback) const {
+    const Property* p = find(name);
+    if (!p || p->size < 12) return fallback;
+    std::array<float, 3> v;
+    std::memcpy(v.data(), data_.data() + p->value_offset, 12);
+    return v;
+}
+
+std::array<std::int32_t, 3> PropertyList::get_rotator(std::string_view name) const {
+    const Property* p = find(name);
+    std::array<std::int32_t, 3> r{};
+    if (p && p->size >= 12) std::memcpy(r.data(), data_.data() + p->value_offset, 12);
+    return r;
+}
+
 std::vector<PropertyList> PropertyList::struct_array(const Package& pkg, std::string_view name) const {
     std::vector<PropertyList> out;
     const Property* p = find(name);

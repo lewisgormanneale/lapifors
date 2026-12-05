@@ -17,6 +17,7 @@
 #include "platform/paths.h"
 #include "platform/text.h"
 #include "unreal/package.h"
+#include "unreal/package_set.h"
 #include "unreal/texture.h"
 
 namespace lapifors {
@@ -37,33 +38,6 @@ int usage() {
                  "holds the package.\n");
     return 1;
 }
-
-// Finds and caches packages by name for cross-package references.
-class PackageSet {
-public:
-    explicit PackageSet(fs::path root) : root_(std::move(root)) {}
-
-    const Package* get(const std::string& name) {
-        std::string key = to_lower(name);
-        if (auto it = cache_.find(key); it != cache_.end()) return it->second.get();
-        std::unique_ptr<Package> pkg;
-        std::error_code ec;
-        for (auto it = fs::recursive_directory_iterator(root_, ec);
-             it != fs::recursive_directory_iterator(); it.increment(ec)) {
-            if (ec) break;
-            if (it->is_regular_file() && iequals(path_to_utf8(it->path().stem()), name)) {
-                std::string error;
-                if (auto p = Package::open(it->path(), error)) pkg = std::make_unique<Package>(std::move(*p));
-                break;
-            }
-        }
-        return (cache_[key] = std::move(pkg)).get();
-    }
-
-private:
-    fs::path root_;
-    std::map<std::string, std::unique_ptr<Package>> cache_;
-};
 
 // Loads a texture's palette, following an import into another package if needed.
 std::optional<std::vector<std::uint8_t>> palette_for(const Package& pkg, const TextureInfo& tex,
@@ -121,11 +95,6 @@ bool write_png(const fs::path& path, const std::vector<std::uint8_t>& rgba, int 
     out.write(static_cast<const char*>(png), static_cast<std::streamsize>(len));
     mz_free(png);
     return static_cast<bool>(out);
-}
-
-fs::path data_root_for(const fs::path& package_path) {
-    // <data>/<folder>/<Package.ext>: other packages live under <data>.
-    return fs::absolute(package_path).parent_path().parent_path();
 }
 
 std::vector<ObjectRef> texture_refs(const Package& pkg) {

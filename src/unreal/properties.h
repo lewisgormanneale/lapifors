@@ -3,6 +3,7 @@
 // Unreal "tagged properties": the self-describing list of property values at
 // the start of every serialised object, ending with the name "None".
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -40,6 +41,9 @@ public:
     float get_float(std::string_view name, float fallback = 0) const;
     bool get_bool(std::string_view name, bool fallback = false) const;
     ObjectRef get_object(std::string_view name) const;
+    // A struct of three floats (Vector) or three ints (Rotator: pitch, yaw, roll).
+    std::array<float, 3> get_vector(std::string_view name, std::array<float, 3> fallback = {}) const;
+    std::array<std::int32_t, 3> get_rotator(std::string_view name) const;
 
     // For an Array property whose elements are structs: each element's properties.
     std::vector<PropertyList> struct_array(const Package& pkg, std::string_view name) const;

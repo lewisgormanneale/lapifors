@@ -1,0 +1,75 @@
+#include "unreal/package_set.h"
+
+#include "platform/paths.h"
+#include "platform/text.h"
+
+namespace lapifors::unreal {
+
+namespace fs = std::filesystem;
+
+PackageSet::PackageSet(fs::path root) : root_(std::move(root)) {}
+
+const Package* PackageSet::open(const fs::path& path, std::string& error) {
+    const std::string key = to_lower(path_to_utf8(path.stem()));
+    if (auto it = cache_.find(key); it != cache_.end() && it->second) return it->second.get();
+    auto pkg = Package::open(path, error);
+    if (!pkg) return nullptr;
+    return (cache_[key] = std::make_unique<Package>(std::move(*pkg))).get();
+}
+
+const Package* PackageSet::get(const std::string& name) {
+    const std::string key = to_lower(name);
+    if (auto it = cache_.find(key); it != cache_.end()) return it->second.get();
+    if (!indexed_) {
+        indexed_ = true;
+        std::error_code ec;
+        for (auto it = fs::recursive_directory_iterator(root_, ec); it != fs::recursive_directory_iterator();
+             it.increment(ec)) {
+            if (ec) break;
+            if (it->is_regular_file(ec)) index_.emplace(to_lower(path_to_utf8(it->path().stem())), it->path());
+        }
+    }
+    std::unique_ptr<Package> pkg;
+    if (auto it = index_.find(key); it != index_.end()) {
+        std::string error;
+        if (auto p = Package::open(it->second, error)) pkg = std::make_unique<Package>(std::move(*p));
+    }
+    return (cache_[key] = std::move(pkg)).get();
+}
+
+std::string PackageSet::class_of(const Package& pkg, ObjectRef ref) {
+    if (ref > 0 && static_cast<std::size_t>(ref) <= pkg.exports().size())
+        return pkg.export_class(pkg.exports()[static_cast<std::size_t>(ref - 1)]);
+    if (ref < 0 && static_cast<std::size_t>(-ref) <= pkg.imports().size())
+        return pkg.name(pkg.imports()[static_cast<std::size_t>(-ref - 1)].class_name);
+    return {};
+}
+
+ObjectHandle PackageSet::resolve(const Package& pkg, ObjectRef ref) {
+    if (ref > 0) {
+        if (static_cast<std::size_t>(ref) > pkg.exports().size()) return {};
+        return {&pkg, ref};
+    }
+    if (ref == 0 || static_cast<std::size_t>(-ref) > pkg.imports().size()) return {};
+    // Package.Group.Name: the first part names the package that holds it.
+    const std::string path = pkg.object_path(ref);
+    const auto dot = path.find('.');
+    if (dot == std::string::npos) return {};
+    const Package* other = get(path.substr(0, dot));
+    if (!other) return {};
+    const std::string inner = path.substr(dot + 1);
+    const std::string cls = class_of(pkg, ref);
+    for (std::size_t i = 0; i < other->exports().size(); ++i) {
+        const auto r = static_cast<ObjectRef>(i + 1);
+        if (iequals(other->export_class(other->exports()[i]), cls) && iequals(other->object_path(r), inner))
+            return {other, r};
+    }
+    const ObjectRef r = other->find_export(path.substr(path.rfind('.') + 1), cls);
+    return r ? ObjectHandle{other, r} : ObjectHandle{};
+}
+
+fs::path data_root_for(const fs::path& package_path) {
+    return fs::absolute(package_path).parent_path().parent_path();
+}
+
+}  // namespace lapifors::unreal

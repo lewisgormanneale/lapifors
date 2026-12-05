@@ -66,9 +66,13 @@ add_library(lapifors_core STATIC
     src/media/bink.cpp
     src/media/wav.cpp
     src/platform/paths.cpp
+    src/render/math.cpp
+    src/scene/level_scene.cpp
     src/unreal/archive.cpp
+    src/unreal/material.cpp
     src/unreal/model.cpp
     src/unreal/package.cpp
+    src/unreal/package_set.cpp
     src/unreal/properties.cpp
     src/unreal/pose.cpp
     src/unreal/skeletal.cpp
@@ -88,7 +92,11 @@ add_executable(lapifors src/app/main.cpp src/app/import_command.cpp src/app/pkg_
 target_include_directories(lapifors PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated src)
 target_link_libraries(lapifors PRIVATE lapifors_core lapifors_warnings)
 if(LAPIFORS_VIEWER)
-    target_sources(lapifors PRIVATE src/app/view_command.cpp)
+    add_library(lapifors_render STATIC src/render/renderer.cpp)
+    target_include_directories(lapifors_render PUBLIC src)
+    target_link_libraries(lapifors_render PUBLIC SDL3::SDL3-static PRIVATE lapifors_warnings)
+    target_sources(lapifors PRIVATE src/app/view_command.cpp src/app/fly_command.cpp)
+    target_link_libraries(lapifors PRIVATE lapifors_render)
     target_compile_definitions(lapifors PRIVATE LAPIFORS_HAVE_VIEWER)
     target_link_libraries(lapifors PRIVATE SDL3::SDL3-static)
 endif()

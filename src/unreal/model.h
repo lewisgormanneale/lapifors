@@ -122,6 +122,10 @@ struct Model {
 std::optional<Model> read_model(const Package& pkg, ObjectRef ref, std::string& error);
 std::vector<std::string> validate(const Model& model);
 
+// Whether a node is a visible polygon: it has render vertices and its surface
+// is not invisible, a portal or a fake backdrop.
+bool drawable(const Model& model, const BspNode& node);
+
 struct Level {
     std::vector<ObjectRef> actors;  // 0 entries are empty slots
     std::string url_protocol, url_host, url_map, url_portal;

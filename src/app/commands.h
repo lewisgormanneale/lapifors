@@ -13,6 +13,7 @@ int run_level(std::span<char*> args);
 int run_sound(std::span<char*> args);
 #ifdef LAPIFORS_HAVE_VIEWER
 int run_view(std::span<char*> args);
+int run_fly(std::span<char*> args);
 #endif
 
 }  // namespace lapifors

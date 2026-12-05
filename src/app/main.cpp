@@ -36,6 +36,7 @@ constexpr Command kCommands[] = {
     {"sound", "List, check and export sounds", lapifors::run_sound},
 #ifdef LAPIFORS_HAVE_VIEWER
     {"view", "Browse a package's textures in a window", lapifors::run_view},
+    {"fly", "Fly through a map in a window", lapifors::run_fly},
 #endif
 };
 
