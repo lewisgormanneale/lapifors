@@ -1,0 +1,68 @@
+# Lapifors architecture
+
+Lapifors is a clean-room reimplementation of the Unreal Engine 2 runtime used by
+*Harry Potter and the Prisoner of Azkaban* (PC, 2004). It loads the game's own
+packages and runs the game's own compiled UnrealScript, so the engine is new code
+but the gameplay is the original.
+
+## Why this works
+
+- Every package on the disc is UE2 package version 129, licensee 0, uncompressed.
+- Gameplay lives almost entirely in UnrealScript bytecode (`HGame.u`, `kwGame.u`).
+  The game-specific native DLL exports only three script natives
+  (`PersistentStore.CreateSlot`, `PersistentStore.FindSlot`,
+  `KWBeamSegment.UpdateChain`). The remaining natives are the standard UE2
+  Core/Engine set.
+- The discs store data as plain deflate ZIPs inside an ISO 9660/Joliet image
+  (raw MODE1/2352 `.bin`/`.cue` dumps are common), so importing needs no Windows tools.
+
+Lapifors never runs or redistributes the original executable or DLLs.
+
+## Layers
+
+```
+ disc image / install folder
+        │  lapifors import
+        ▼
+ per-user game data folder  (~/Library/Application Support/Lapifors, XDG, %APPDATA%)
+        │
+ ┌──────┴──────────────────────────── Lapifors engine (C++20) ─┐
+ │ package loader → object system → UnrealScript VM            │
+ │                                     │ native calls          │
+ │ natives: Core, Engine, 3 from KWGame                        │
+ │ renderer · audio · movies · input · collision               │
+ └──────┬──────────────────────────────────────────────────────┘
+        ▼
+ SDL3 + SDL_GPU  (Metal on macOS, Vulkan on Linux, D3D12 on Windows)
+```
+
+## Decisions
+
+| Area | Choice | Notes |
+| --- | --- | --- |
+| Language | C++20, CMake | |
+| SurrealEngine | Own codebase; borrow its UE1 VM/package code with credit | zlib-style license; credited in `NOTICE` |
+| Platform + graphics | SDL3 + SDL_GPU | |
+| UnrealScript | Interpret the original bytecode | compile-to-C++ only if profiling demands it |
+| Audio / video | miniaudio + stb_vorbis; FFmpeg for Bink 1 movies | |
+| Reference version | US disc first; EU language packs later | |
+| License | MIT | |
+
+## Milestones
+
+1. Scaffold and guardrails (this repo layout, CI, game-file checks)
+2. Importer: `lapifors import <disc.cue | .iso | folder>`
+3. Package inspector: `lapifors pkg <file>`
+4. Asset viewers (textures, meshes, sounds) via SDL_GPU
+5. First light: fly through a level's BSP and static meshes
+6. UnrealScript VM: `Entry.unr` and the main menu run
+7. Playable first level (`HP3_Adv1Express`)
+8. Full game, saves, movies, EU languages
+9. Later: widescreen/high-res, UE1 mode for the first two Potter games
+
+## Game data rules
+
+- Never commit game files or anything extracted from them. `.gitignore`, the
+  pre-commit hook (`tools/install-hooks.sh`) and CI all enforce this.
+- Tests that need game data read its location from `LAPIFORS_GAME_DATA` and are
+  skipped when it is unset, so CI never needs the game.

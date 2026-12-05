@@ -1,0 +1,12 @@
+add_test(NAME cli_version COMMAND lapifors --version)
+set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "lapifors [0-9]+\\.[0-9]+\\.[0-9]+")
+
+add_test(NAME cli_help COMMAND lapifors --help)
+set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "import")
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME game_file_guard
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_game_file_guard.py
+                ${PROJECT_SOURCE_DIR}/tools/check_no_game_files.py)
+endif()

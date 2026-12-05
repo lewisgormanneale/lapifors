@@ -1,0 +1,3 @@
+#!/bin/sh
+# Lapifors pre-commit hook: refuse game files. Enable with tools/install-hooks.sh
+exec python3 "$(git rev-parse --show-toplevel)/tools/check_no_game_files.py" --staged

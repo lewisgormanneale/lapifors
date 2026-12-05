@@ -6,4 +6,23 @@ Named after the spell that turns things into rabbits: the goal is to make the ga
 
 **This repository contains no game content.** Lapifors reads the data files from your own copy of the game (disc image or installed folder) at runtime. Never commit game files or anything extracted from them.
 
-Status: planning and scaffolding.
+Status: scaffolding. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
+
+## Building
+
+Requires CMake 3.24+ and a C++20 compiler (Xcode 15+, GCC 12+, Clang 15+ or MSVC 2022).
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build
+./build/lapifors --help
+```
+
+## Contributing
+
+Run this once per clone to enable the hook that refuses game files:
+
+```sh
+tools/install-hooks.sh
+```
