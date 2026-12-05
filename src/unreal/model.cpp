@@ -213,4 +213,11 @@ std::optional<Level> read_level(const Package& pkg, std::string& error) {
     }
 }
 
+bool drawable(const Model& m, const BspNode& n) {
+    if (n.num_vertices < 3 || n.section < 0 || n.surf < 0 || static_cast<std::size_t>(n.surf) >= m.surfs.size())
+        return false;
+    const auto flags = m.surfs[static_cast<std::size_t>(n.surf)].poly_flags;
+    return !(flags & (kPolyInvisible | kPolyPortal | kPolyFakeBackdrop));
+}
+
 }  // namespace lapifors::unreal

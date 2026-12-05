@@ -34,6 +34,12 @@ class LevelTests(unittest.TestCase):
         self.assertIn("Model0: 1 nodes, 1 surfaces, 4 points, 1 sections", r.stdout)
         self.assertIn("visible:   2 triangles", r.stdout)
 
+    def test_scene(self):
+        r = run(self.map, "--scene")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("BSP:       2 triangles", r.stdout)
+        self.assertIn("meshes:    0 static mesh actors", r.stdout)
+
     def test_obj(self):
         out = self.tmp / "fake.obj"
         r = run(self.map, "--obj", out)

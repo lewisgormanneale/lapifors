@@ -12,6 +12,7 @@
 
 #include "platform/paths.h"
 #include "platform/text.h"
+#include "scene/level_scene.h"
 #include "unreal/model.h"
 #include "unreal/package.h"
 
@@ -24,18 +25,14 @@ using namespace unreal;
 
 int usage() {
     std::fprintf(stderr,
-                 "usage: lapifors level <map.unr> [--obj FILE]\n"
+                 "usage: lapifors level <map.unr> [--obj FILE] [--scene]\n"
                  "       lapifors level --scan <folder>\n"
                  "\n"
                  "Reads a map's level and BSP geometry and checks it. --obj writes the visible\n"
-                 "BSP surfaces as a Wavefront .obj file. --scan checks every map under a folder.\n");
+                 "BSP surfaces as a Wavefront .obj file. --scene builds what `lapifors fly` draws\n"
+                 "(BSP, static mesh actors, textures) and reports on it. --scan checks every map\n"
+                 "under a folder.\n");
     return 1;
-}
-
-bool drawable(const Model& m, const BspNode& n) {
-    if (n.num_vertices < 3 || n.section < 0) return false;
-    const auto flags = m.surfs[static_cast<std::size_t>(n.surf)].poly_flags;
-    return !(flags & (kPolyInvisible | kPolyPortal | kPolyFakeBackdrop));
 }
 
 std::size_t triangle_count(const Model& m) {
@@ -146,16 +143,42 @@ int scan(const fs::path& dir) {
     return failed + models_failed == 0 ? 0 : 1;
 }
 
+int print_scene(const fs::path& path) {
+    std::string error;
+    auto s = scene::build_level_scene(path, error);
+    if (!s) {
+        std::fprintf(stderr, "lapifors level: %s: %s\n", path_to_utf8(path).c_str(), error.c_str());
+        return 1;
+    }
+    std::size_t texels = 0;
+    for (const auto& t : s->textures) texels += t.image.rgba.size() / 4;
+    std::printf("BSP:       %zu triangles\n", s->stats.bsp_triangles);
+    std::printf("meshes:    %zu static mesh actors, %zu triangles drawn\n", s->stats.static_mesh_actors,
+                s->stats.static_mesh_triangles);
+    std::printf("terrain:   %zu (%zu triangles over all layers)\n", s->stats.terrains, s->stats.terrain_triangles);
+    std::printf("textures:  %zu (%.1f megatexels)\n", s->textures.size(), static_cast<double>(texels) / 1e6);
+    std::printf("draws:     %zu of %zu meshes\n", s->draws.size(), s->meshes.size());
+    std::printf("start:     (%.0f, %.0f, %.0f) facing %.0f degrees\n", s->start[0], s->start[1], s->start[2],
+                s->start_yaw * 180.0 / 3.14159265358979);
+    std::printf("problems:  %zu materials missing, %zu actors unreadable\n", s->stats.missing_materials,
+                s->stats.skipped_actors);
+    for (const auto& w : s->warnings) std::printf("    %s\n", w.c_str());
+    return 0;
+}
+
 }  // namespace
 
 int run_level(std::span<char*> args) {
     std::string file;
     fs::path obj;
+    bool scene_info = false;
     for (std::size_t i = 0; i < args.size(); ++i) {
         std::string_view a = args[i];
         if (a == "--scan") {
             if (i + 1 >= args.size()) return usage();
             return scan(path_from_utf8(args[i + 1]));
+        } else if (a == "--scene") {
+            scene_info = true;
         } else if (a == "--obj" && i + 1 < args.size()) {
             obj = path_from_utf8(args[++i]);
         } else if (!a.empty() && a[0] != '-' && file.empty()) {
@@ -165,6 +188,7 @@ int run_level(std::span<char*> args) {
         }
     }
     if (file.empty()) return usage();
+    if (scene_info) return print_scene(path_from_utf8(file));
     std::string error;
     auto pkg = Package::open(path_from_utf8(file), error);
     if (!pkg) {

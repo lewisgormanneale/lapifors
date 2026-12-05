@@ -1,0 +1,38 @@
+#pragma once
+
+// Turns an Unreal material reference (Texture, Shader, Combiner, FinalBlend,
+// TexModifiers...) into the texture to draw with, decoded to RGBA8.
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "unreal/package_set.h"
+
+namespace lapifors::unreal {
+
+enum class BlendMode : std::uint8_t { Opaque, Masked, Translucent, Modulated };
+
+struct ResolvedMaterial {
+    ObjectHandle texture;  // the base (diffuse) texture
+    BlendMode blend = BlendMode::Opaque;
+    bool two_sided = false;
+};
+
+// Follows the material graph from `ref` in `pkg` to its diffuse texture.
+std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package& pkg, ObjectRef ref,
+                                                 std::string& error);
+
+struct RgbaImage {
+    int width = 0;
+    int height = 0;
+    std::vector<std::uint8_t> rgba;
+    bool masked = false;
+};
+
+// Decodes a texture's largest available mip, finding its palette in another
+// package if it lives there.
+std::optional<RgbaImage> load_texture(PackageSet& set, ObjectHandle texture, std::string& error);
+
+}  // namespace lapifors::unreal

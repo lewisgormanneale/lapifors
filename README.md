@@ -77,6 +77,23 @@ To browse textures in a window (Left/Right to step through, Up/Down to zoom, B t
 ./build/lapifors level --scan ~/Library/Application\ Support/Lapifors/hp3
 ```
 
+## Flying through a level
+
+`lapifors fly` opens a window on the GPU (Metal on macOS, Vulkan on Linux and, for
+now, Windows) and draws a map's BSP, terrain and static meshes with their textures.
+Lighting is a fixed key light for now; light maps and characters come later.
+
+```sh
+./build/lapifors fly path/to/HP3_Adv1Express.unr        # WASD + mouse, Space/C up/down, Shift fast, Esc quits
+./build/lapifors fly path/to/HP3_Adv1Express.unr --screenshot ~/Desktop/express.png
+./build/lapifors fly --test ~/Desktop/gpu-check.png     # built-in scene, no game data
+./build/lapifors level path/to/HP3_Adv1Express.unr --scene   # what fly would draw, without a GPU
+```
+
+Shaders are written in GLSL (`src/render/shaders/`) and compiled to SPIR-V and Metal
+by `tools/build_shaders.py` (needs `glslangValidator` and `spirv-cross`); the
+generated headers are committed, so building Lapifors does not need either tool.
+
 ## Sounds
 
 ```sh

@@ -1,0 +1,114 @@
+#include "unreal/material.h"
+
+#include "platform/text.h"
+#include "unreal/properties.h"
+#include "unreal/texture.h"
+
+namespace lapifors::unreal {
+
+namespace {
+
+// FinalBlend's FrameBufferBlending values.
+constexpr std::uint8_t kFbOverwrite = 0, kFbModulate = 1, kFbAlphaBlend = 2, kFbAlphaModulate = 3;
+constexpr std::uint8_t kFbTranslucent = 4, kFbDarken = 5, kFbBrighten = 6;
+
+}  // namespace
+
+std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package& pkg, ObjectRef ref,
+                                                 std::string& error) {
+    ResolvedMaterial out;
+    const Package* p = &pkg;
+    for (int depth = 0; depth < 16; ++depth) {
+        ObjectHandle h = set.resolve(*p, ref);
+        if (!h) {
+            error = ref ? "cannot find material " + p->object_path(ref) : "no material";
+            return std::nullopt;
+        }
+        p = h.pkg;
+        const ExportEntry& e = p->exports()[static_cast<std::size_t>(h.ref - 1)];
+        const std::string cls = p->export_class(e);
+        std::vector<std::uint8_t> bytes;
+        if (!p->read_export_data(e, bytes)) {
+            error = "cannot read " + p->object_path(h.ref);
+            return std::nullopt;
+        }
+        auto start = skip_object_header(e, bytes);
+        std::optional<PropertyList> props;
+        if (start) props = read_properties(*p, bytes, *start, error);
+        if (!props) {
+            error = p->object_path(h.ref) + ": " + error;
+            return std::nullopt;
+        }
+        if (props->get_bool("TwoSided")) out.two_sided = true;
+        if (iequals(cls, "Texture")) {
+            out.texture = h;
+            if (props->get_bool("bMasked") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Masked;
+            if (props->get_bool("bAlphaTexture") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Translucent;
+            return out;
+        }
+        ObjectRef next = 0;
+        if (iequals(cls, "Shader")) {
+            next = props->get_object("Diffuse");
+            if (props->get_object("Opacity") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Masked;
+        } else if (iequals(cls, "Combiner")) {
+            next = props->get_object("Material1");
+            if (!next) next = props->get_object("Material2");
+        } else if (iequals(cls, "MaterialSwitch")) {
+            next = props->get_object("Current");
+        } else {
+            // FinalBlend and every TexModifier wrap a single Material.
+            if (iequals(cls, "FinalBlend") && out.blend == BlendMode::Opaque) {
+                switch (props->get_byte("FrameBufferBlending", kFbOverwrite)) {
+                    case kFbModulate: case kFbDarken: out.blend = BlendMode::Modulated; break;
+                    case kFbAlphaBlend: case kFbAlphaModulate: case kFbTranslucent: case kFbBrighten:
+                        out.blend = BlendMode::Translucent; break;
+                    default:
+                        if (props->get_bool("AlphaTest")) out.blend = BlendMode::Masked;
+                        break;
+                }
+            }
+            next = props->get_object("Material");
+        }
+        if (!next) {
+            error = cls + " " + p->object_path(h.ref) + " has no texture";
+            return std::nullopt;
+        }
+        ref = next;
+    }
+    error = "material chain too deep";
+    return std::nullopt;
+}
+
+std::optional<RgbaImage> load_texture(PackageSet& set, ObjectHandle texture, std::string& error) {
+    if (!texture) {
+        error = "no texture";
+        return std::nullopt;
+    }
+    auto tex = read_texture(*texture.pkg, texture.ref, error);
+    if (!tex) return std::nullopt;
+    const std::size_t level = first_available_mip(*tex);
+    if (level >= tex->mips.size()) {
+        error = "texture has no data";
+        return std::nullopt;
+    }
+    std::optional<std::vector<std::uint8_t>> palette;
+    if (tex->format == TextureFormat::P8) {
+        ObjectHandle pal = set.resolve(*texture.pkg, tex->palette);
+        if (!pal) {
+            error = "palette not found";
+            return std::nullopt;
+        }
+        palette = read_palette(*pal.pkg, pal.ref, error);
+        if (!palette) return std::nullopt;
+    }
+    auto rgba = decode_rgba(*tex, level, palette ? &*palette : nullptr, error);
+    if (!rgba) return std::nullopt;
+    RgbaImage img;
+    img.width = tex->mips[level].width;
+    img.height = tex->mips[level].height;
+    img.rgba = std::move(*rgba);
+    img.masked = tex->masked;
+    return img;
+}
+
+}  // namespace lapifors::unreal
