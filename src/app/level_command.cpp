@@ -1,0 +1,211 @@
+// `lapifors level`: read a map's level and BSP geometry, check it, and export it.
+
+#include "app/commands.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "platform/paths.h"
+#include "platform/text.h"
+#include "unreal/model.h"
+#include "unreal/package.h"
+
+namespace lapifors {
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace unreal;
+
+int usage() {
+    std::fprintf(stderr,
+                 "usage: lapifors level <map.unr> [--obj FILE]\n"
+                 "       lapifors level --scan <folder>\n"
+                 "\n"
+                 "Reads a map's level and BSP geometry and checks it. --obj writes the visible\n"
+                 "BSP surfaces as a Wavefront .obj file. --scan checks every map under a folder.\n");
+    return 1;
+}
+
+bool drawable(const Model& m, const BspNode& n) {
+    if (n.num_vertices < 3 || n.section < 0) return false;
+    const auto flags = m.surfs[static_cast<std::size_t>(n.surf)].poly_flags;
+    return !(flags & (kPolyInvisible | kPolyPortal | kPolyFakeBackdrop));
+}
+
+std::size_t triangle_count(const Model& m) {
+    std::size_t n = 0;
+    for (const auto& node : m.nodes)
+        if (drawable(m, node)) n += node.num_vertices - 2u;
+    return n;
+}
+
+bool write_obj(const fs::path& path, const Package& pkg, const Model& m) {
+    std::ofstream out(path, std::ios::trunc);
+    out << "# " << m.name << " (exported by Lapifors; game data, do not commit)\n";
+    // One vertex per section vertex, numbered in section order.
+    std::vector<std::size_t> base(m.sections.size());
+    std::size_t next = 1;
+    for (std::size_t s = 0; s < m.sections.size(); ++s) {
+        base[s] = next;
+        for (const auto& v : m.sections[s].vertices)
+            out << "v " << v.position[0] << ' ' << v.position[2] << ' ' << -v.position[1] << '\n';
+        next += m.sections[s].vertices.size();
+    }
+    for (const auto& sec : m.sections)
+        for (const auto& v : sec.vertices) out << "vt " << v.uv[0] << ' ' << -v.uv[1] << '\n';
+    for (std::size_t s = 0; s < m.sections.size(); ++s) {
+        const auto mat = m.sections[s].material;
+        out << "g section" << s << "\nusemtl " << (mat ? pkg.object_path(mat) : std::string("none")) << '\n';
+        for (const auto& n : m.nodes) {
+            if (n.section != static_cast<std::int32_t>(s) || !drawable(m, n)) continue;
+            const std::size_t first = base[s] + static_cast<std::size_t>(n.first_vertex);
+            for (int k = 1; k + 1 < n.num_vertices; ++k) {
+                std::size_t a = first, b = first + static_cast<std::size_t>(k), c = b + 1;
+                out << "f " << a << '/' << a << ' ' << b << '/' << b << ' ' << c << '/' << c << '\n';
+            }
+        }
+    }
+    return static_cast<bool>(out);
+}
+
+struct LevelInfo {
+    std::optional<Level> level;
+    std::optional<Model> model;
+    std::vector<std::string> problems;
+};
+
+LevelInfo load(const Package& pkg) {
+    LevelInfo info;
+    std::string error;
+    info.level = read_level(pkg, error);
+    if (!info.level) {
+        info.problems.push_back(error);
+        return info;
+    }
+    info.model = read_model(pkg, info.level->model, error);
+    if (!info.model) {
+        info.problems.push_back("BSP: " + error);
+        return info;
+    }
+    info.problems = validate(*info.model);
+    return info;
+}
+
+int scan(const fs::path& dir) {
+    std::error_code ec;
+    std::vector<fs::path> files;
+    for (auto it = fs::recursive_directory_iterator(dir, ec); it != fs::recursive_directory_iterator();
+         it.increment(ec)) {
+        if (ec) break;
+        if (it->is_regular_file() && to_lower(path_to_utf8(it->path().extension())) == ".unr")
+            files.push_back(it->path());
+    }
+    std::sort(files.begin(), files.end());
+    std::size_t failed = 0, nodes = 0, tris = 0, actors = 0, models = 0, models_failed = 0;
+    for (const auto& f : files) {
+        std::string error;
+        std::string rel = path_to_utf8(fs::relative(f, dir, ec));
+        auto pkg = Package::open(f, error);
+        if (!pkg) {
+            std::printf("FAIL  %s: %s\n", rel.c_str(), error.c_str());
+            ++failed;
+            continue;
+        }
+        auto info = load(*pkg);
+        if (!info.problems.empty()) {
+            std::printf("FAIL  %s: %s\n", rel.c_str(), info.problems[0].c_str());
+            ++failed;
+            continue;
+        }
+        nodes += info.model->nodes.size();
+        tris += triangle_count(*info.model);
+        actors += static_cast<std::size_t>(
+            std::count_if(info.level->actors.begin(), info.level->actors.end(), [](ObjectRef a) { return a != 0; }));
+        // Every other Model in the map (brushes, movers, volumes).
+        for (std::size_t i = 0; i < pkg->exports().size(); ++i) {
+            if (pkg->export_class(pkg->exports()[i]) != "Model") continue;
+            ++models;
+            auto m = read_model(*pkg, static_cast<ObjectRef>(i + 1), error);
+            std::vector<std::string> problems = m ? validate(*m) : std::vector<std::string>{error};
+            if (!problems.empty()) {
+                if (models_failed++ < 10)
+                    std::printf("FAIL  %s: %s: %s\n", rel.c_str(), pkg->object_path(static_cast<ObjectRef>(i + 1)).c_str(),
+                                problems[0].c_str());
+            }
+        }
+    }
+    std::printf("maps:      %zu read and consistent, %zu failed\n", files.size() - failed, failed);
+    std::printf("models:    %zu read and consistent, %zu failed\n", models - models_failed, models_failed);
+    std::printf("level BSP: %zu nodes, %zu visible triangles, %zu actors\n", nodes, tris, actors);
+    return failed + models_failed == 0 ? 0 : 1;
+}
+
+}  // namespace
+
+int run_level(std::span<char*> args) {
+    std::string file;
+    fs::path obj;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        std::string_view a = args[i];
+        if (a == "--scan") {
+            if (i + 1 >= args.size()) return usage();
+            return scan(path_from_utf8(args[i + 1]));
+        } else if (a == "--obj" && i + 1 < args.size()) {
+            obj = path_from_utf8(args[++i]);
+        } else if (!a.empty() && a[0] != '-' && file.empty()) {
+            file = a;
+        } else {
+            return usage();
+        }
+    }
+    if (file.empty()) return usage();
+    std::string error;
+    auto pkg = Package::open(path_from_utf8(file), error);
+    if (!pkg) {
+        std::fprintf(stderr, "lapifors level: %s: %s\n", file.c_str(), error.c_str());
+        return 1;
+    }
+    auto info = load(*pkg);
+    if (!info.level || !info.model) {
+        std::fprintf(stderr, "lapifors level: %s: %s\n", file.c_str(), info.problems[0].c_str());
+        return 1;
+    }
+    const auto& l = *info.level;
+    const auto& m = *info.model;
+    std::printf("map:       %s (saved as %s)\n", file.c_str(), l.url_map.c_str());
+    std::printf("actors:    %zu\n",
+                static_cast<std::size_t>(std::count_if(l.actors.begin(), l.actors.end(), [](ObjectRef a) { return a != 0; })));
+    std::map<std::string, std::size_t> classes;
+    for (ObjectRef a : l.actors)
+        if (a > 0) ++classes[pkg->export_class(pkg->exports()[static_cast<std::size_t>(a - 1)])];
+    std::vector<std::pair<std::size_t, std::string>> top;
+    for (const auto& [c, n] : classes) top.emplace_back(n, c);
+    std::sort(top.rbegin(), top.rend());
+    for (std::size_t i = 0; i < top.size() && i < 8; ++i) std::printf("    %5zu  %s\n", top[i].first, top[i].second.c_str());
+    std::printf("BSP:       %s: %zu nodes, %zu surfaces, %zu points, %zu sections, %zu zones, %zu leaves\n",
+                m.name.c_str(), m.nodes.size(), m.surfs.size(), m.points.size(), m.sections.size(), m.zones.size(),
+                m.leaves.size());
+    std::printf("visible:   %zu triangles\n", triangle_count(m));
+    std::printf("bounds:    (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f)\n", m.bounds[0], m.bounds[1], m.bounds[2], m.bounds[3],
+                m.bounds[4], m.bounds[5]);
+    for (const auto& p : info.problems) std::printf("problem:   %s\n", p.c_str());
+    if (!obj.empty()) {
+        if (is_inside_lapifors_repo(obj)) {
+            std::fprintf(stderr, "lapifors level: refusing to write game geometry inside the Lapifors source folder\n");
+            return 1;
+        }
+        if (!write_obj(obj, *pkg, m)) {
+            std::fprintf(stderr, "lapifors level: cannot write %s\n", path_to_utf8(obj).c_str());
+            return 1;
+        }
+    }
+    return info.problems.empty() ? 0 : 1;
+}
+
+}  // namespace lapifors

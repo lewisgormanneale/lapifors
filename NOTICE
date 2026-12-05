@@ -23,6 +23,9 @@ Format references (no code copied):
 - UE Viewer / umodel (MIT), https://github.com/gildor2/UEViewer
   Its notes on Unreal Engine 2 skeletal meshes and animations guided the readers
   in src/unreal/skeletal.cpp.
+- SurrealEngine (zlib-style license), https://github.com/dpjudas/SurrealEngine
+  Its UE1 Model reader was the starting point for the UE2 BSP layout in
+  src/unreal/model.cpp.
 
 Code adapted from SurrealEngine (https://github.com/dpjudas/SurrealEngine) will be
 credited here with its license text when it is added.

@@ -268,3 +268,45 @@ def build_skeletal_package():
     a += ci(1) + f(0) + ci(w.name("Bend")) + ci(0) + i32(0, 10) + ci(0) + f(30)
     w.add_export(anim_cls, "StickAnim", bytes(a))
     return w.build()
+
+
+def build_level_package(bad_vert_pool=False):
+    """A map: a Level ("myLevel") whose BSP model is one 100x100 floor quad in one section."""
+    w = PackageWriter()
+    engine = w.add_import("Core", "Package", 0, "Engine")
+    level_cls = w.add_import("Core", "Class", engine, "Level")
+    model_cls = w.add_import("Core", "Class", engine, "Model")
+    floor = w.add_import("Engine", "Texture", engine, "FloorTex")
+    f = lambda *v: struct.pack("<%df" % len(v), *v)
+    i32 = lambda *v: struct.pack("<%di" % len(v), *v)
+    ci = compact_index
+    quad = [(0, 0, 0), (100, 0, 0), (100, 100, 0), (0, 100, 0)]
+
+    m = bytearray(w.none())
+    m += f(0, 0, 0, 100, 100, 0) + b"\x01" + f(50, 50, 0, 71)
+    m += ci(3) + f(0, 0, 1, 1, 0, 0, 0, 1, 0)                    # vectors: normal, U, V
+    m += ci(4) + b"".join(f(*p) for p in quad)                    # points
+    m += ci(1)                                                     # one node
+    m += f(0, 0, 1, 0) + struct.pack("<Q", 1) + b"\x00"
+    m += ci(9 if bad_vert_pool else 0) + ci(0) + ci(-1) + ci(-1) + ci(-1) + ci(-1) + ci(-1)
+    m += f(50, 50, 0, 71) + bytes(16) + bytes([0, 0, 4]) + i32(-1, -1) + i32(0, 0, -1)
+    m += ci(1) + ci(floor) + struct.pack("<I", 0) + ci(0) + ci(0) + ci(1) + ci(2) + ci(-1) + ci(0)
+    m += f(0, 0, 1, 0) + f(32)                                     # surface plane, light-map scale
+    m += ci(4) + b"".join(ci(i) + ci(0) for i in range(4))         # verts
+    m += i32(0, 0)                                                 # shared sides, zones
+    m += ci(0)                                                     # polys
+    m += ci(0) + ci(0) + ci(0) + ci(0)                             # bounds, hulls, leaves, lights
+    m += i32(0, 0)                                                 # root outside, linked
+    m += ci(1) + ci(4)
+    for x, y, z in quad:
+        m += f(x, y, z) + f(x / 100, y / 100) + f(0, 0) + f(0, 0, 1)
+    m += i32(1) + ci(floor) + i32(1) + struct.pack("<I", 0) + i32(-1)
+    m += bytes(8)  # light maps etc. follow in real maps; not read
+    model = w.add_export(model_cls, "Model0", bytes(m))
+
+    lv = bytearray(w.none()) + i32(2, 2) + ci(0) + ci(0)
+    for s in ("unreal", "", "Fake.unr", ""):
+        lv += fstring(s) if s else ci(0)
+    lv += ci(0) + i32(7777, 1) + ci(model)
+    w.add_export(level_cls, "myLevel", bytes(lv))
+    return w.build()

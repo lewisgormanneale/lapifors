@@ -6,7 +6,7 @@ Named after the spell that turns things into rabbits: the goal is to make the ga
 
 **This repository contains no game content.** Lapifors reads the data files from your own copy of the game (disc image or installed folder) at runtime. Never commit game files or anything extracted from them.
 
-Status: the importer, package inspector, texture decoder and viewer, static and skeletal mesh readers, animations and sound decoder work; next is a 3D view. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
+Status: the importer, package inspector, texture decoder and viewer, static and skeletal mesh readers, animations, sound decoder and level geometry reader work; next is a 3D view. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
 
 ## Building
 
@@ -68,6 +68,14 @@ To browse textures in a window (Left/Right to step through, Up/Down to zoom, B t
 ```
 
 `--pose SEQUENCE@FRAME` writes a skeletal mesh posed at that frame of its animation.
+
+## Levels
+
+```sh
+./build/lapifors level path/to/HP3_GroundsHub.unr                     # actors and BSP summary
+./build/lapifors level path/to/HP3_GroundsHub.unr --obj ~/Desktop/grounds.obj
+./build/lapifors level --scan ~/Library/Application\ Support/Lapifors/hp3
+```
 
 ## Sounds
 

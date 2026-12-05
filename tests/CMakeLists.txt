@@ -40,3 +40,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME skeletal
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_skeletal.py $<TARGET_FILE:lapifors>)
 endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME levels
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_level.py $<TARGET_FILE:lapifors>)
+endif()

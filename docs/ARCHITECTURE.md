@@ -54,7 +54,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 2. Importer: `lapifors import <disc.cue | .iso | folder>` (done)
 3. Package inspector: `lapifors pkg <file>` and `lapifors pkg --scan <folder>` (done)
 4. Asset decoders and viewers: textures (done: `lapifors tex`, `lapifors view`), static meshes (done: `lapifors mesh`), sounds (done: `lapifors sound`), skeletal meshes and animations (done: `lapifors mesh`, `lapifors anim`)
-5. First light: fly through a level's BSP and static meshes
+5. First light: fly through a level's BSP and static meshes (level reader done: `lapifors level`)
 6. UnrealScript VM: `Entry.unr` and the main menu run
 7. Playable first level (`HP3_Adv1Express`)
 8. Full game, saves, movies, EU languages
@@ -109,6 +109,29 @@ Lapifors never runs or redistributes the original executable or DLLs.
   before some triangles were removed) and runs past the index buffer.
 - The `Materials` property is an array of structs. Each element is its own tagged
   property list (`Material`, `EnableCollision`).
+
+## Level notes
+
+- `lapifors level --scan` reads all 34 maps: each Level object and all 11,743 Model
+  objects (level BSPs, brushes, volumes) pass the checks. The level BSPs hold 114,582
+  nodes and 306,297 visible triangles.
+- Level ("myLevel"): actor list (count, capacity, then references), the URL it was
+  saved with (protocol, host, map, portal, options, port, valid), then the BSP Model.
+  The rest of the Level (reach specs and so on) is not read yet.
+- Model (UE2, worked out from these maps starting from SurrealEngine's UE1 reader):
+  vectors, points, nodes, surfaces, verts, shared sides, zones (each with a trailing
+  float), polys, node bounds, leaf hulls, leaves, lights, root-outside and linked
+  flags, then render sections. Light maps and light-map textures follow and are not
+  read yet.
+- Nodes add an exclusive sphere bound, 16 always-zero bytes, and three ints after the
+  leaves: section, first vertex within that section, and light map.
+- Surfaces lost texture panning and the UE1 light-map index; they gained the plane
+  and a light-map scale.
+- Sections hold the editor-built render vertices (position, UV, light-map UV,
+  normal), then revision, material, node count, poly flags and light-map texture.
+  Each drawn node is a fan of `NumVertices` vertices from its section.
+- The vert pool can contain stale entries that point past the points array; no node
+  uses them.
 
 ## Skeletal mesh and animation notes
 
