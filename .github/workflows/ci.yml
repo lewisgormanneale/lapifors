@@ -40,6 +40,18 @@ jobs:
           sudo apt-get install -y libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxtst-dev \
             libxfixes-dev libxext-dev libwayland-dev libxkbcommon-dev wayland-protocols libegl-dev \
             libgl-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+      - name: Set up MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install MSYS2 make for FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make diffutils
+          # MSYS2's coreutils link.exe would shadow MSVC's linker.
+          if (Test-Path C:\msys64\usr\bin\link.exe) { Rename-Item C:\msys64\usr\bin\link.exe link-msys.exe }
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - name: Build

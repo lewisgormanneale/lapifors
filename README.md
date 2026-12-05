@@ -6,11 +6,13 @@ Named after the spell that turns things into rabbits: the goal is to make the ga
 
 **This repository contains no game content.** Lapifors reads the data files from your own copy of the game (disc image or installed folder) at runtime. Never commit game files or anything extracted from them.
 
-Status: the importer, package inspector, texture decoder and viewer, and static mesh reader work; next are skeletal meshes, sounds and a 3D view. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
+Status: the importer, package inspector, texture decoder and viewer, static mesh reader and sound decoder work; next are skeletal meshes and a 3D view. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
 
 ## Building
 
 Requires CMake 3.24+ and a C++20 compiler (Xcode 15+, GCC 12+, Clang 15+ or MSVC 2022). CMake downloads and builds SDL3 the first time, which takes a minute or two. On Linux, install [SDL3's build dependencies](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies) first, or pass `-DLAPIFORS_VIEWER=OFF` to build only the command-line tools.
+
+The game's sounds and movies are Bink files, so CMake also builds a small FFmpeg (only the Bink parts, LGPL, as shared libraries; about 10 seconds). That needs a shell and `make`, which macOS and Linux have. On Windows, install [MSYS2](https://www.msys2.org/) to `C:\msys64`, run `pacman -S make diffutils` in it, rename `C:\msys64\usr\bin\link.exe` (it hides MSVC's linker), and run CMake from a "x64 Native Tools Command Prompt for VS 2022". Pass `-DLAPIFORS_BINK=OFF` to build without Bink support.
 
 ```sh
 cmake -S . -B build
@@ -61,6 +63,14 @@ To browse textures in a window (Left/Right to step through, Up/Down to zoom, B t
 ./build/lapifors mesh path/to/HP3_Furniture_SM.usx                   # list meshes and materials
 ./build/lapifors mesh path/to/HP3_Furniture_SM.usx --obj ~/Desktop/obj # export as .obj
 ./build/lapifors mesh --scan ~/Library/Application\ Support/Lapifors/hp3
+```
+
+## Sounds
+
+```sh
+./build/lapifors sound path/to/soundeffects.uax                      # list sounds
+./build/lapifors sound path/to/soundeffects.uax --wav ~/Desktop/wav  # decode to .wav
+./build/lapifors sound --scan ~/Library/Application\ Support/Lapifors/hp3
 ```
 
 ## Contributing

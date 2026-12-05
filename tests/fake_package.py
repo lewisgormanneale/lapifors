@@ -189,3 +189,29 @@ def build_mesh_package():
     data += compact_index(0)                          # collision model
     w.add_export(mesh_cls, "Quad", bytes(data))
     return w.build()
+
+
+def wav_file(rate=22050, samples=(0, 1000, -1000, 32767, -32768)) -> bytes:
+    """A 16-bit mono PCM RIFF WAVE file."""
+    data = struct.pack("<%dh" % len(samples), *samples)
+    fmt = struct.pack("<HHIIHH", 1, 1, rate, rate * 2, 2, 16)
+    body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(data)) + data
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+def build_sound_package(bink_data=b"BIKi" + bytes(60)):
+    """Two sounds: a short WAVE ("Beep", in group "Fx") and a Bink one ("Line")."""
+    w = PackageWriter()
+    engine = w.add_import("Core", "Package", 0, "Engine")
+    sound_cls = w.add_import("Core", "Class", engine, "Sound")
+    core = w.add_import("Core", "Package", 0, "Core")
+    package_cls = w.add_import("Core", "Class", core, "Package")
+    group = w.add_export(package_cls, "Fx", w.none())
+
+    def sound(file_type, payload, extra):
+        return (w.none() + compact_index(w.name(file_type)) + struct.pack("<I", 0) +
+                compact_index(len(payload)) + payload + extra)
+
+    w.add_export(sound_cls, "Beep", sound("wav", wav_file(), bytes(8)), outer=group)
+    w.add_export(sound_cls, "Line", sound("bik", bink_data, b"lipsync"))
+    return w.build()
