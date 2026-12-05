@@ -1,0 +1,376 @@
+#include "vm/world.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "platform/text.h"
+#include "unreal/model.h"
+
+namespace lapifors::vm {
+
+World::World(Runtime& r) : rt(r) {
+    rt.world = this;
+    actor_class = rt.find_class("Engine", "Actor");
+}
+
+Property* World::find_prop(Class* c, NameId name) {
+    auto key = std::make_pair(c, name);
+    if (auto it = prop_cache_.find(key); it != prop_cache_.end()) return it->second;
+    Property* p = c ? c->find_property(name) : nullptr;
+    prop_cache_[key] = p;
+    return p;
+}
+
+Value& World::prop(Object* o, std::string_view name) {
+    if (!o) return dummy_ = Value();
+    Property* p = find_prop(o->cls, intern(name));
+    if (!p || static_cast<std::size_t>(p->slot) >= o->props.size()) return dummy_ = Value();
+    return o->props[static_cast<std::size_t>(p->slot)];
+}
+
+void World::begin_play(Object* a) {
+    for (const char* event : {"PreBeginPlay", "BeginPlay", "PostBeginPlay", "SetInitialState", "PostNetBeginPlay"})
+        rt.call(a, event, {});
+}
+
+bool World::load_map(const std::filesystem::path& map, std::string& error) {
+    const unreal::Package* pkg = rt.packages().open(map, error);
+    if (!pkg) return false;
+    auto lvl = unreal::read_level(*pkg, error);
+    if (!lvl) return false;
+    map_name = pkg->name_of_package();
+    for (auto ref : lvl->actors) {
+        if (ref <= 0) continue;
+        Object* a = rt.object_for(*pkg, ref);
+        if (!a || prop(a, "bDeleteMe").as_bool()) continue;
+        actors.push_back(a);
+        if (!level && a->cls && iequals(name_text(a->cls->name), "LevelInfo")) level = a;
+    }
+    for (Object* a : actors) prop(a, "Level") = Value::object(level);
+    // The game type: from the level, else the default.
+    Class* game_class = nullptr;
+    if (level) {
+        Value& dg = prop(level, "DefaultGameType");
+        if (dg.type == ValueType::String && !dg.s.empty()) game_class = rt.find_class(dg.s);
+    }
+    if (!game_class) game_class = rt.find_class("HGame", "HGame");
+    if (game_class) {
+        // As the engine does: the game exists (and Level.Game points at it) before play starts.
+        game = rt.new_object(game_class, level, intern(name_text(game_class->name) + "0"));
+        actors.push_back(game);
+        prop(game, "Level") = Value::object(level);
+        if (level) prop(level, "Game") = Value::object(game);
+        begin_play(game);
+        rt.call(game, "InitGame", {Value::string(""), Value::string("")});
+    }
+    // Start play for everything in the level, then the game.
+    std::vector<Object*> initial = actors;
+    for (Object* a : initial) {
+        if (a == game || prop(a, "bDeleteMe").as_bool()) continue;
+        for (const char* event : {"PreBeginPlay", "BeginPlay", "PostBeginPlay", "PostNetBeginPlay"}) rt.call(a, event, {});
+    }
+    for (Object* a : initial)
+        if (a != game && !prop(a, "bDeleteMe").as_bool()) rt.call(a, "SetInitialState", {});
+    return true;
+}
+
+Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* location, const Value* rotation, Object* spawner) {
+    if (!cls || (actor_class && !cls->is_a(actor_class))) return nullptr;
+    if (cls->class_flags & 0x1) return nullptr;  // abstract
+    Object* a = rt.new_object(cls, level, intern(name_text(cls->name) + std::to_string(actors.size())));
+    actors.push_back(a);
+    prop(a, "Level") = Value::object(level);
+    prop(a, "Owner") = Value::object(owner);
+    if (tag) prop(a, "Tag") = Value::name(tag);
+    if (location) assign_location(a, *location);
+    else if (spawner) prop(a, "Location") = prop(spawner, "Location");
+    if (rotation) prop(a, "Rotation") = *rotation;
+    else if (spawner) prop(a, "Rotation") = prop(spawner, "Rotation");
+    if (spawner && prop(spawner, "Instigator").o) prop(a, "Instigator") = prop(spawner, "Instigator");
+    rt.call(a, "Spawned", {});
+    begin_play(a);
+    if (owner) rt.call(owner, "GainedChild", {Value::object(a)});
+    return prop(a, "bDeleteMe").as_bool() ? nullptr : a;
+}
+
+void World::assign_location(Object* a, const Value& v) {
+    Value& loc = prop(a, "Location");
+    if (v.elems.size() == 3) loc = v;
+}
+
+bool World::destroy(Object* a) {
+    if (!a || prop(a, "bDeleteMe").as_bool()) return true;
+    if (prop(a, "bNoDelete").as_bool() || prop(a, "bStatic").as_bool()) return false;
+    rt.call(a, "Destroyed", {});
+    prop(a, "bDeleteMe") = Value::boolean(true);
+    if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
+    a->state_frame.reset();
+    actors.erase(std::remove(actors.begin(), actors.end(), a), actors.end());
+    return true;
+}
+
+void World::tick(float dt) {
+    rt.time += dt;
+    if (level) prop(level, "TimeSeconds") = Value::flt(static_cast<float>(rt.time));
+    std::vector<Object*> now = actors;
+    for (Object* a : now) {
+        if (prop(a, "bDeleteMe").as_bool()) continue;
+        rt.call(a, "Tick", {Value::flt(dt)});
+        // Timer
+        Value& rate = prop(a, "TimerRate");
+        if (rate.f > 0) {
+            Value& counter = prop(a, "TimerCounter");
+            counter.f += dt;
+            if (counter.f >= rate.f) {
+                if (prop(a, "bTimerLoop").as_bool())
+                    counter.f -= rate.f;
+                else
+                    rate.f = 0;
+                rt.call(a, "Timer", {});
+            }
+        }
+        // LifeSpan
+        Value& life = prop(a, "LifeSpan");
+        if (life.f > 0) {
+            life.f -= dt;
+            if (life.f <= 0) {
+                life.f = 0;
+                rt.call(a, "Expired", {});
+                destroy(a);
+                continue;
+            }
+        }
+        rt.run_state_code(a);
+    }
+}
+
+// ---- Natives ----
+
+namespace {
+
+using Args = std::vector<Value*>;
+
+World& W(Runtime& rt) { return *rt.world; }
+
+float dist2(const Value& a, const Value& b) {
+    float s = 0;
+    for (std::size_t i = 0; i < 3 && i < a.elems.size() && i < b.elems.size(); ++i) {
+        const float d = a.elems[i].as_float() - b.elems[i].as_float();
+        s += d * d;
+    }
+    return s;
+}
+
+Class* class_arg(const Value* v) { return v && v->o ? v->o->as_class : nullptr; }
+
+}  // namespace
+
+void register_engine_natives(Runtime& rt) {
+    auto reg = [&](const char* cls, const char* name, NativeFn fn) { rt.register_native(cls, name, std::move(fn)); };
+    auto iter = [&](const char* cls, const char* name, IteratorFn fn) { rt.register_iterator(cls, name, std::move(fn)); };
+#define A(name) reg("Actor", #name, [&rt](Frame & f, Object * self, Args & a, Value & r)
+#define USE (void)f, (void)self, (void)a, (void)r, (void)rt
+    A(Spawn) {
+        USE;
+        if (!rt.world) return;
+        const Value* loc = (f.omitted & 8) ? nullptr : a[3];
+        const Value* rot = (f.omitted & 16) ? nullptr : a[4];
+        r = Value::object(W(rt).spawn(class_arg(a[0]), (f.omitted & 2) ? nullptr : a[1]->o, (f.omitted & 4) ? 0 : a[2]->i, loc, rot, self));
+    });
+    A(Destroy) { USE; r = Value::boolean(rt.world ? W(rt).destroy(self) : false); });
+    A(SetTimer) {
+        USE;
+        if (!rt.world) return;
+        W(rt).prop(self, "TimerRate") = Value::flt(a[0]->f);
+        W(rt).prop(self, "TimerCounter") = Value::flt(0);
+        W(rt).prop(self, "bTimerLoop") = Value::boolean(a[1]->as_bool());
+    });
+    A(SetLocation) { USE; if (rt.world) W(rt).prop(self, "Location") = *a[0]; r = Value::boolean(true); });
+    A(SetRotation) { USE; if (rt.world) W(rt).prop(self, "Rotation") = *a[0]; r = Value::boolean(true); });
+    A(SetRelativeLocation) { USE; if (rt.world) W(rt).prop(self, "RelativeLocation") = *a[0]; r = Value::boolean(true); });
+    A(SetRelativeRotation) { USE; if (rt.world) W(rt).prop(self, "RelativeRotation") = *a[0]; r = Value::boolean(true); });
+    A(Move) {
+        USE;
+        if (!rt.world) return;
+        Value& loc = W(rt).prop(self, "Location");
+        for (std::size_t i = 0; i < 3 && i < loc.elems.size() && i < a[0]->elems.size(); ++i) loc.elems[i].f += a[0]->elems[i].as_float();
+        r = Value::boolean(true);
+    });
+    A(MoveSmooth) {
+        USE;
+        if (!rt.world) return;
+        Value& loc = W(rt).prop(self, "Location");
+        for (std::size_t i = 0; i < 3 && i < loc.elems.size() && i < a[0]->elems.size(); ++i) loc.elems[i].f += a[0]->elems[i].as_float();
+        r = Value::boolean(true);
+    });
+    A(SetOwner) {
+        USE;
+        if (!rt.world) return;
+        Value& owner = W(rt).prop(self, "Owner");
+        if (owner.o) rt.call(owner.o, "LostChild", {Value::object(self)});
+        owner = Value::object(a[0]->o);
+        if (a[0]->o) rt.call(a[0]->o, "GainedChild", {Value::object(self)});
+    });
+    A(SetBase) {
+        USE;
+        if (!rt.world) return;
+        W(rt).prop(self, "Base") = Value::object(a[0]->o);
+        rt.call(self, "BaseChange", {});
+    });
+    A(SetPhysics) { USE; if (rt.world) W(rt).prop(self, "Physics") = Value::byte(static_cast<std::uint8_t>(a[0]->i)); });
+    A(SetCollision) {
+        USE;
+        if (!rt.world) return;
+        if (!(f.omitted & 1)) W(rt).prop(self, "bCollideActors") = Value::boolean(a[0]->as_bool());
+        if (!(f.omitted & 2)) W(rt).prop(self, "bBlockActors") = Value::boolean(a[1]->as_bool());
+        if (!(f.omitted & 4)) W(rt).prop(self, "bBlockPlayers") = Value::boolean(a[2]->as_bool());
+    });
+    A(SetCollisionSize) {
+        USE;
+        if (!rt.world) return;
+        W(rt).prop(self, "CollisionRadius") = Value::flt(a[0]->f);
+        W(rt).prop(self, "CollisionHeight") = Value::flt(a[1]->f);
+        r = Value::boolean(true);
+    });
+    A(SetDrawScale) { USE; if (rt.world) W(rt).prop(self, "DrawScale") = Value::flt(a[0]->f); });
+    A(SetDrawScale3D) { USE; if (rt.world) W(rt).prop(self, "DrawScale3D") = *a[0]; });
+    A(SetDrawType) { USE; if (rt.world) W(rt).prop(self, "DrawType") = Value::byte(static_cast<std::uint8_t>(a[0]->i)); });
+    A(SetStaticMesh) { USE; if (rt.world) W(rt).prop(self, "StaticMesh") = Value::object(a[0]->o); });
+    A(LinkMesh) { USE; if (rt.world) W(rt).prop(self, "Mesh") = Value::object(a[0]->o); });
+    A(SetOpacity) { USE; });
+    // Animation: no animation system yet; scripts see animations as instantly done.
+    A(PlayAnim) { USE; r = Value::boolean(true); });
+    A(LoopAnim) { USE; r = Value::boolean(true); });
+    A(TweenAnim) { USE; r = Value::boolean(true); });
+    A(FinishAnim) { USE; });
+    A(FinishInterpolation) { USE; });
+    A(IsAnimating) { USE; r = Value::boolean(false); });
+    A(HasAnim) { USE; r = Value::boolean(true); });
+    A(StopAnimating) { USE; });
+    A(AnimBlendParams) { USE; });
+    A(AnimBlendToAlpha) { USE; });
+    A(GetAnimParams) { USE; *a[1] = Value::name(0); *a[2] = Value::flt(0); *a[3] = Value::flt(0); });
+    A(AnimIsInGroup) { USE; r = Value::boolean(false); });
+    A(EnableChannelNotify) { USE; });
+    A(FreezeAnimAt) { USE; });
+    A(SetAnimFrame) { USE; });
+    A(LockRootMotion) { USE; });
+    A(AttachToBone) { USE; r = Value::boolean(true); });
+    A(DetachFromBone) { USE; r = Value::boolean(true); });
+    // Sound: not wired to audio yet.
+    A(PlaySound) { USE; });
+    A(PlayOwnedSound) { USE; });
+    A(StopSound) { USE; });
+    A(PlayMusic) { USE; r = Value::integer(0); });
+    A(StopMusic) { USE; });
+    A(StopAllMusic) { USE; });
+    A(GetSoundDuration) { USE; r = Value::flt(1.0f); });
+    // World queries: no collision yet.
+    A(Trace) {
+        USE;
+        *a[0] = a[2]->type == ValueType::None ? *a[0] : *a[2];  // HitLocation = End
+        r = Value::object(nullptr);
+    });
+    A(FastTrace) { USE; r = Value::boolean(true); });
+    A(PlayerCanSeeMe) { USE; r = Value::boolean(true); });
+    A(MakeNoise) { USE; });
+    A(OnlyAffectPawns) { USE; });
+    A(ConsoleCommand) { USE; r = Value::string(""); });
+    A(Sleep) { USE; self->sleep_until = rt.time + a[0]->f; });
+    A(GetMapName) { USE; r = Value::string(rt.world ? W(rt).map_name : ""); });
+    A(GetURLMap) { USE; r = Value::string(rt.world ? W(rt).map_name : ""); });
+    A(Error) { USE; if (rt.log) rt.log("ScriptError: " + a[0]->s); });
+    A(Clock) { USE; });
+    A(UnClock) { USE; });
+    A(SaveGameExists) { USE; r = Value::boolean(false); });
+    A(AddNotify) { USE; });
+    A(StopFeedbackEffect) { USE; });
+    A(PlayFeedbackEffect) { USE; });
+    A(ForceFeedbackSupported) { USE; r = Value::boolean(false); });
+    A(AddNotifyObj) { USE; });
+#undef A
+    reg("Controller", "AddController", [&rt](Frame&, Object* self, Args&, Value&) {
+        if (!rt.world || !W(rt).level) return;
+        W(rt).prop(self, "nextController") = W(rt).prop(W(rt).level, "ControllerList");
+        W(rt).prop(W(rt).level, "ControllerList") = Value::object(self);
+    });
+    reg("Controller", "RemoveController", [&rt](Frame&, Object* self, Args&, Value&) {
+        if (!rt.world || !W(rt).level) return;
+        Value* link = &W(rt).prop(W(rt).level, "ControllerList");
+        for (int guard = 0; link->o && guard < 100000; ++guard) {
+            if (link->o == self) {
+                *link = W(rt).prop(self, "nextController");
+                return;
+            }
+            link = &W(rt).prop(link->o, "nextController");
+        }
+    });
+    reg("Pawn", "AddPawn", [&rt](Frame&, Object* self, Args&, Value&) {
+        if (!rt.world || !W(rt).level) return;
+        W(rt).prop(self, "nextPawn") = W(rt).prop(W(rt).level, "PawnList");
+        W(rt).prop(W(rt).level, "PawnList") = Value::object(self);
+    });
+    reg("Pawn", "RemovePawn", [&rt](Frame&, Object* self, Args&, Value&) {
+        if (!rt.world || !W(rt).level) return;
+        Value* link = &W(rt).prop(W(rt).level, "PawnList");
+        for (int guard = 0; link->o && guard < 100000; ++guard) {
+            if (link->o == self) {
+                *link = W(rt).prop(self, "nextPawn");
+                return;
+            }
+            link = &W(rt).prop(link->o, "nextPawn");
+        }
+    });
+    reg("PlayerController", "SetViewTarget", [&rt](Frame&, Object* self, Args& a, Value&) {
+        if (rt.world) W(rt).prop(self, "ViewTarget") = Value::object(a[0]->o);
+    });
+    reg("LevelInfo", "IsEntry", [&rt](Frame&, Object*, Args&, Value& r) {
+        r = Value::boolean(rt.world && iequals(W(rt).map_name, "Entry"));
+    });
+    reg("LevelInfo", "GetLocalURL", [&rt](Frame&, Object*, Args&, Value& r) {
+        r = Value::string(rt.world ? W(rt).map_name : "");
+    });
+    reg("LevelInfo", "IsSoftwareRendering", [](Frame&, Object*, Args&, Value& r) { r = Value::boolean(false); });
+    reg("LevelInfo", "IsDemoBuild", [](Frame&, Object*, Args&, Value& r) { r = Value::boolean(false); });
+
+    // Iterators
+    auto actors_of = [&rt](Args& a, auto&& keep) {
+        std::vector<std::vector<Value>> out;
+        if (!rt.world) return out;
+        Class* base = class_arg(a[0]);
+        for (Object* x : W(rt).actors) {
+            if (W(rt).prop(x, "bDeleteMe").as_bool()) continue;
+            if (base && !x->is_a(base)) continue;
+            if (!keep(x)) continue;
+            std::vector<Value> step(a.size());
+            step[1] = Value::object(x);
+            out.push_back(std::move(step));
+        }
+        return out;
+    };
+    iter("Actor", "AllActors", [actors_of, &rt](Frame& f, Object*, Args& a) {
+        const NameId tag = (f.omitted & 4) ? 0 : a[2]->i;
+        return actors_of(a, [&](Object* x) { return !tag || W(rt).prop(x, "Tag").i == tag; });
+    });
+    iter("Actor", "DynamicActors", [actors_of, &rt](Frame& f, Object*, Args& a) {
+        const NameId tag = (f.omitted & 4) ? 0 : a[2]->i;
+        return actors_of(a, [&](Object* x) { return !W(rt).prop(x, "bStatic").as_bool() && (!tag || W(rt).prop(x, "Tag").i == tag); });
+    });
+    iter("Actor", "ChildActors", [actors_of, &rt](Frame&, Object* self, Args& a) {
+        return actors_of(a, [&](Object* x) { return W(rt).prop(x, "Owner").o == self; });
+    });
+    iter("Actor", "BasedActors", [actors_of, &rt](Frame&, Object* self, Args& a) {
+        return actors_of(a, [&](Object* x) { return W(rt).prop(x, "Base").o == self; });
+    });
+    iter("Actor", "TouchingActors", [](Frame&, Object*, Args&) { return std::vector<std::vector<Value>>{}; });
+    for (const char* name : {"RadiusActors", "VisibleActors", "VisibleCollidingActors", "CollidingActors"}) {
+        iter("Actor", name, [actors_of, &rt](Frame& f, Object* self, Args& a) {
+            const float radius = a[2]->f;
+            const Value centre = (f.omitted & 8) || a.size() < 4 ? W(rt).prop(self, "Location") : *a[3];
+            return actors_of(a, [&](Object* x) { return dist2(W(rt).prop(x, "Location"), centre) <= radius * radius; });
+        });
+    }
+#undef USE
+}
+
+}  // namespace lapifors::vm

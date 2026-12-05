@@ -163,15 +163,33 @@ public:
         Value obj = eval(f, e.args[0], ctx);
         Object* target = obj.o;
         if (e.token == 0x12 && target && target->as_class) target = target->as_class->defaults;
-        if (!target) warn(f, "accessed None");
+        if (!target) warn(f, "accessed None (" + describe_expr(f, e.args[0]) + ")");
         return target;
+    }
+
+    std::string describe_expr(Frame& f, const Expr& e) {
+        switch (e.token) {
+            case 0x00: case 0x01: case 0x02: case 0x36:
+                if (Property* p = rt_.property(pkg(f), e.object)) {
+                    std::string s = name_text(p->name);
+                    if (e.token == 0x36 && !e.args.empty()) s = describe_expr(f, e.args[0]) + "." + s;
+                    return s;
+                }
+                return "?";
+            case 0x19: case 0x12:
+                return describe_expr(f, e.args[0]) + "." + describe_expr(f, e.args[1]);
+            case 0x1B: case 0x38: return pkg(f).name(e.name) + "()";
+            case 0x1C: return pkg(f).object_name(e.object) + "()";
+            case 0x10: case 0x1A: return describe_expr(f, e.args[1]) + "[]";
+            default: return "expression";
+        }
     }
 
     // ---- Calls ----
 
     Value call_with_exprs(Frame& f, Object* self, Function* fn, const std::vector<Expr>& arg_exprs, Object* ctx) {
         if (!fn) return Value();
-        Frame callee{rt_};
+        Frame callee(rt_);
         callee.self = self;
         callee.node = fn;
         callee.caller = &f;
@@ -217,7 +235,7 @@ public:
         if (fn->is(kFuncNative)) {
             const NativeFn* nf = rt_.native(*fn);
             if (!nf) {
-                warn(callee, "native function not implemented yet");
+                rt_.note_missing_native(*fn);
                 return result;
             }
             std::vector<Value*> args;
@@ -234,6 +252,63 @@ public:
         return result;
     }
 
+    // ---- foreach ----
+
+    static void assign_step(Frame::Iteration& it) {
+        const auto& values = it.items[it.next++];
+        for (std::size_t i = 0; i < it.outs.size() && i < values.size(); ++i)
+            if (it.outs[i] && values[i].type != ValueType::None) assign(*it.outs[i], values[i]);
+    }
+
+    void start_iteration(Frame& f, const Expr& s) {
+        const Expr& call = s.args[0];
+        Object* target = f.self;
+        const Expr* c = &call;
+        if (c->token == 0x19) {  // iterator called through a context: obj.AllActors(...)
+            target = context_object(f, *c, f.self);
+            c = &c->args[1];
+        }
+        Function* fn = nullptr;
+        if (c->native >= 0)
+            fn = rt_.native_function(c->native);
+        else if (c->token == 0x1C)
+            fn = dynamic_cast<Function*>(rt_.field(pkg(f), c->object));
+        else if (c->token == 0x1B || c->token == 0x38)
+            fn = rt_.find_function(target, intern(pkg(f).name(c->name)));
+        const IteratorFn* iter = fn ? rt_.iterator(*fn) : nullptr;
+        if (!fn || !iter || !target) {
+            if (fn) rt_.note_missing_native(*fn);
+            jump(f, s.i + 1);
+            return;
+        }
+        // Evaluate the arguments: values for inputs, references for outputs.
+        Frame::Iteration it;
+        std::vector<Value> inputs(fn->params.size());
+        std::vector<Value*> args(fn->params.size());
+        it.outs.resize(fn->params.size());
+        for (std::size_t i = 0; i < fn->params.size(); ++i) {
+            inputs[i] = fn->params[i]->default_value();
+            if (i < c->args.size() && c->args[i].token != 0x0B) {
+                if (fn->params[i]->flags & kOutParm) {
+                    it.outs[i] = ref(f, c->args[i], f.self);
+                    inputs[i] = *it.outs[i];
+                } else {
+                    assign(inputs[i], eval(f, c->args[i], f.self));
+                }
+            }
+            args[i] = &inputs[i];
+        }
+        it.items = (*iter)(f, target, args);
+        it.body = f.pc;
+        it.end = s.i;
+        if (it.items.empty()) {
+            jump(f, s.i + 1);
+            return;
+        }
+        assign_step(it);
+        f.iterations.push_back(std::move(it));
+    }
+
     // ---- Statements ----
 
     void execute(Frame& f) {
@@ -245,7 +320,11 @@ public:
                 return;
             }
             const Expr& s = code[f.pc++];
-            if (!statement(f, s)) return;
+            if (!statement(f, s)) {
+                if (f.state_code) f.self->state_frame.reset();
+                return;
+            }
+            if (f.state_code && (f.self->state_frame.get() != &f || f.self->sleep_until > rt_.time)) return;
         }
     }
 
@@ -279,6 +358,25 @@ public:
                 if (s.i != 0xFFFF && !equal(f.switch_value, eval(f, s.args[0], f.self))) jump(f, s.i);
                 return true;
             case 0x0C:  // LabelTable: nothing to run
+                return true;
+            case 0x2F:  // Iterator: foreach
+                start_iteration(f, s);
+                return true;
+            case 0x31: {  // IteratorNext
+                if (f.iterations.empty()) return true;
+                auto& it = f.iterations.back();
+                if (it.next < it.items.size()) {
+                    assign_step(it);
+                    f.pc = it.body;
+                } else {
+                    const std::int32_t end = it.end;
+                    f.iterations.pop_back();
+                    jump(f, end + 1);
+                }
+                return true;
+            }
+            case 0x30:  // IteratorPop (break out of a foreach)
+                if (!f.iterations.empty()) f.iterations.pop_back();
                 return true;
             case 0x09:  // Assert
                 if (!eval(f, s.args[0], f.self).as_bool()) warn(f, "assertion failed on line " + std::to_string(s.i));
@@ -431,15 +529,13 @@ public:
                 }
                 return Value::object(rt_.new_object(cls.o->as_class, outer.o, name.type == ValueType::Name ? name.i : 0));
             }
-            case 0x2F:  // Iterator (foreach): not yet
-                warn(f, "foreach iterators are not supported yet");
-                jump(f, e.i);
-                return Value();
             case 0x30: case 0x31:
                 return Value();
-            case 0x0D:  // GotoLabel
-                warn(f, "goto label is not supported yet");
+            case 0x0D: {  // GotoLabel: restart state code at a label
+                Value label = eval(f, e.args[0], ctx);
+                if (f.self && f.self->state) rt_.goto_state(f.self, f.self->state->name, label.i);
                 return Value();
+            }
             default:
                 throw std::runtime_error("cannot evaluate token " + std::to_string(e.token) + " in " + f.node->path);
         }
@@ -527,32 +623,67 @@ Function* Runtime::find_function(Object* self, NameId name, bool global_only) co
     }
     Class* c = self->as_class ? self->as_class : self->cls;
     if (!c) return nullptr;
-    if (auto it = c->all_functions.find(name); it != c->all_functions.end()) return it->second;
-    return nullptr;
+    return c->find_function(name);
 }
 
 void Runtime::goto_state(Object* self, NameId state, NameId label) {
     (void)label;
     if (!self || !self->cls) return;
     State* next = nullptr;
-    if (state) {
-        auto it = self->cls->all_states.find(state);
-        if (it == self->cls->all_states.end()) {
+    if (state == find_name("Auto")) {
+        // The class's auto state, if it has one.
+        next = self->cls->auto_state();
+        if (!next) return;
+    } else if (state) {
+        next = self->cls->find_state(state);
+        if (!next) {
             if (log) log("no state " + name_text(state) + " in " + self->cls->path);
             return;
         }
-        next = it->second;
     }
-    if (next == self->state) return;
-    if (self->state) call(self, "EndState", {});
-    self->state = next;
-    if (next) call(self, "BeginState", {});
+    if (next == self->state && !label) return;
+    if (next != self->state) {
+        if (self->state) call(self, "EndState", {});
+        self->state = next;
+        if (next) call(self, "BeginState", {});
+    }
+    // State code starts at the label (Begin by default), from the nearest state that has code.
+    self->state_frame.reset();
+    self->sleep_until = 0;
+    if (!next) return;
+    const NameId want = label ? label : intern("Begin");
+    for (Struct* s = next; s; s = s->super) {
+        if (s->code.empty()) continue;
+        for (const auto& stmt : s->code) {
+            if (stmt.token != 0x0C) continue;
+            for (const auto& [n, off] : stmt.labels) {
+                if (intern(s->package->name(n)) != want) continue;
+                auto it = s->statement_at.find(off);
+                if (it == s->statement_at.end()) continue;
+                auto frame = std::make_shared<Frame>(*this);
+                frame->self = self;
+                frame->node = s;
+                frame->pc = it->second;
+                frame->state_code = true;
+                self->state_frame = frame;
+                return;
+            }
+        }
+        return;
+    }
+}
+
+void Runtime::run_state_code(Object* self) {
+    if (!self || !self->state_frame || self->sleep_until > time) return;
+    std::shared_ptr<Frame> keep = self->state_frame;  // stays alive even if the state changes
+    Interpreter in(*this);
+    in.execute(*keep);
 }
 
 Value Runtime::call(Object* self, Function* fn, std::vector<Value> args) {
     if (!fn) return Value();
     Interpreter in(*this);
-    Frame callee{*this};
+    Frame callee(*this);
     callee.self = self;
     callee.node = fn;
     callee.locals.resize(static_cast<std::size_t>(fn->num_slots));

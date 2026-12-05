@@ -84,7 +84,8 @@ add_library(lapifors_core STATIC
     src/vm/interpreter.cpp
     src/vm/names.cpp
     src/vm/natives_core.cpp
-    src/vm/runtime.cpp)
+    src/vm/runtime.cpp
+    src/vm/world.cpp)
 target_include_directories(lapifors_core PUBLIC src)
 target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_warnings)
 if(LAPIFORS_HAVE_FFMPEG)

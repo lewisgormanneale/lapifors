@@ -1,0 +1,47 @@
+#pragma once
+
+// A running level: its actors, the game time, timers and the per-frame tick,
+// plus the native functions of Engine's Actor-side classes that need them.
+
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "vm/runtime.h"
+
+namespace lapifors::vm {
+
+struct World {
+    explicit World(Runtime& r);
+
+    Runtime& rt;
+    std::vector<Object*> actors;  // live actors, in spawn order
+    Object* level = nullptr;      // the LevelInfo
+    Object* game = nullptr;       // the GameInfo
+    std::string map_name;         // e.g. "HP_Preamble"
+    Class* actor_class = nullptr;
+
+    // Loads a map's actors from its package and starts play (BeginPlay events).
+    bool load_map(const std::filesystem::path& map, std::string& error);
+    // Advances time: timers, Tick events and state code.
+    void tick(float dt);
+
+    Object* spawn(Class* cls, Object* owner, NameId tag, const Value* location, const Value* rotation, Object* spawner);
+    bool destroy(Object* actor);
+
+    // A property by name (cached per class); a dummy if the class has none.
+    Value& prop(Object* o, std::string_view name);
+    Property* find_prop(Class* c, NameId name);
+
+private:
+    std::map<std::pair<Class*, NameId>, Property*> prop_cache_;
+    Value dummy_;
+    void begin_play(Object* a);
+    void assign_location(Object* a, const Value& v);
+};
+
+// Registers the Engine natives that need a World (Actor, Controller, Pawn, ...).
+void register_engine_natives(Runtime& rt);
+
+}  // namespace lapifors::vm

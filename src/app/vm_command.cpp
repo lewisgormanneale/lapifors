@@ -10,9 +10,11 @@
 
 #include "platform/paths.h"
 #include "platform/text.h"
+#include "unreal/model.h"
 #include "unreal/package.h"
 #include "vm/natives.h"
 #include "vm/runtime.h"
+#include "vm/world.h"
 
 namespace lapifors {
 
@@ -24,11 +26,15 @@ int usage() {
     std::fprintf(stderr,
                  "usage: lapifors vm <system folder> --link-all\n"
                  "       lapifors vm <system folder> --call Package.Class.Function [ARG...]\n"
+                 "       lapifors vm <system folder> --map MAP.unr [--seconds S]\n"
                  "\n"
                  "--link-all links every script class (properties, functions, states and\n"
                  "default properties) and reports any that fail.\n"
                  "--call runs a function on the class's default object; each ARG is passed\n"
-                 "as an int, float or string to match the parameter.\n");
+                 "as an int, float or string to match the parameter.\n"
+                 "--map loads a map's actors, starts play and runs S seconds of game time,\n"
+                 "then lists the native functions the scripts needed that are not\n"
+                 "implemented yet.\n");
     return 1;
 }
 
@@ -81,6 +87,32 @@ int run_vm(std::span<char*> args) {
                     s.states, s.functions, s.objects);
         std::printf("failed:    %zu\n", failed);
         return failed == 0 ? 0 : 1;
+    }
+    if (args.size() >= 3 && std::string_view(args[1]) == "--map") {
+        vm::register_engine_natives(rt);
+        vm::World world(rt);
+        float seconds = 0;
+        if (args.size() >= 5 && std::string_view(args[3]) == "--seconds") seconds = static_cast<float>(std::atof(args[4]));
+        std::string error;
+        try {
+            if (!world.load_map(path_from_utf8(args[2]), error)) {
+                std::fprintf(stderr, "lapifors vm: %s\n", error.c_str());
+                return 1;
+            }
+            std::printf("loaded:    %s, %zu actors, game %s\n", world.map_name.c_str(), world.actors.size(),
+                        world.game && world.game->cls ? world.game->cls->path.c_str() : "none");
+            const float dt = 1.0f / 30;
+            for (float t = 0; t < seconds; t += dt) world.tick(dt);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "lapifors vm: %s\n", e.what());
+            return 1;
+        }
+        std::printf("ran:       %.1f seconds, %zu actors now\n", rt.time, world.actors.size());
+        const auto missing = rt.missing_natives();
+        std::printf("missing natives: %zu\n", missing.size());
+        for (std::size_t i = 0; i < missing.size() && i < 40; ++i)
+            std::printf("  %6zu  %s\n", missing[i].second, missing[i].first.c_str());
+        return 0;
     }
     if (args.size() >= 3 && std::string_view(args[1]) == "--call") {
         std::string target = args[2];
