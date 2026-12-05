@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "import/byte_source.h"
@@ -61,13 +62,19 @@ struct PackageHeader {
 class Package {
 public:
     static std::optional<Package> open(const std::filesystem::path& path, std::string& error);
-    static std::optional<Package> read(ByteSource& source, std::string& error);
+    static std::optional<Package> read(std::shared_ptr<ByteSource> source, std::string& error);
 
     const PackageHeader& header() const { return header_; }
     const std::vector<NameEntry>& names() const { return names_; }
     const std::vector<ImportEntry>& imports() const { return imports_; }
     const std::vector<ExportEntry>& exports() const { return exports_; }
     std::uint64_t file_size() const { return file_size_; }
+    std::string name_of_package() const { return package_name_; }
+
+    // Reads an export's serialised data.
+    bool read_export_data(const ExportEntry& e, std::vector<std::uint8_t>& out) const;
+    // Finds an export by object name and class name (case-insensitive); returns its ref.
+    ObjectRef find_export(std::string_view name, std::string_view class_name) const;
 
     const std::string& name(std::int32_t index) const;
     // Dotted path of an object, e.g. "Engine.Actor" or "HP3_Floors.Stone.Floor01".
@@ -86,6 +93,8 @@ private:
     std::vector<ImportEntry> imports_;
     std::vector<ExportEntry> exports_;
     std::uint64_t file_size_ = 0;
+    std::string package_name_;
+    std::shared_ptr<ByteSource> source_;
 };
 
 }  // namespace lapifors::unreal

@@ -30,4 +30,15 @@ private:
     std::uint64_t size_ = 0;
 };
 
+// Reads from bytes in memory (not owned).
+class MemoryByteSource final : public ByteSource {
+public:
+    explicit MemoryByteSource(std::span<const std::uint8_t> data) : data_(data) {}
+    std::uint64_t size() const override { return data_.size(); }
+    bool read(std::uint64_t offset, std::span<std::uint8_t> out) override;
+
+private:
+    std::span<const std::uint8_t> data_;
+};
+
 }  // namespace lapifors

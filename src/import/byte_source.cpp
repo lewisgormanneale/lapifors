@@ -1,5 +1,7 @@
 #include "import/byte_source.h"
 
+#include <algorithm>
+
 namespace lapifors {
 
 std::unique_ptr<FileByteSource> FileByteSource::open(const std::filesystem::path& path) {
@@ -17,6 +19,12 @@ bool FileByteSource::read(std::uint64_t offset, std::span<std::uint8_t> out) {
     file_.seekg(static_cast<std::streamoff>(offset));
     file_.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
     return static_cast<std::size_t>(file_.gcount()) == out.size();
+}
+
+bool MemoryByteSource::read(std::uint64_t offset, std::span<std::uint8_t> out) {
+    if (offset > data_.size() || out.size() > data_.size() - offset) return false;
+    std::copy_n(data_.begin() + static_cast<std::ptrdiff_t>(offset), out.size(), out.begin());
+    return true;
 }
 
 }  // namespace lapifors

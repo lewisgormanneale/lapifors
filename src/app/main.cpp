@@ -29,6 +29,7 @@ constexpr Command kCommands[] = {
     {"version", "Print the Lapifors version", run_version},
     {"import", "Import game data from a disc image or install folder", lapifors::run_import},
     {"pkg", "Inspect Unreal packages (.u, .unr, .utx, ...)", lapifors::run_pkg},
+    {"tex", "List, check and export textures", lapifors::run_tex},
 };
 
 void print_usage() {

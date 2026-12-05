@@ -41,4 +41,17 @@ std::filesystem::path user_data_dir() {
     return std::filesystem::current_path() / "lapifors-data";
 }
 
+bool is_inside_lapifors_repo(const std::filesystem::path& path) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path p = fs::weakly_canonical(fs::absolute(path, ec), ec);
+    for (; !p.empty(); p = p.parent_path()) {
+        if (fs::exists(p / ".git", ec) && fs::exists(p / "tools" / "check_no_game_files.py", ec)) {
+            return true;
+        }
+        if (p == p.parent_path()) break;
+    }
+    return false;
+}
+
 }  // namespace lapifors

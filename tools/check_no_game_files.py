@@ -26,7 +26,7 @@ BLOCKED_EXTENSIONS = {
     # Game text and config
     ".int", ".dut", ".swe", ".ini",
     # Media
-    ".bik", ".ogg", ".wav", ".bmp", ".tga", ".dds",
+    ".bik", ".ogg", ".wav", ".bmp", ".tga", ".dds", ".png", ".jpg", ".jpeg",
     # Disc images, archives, installers, binaries
     ".bin", ".cue", ".iso", ".img", ".mdf", ".mds", ".nrg",
     ".zip", ".cab", ".msi", ".exe", ".dll", ".so",
@@ -41,6 +41,7 @@ SIGNATURES = [
     (0, b"OggS", "Ogg audio"),
     (0, b"MZ", "Windows executable"),
     (0, b"MSCF", "Cabinet archive"),
+    (0, b"\x89PNG", "PNG image (exported textures stay outside the repo)"),
     (0x8001, b"CD001", "ISO 9660 image"),
     (16 * 2352 + 16 + 1, b"CD001", "raw CD image"),
 ]
