@@ -32,6 +32,7 @@ constexpr Command kCommands[] = {
     {"tex", "List, check and export textures", lapifors::run_tex},
     {"mesh", "List, check and export static and skeletal meshes", lapifors::run_mesh},
     {"anim", "List skeletal animations", lapifors::run_anim},
+    {"level", "Read, check and export a map's level geometry", lapifors::run_level},
     {"sound", "List, check and export sounds", lapifors::run_sound},
 #ifdef LAPIFORS_HAVE_VIEWER
     {"view", "Browse a package's textures in a window", lapifors::run_view},
