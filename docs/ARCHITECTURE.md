@@ -52,7 +52,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 
 1. Scaffold and guardrails (this repo layout, CI, game-file checks) (done)
 2. Importer: `lapifors import <disc.cue | .iso | folder>` (done)
-3. Package inspector: `lapifors pkg <file>`
+3. Package inspector: `lapifors pkg <file>` and `lapifors pkg --scan <folder>` (done)
 4. Asset viewers (textures, meshes, sounds) via SDL_GPU
 5. First light: fly through a level's BSP and static meshes
 6. UnrealScript VM: `Entry.unr` and the main menu run
@@ -72,6 +72,16 @@ Lapifors never runs or redistributes the original executable or DLLs.
   `system/kwGame.u` and `system/Version.txt`.
 - `lapifors-import.json` in the data folder records edition, language and each file's
   size and CRC-32.
+
+## Package notes
+
+- `lapifors pkg --scan` reads all 110 packages of a US import without errors (159,093
+  exports, 465 export classes). Most packages are version 129, licensee 0, but some
+  older shared texture/mesh packages are versions 99 to 128 (four are 120 with licensee 28),
+  so loaders must handle a range of versions, not just 129.
+- Script packages carry `TextBuffer` exports (1,770 in total). These usually hold the
+  UnrealScript source text, which will be useful for understanding behaviour while
+  building the VM. Like all game data, it must never be committed.
 
 ## Game data rules
 
