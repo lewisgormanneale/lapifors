@@ -222,10 +222,31 @@ Lapifors never runs or redistributes the original executable or DLLs.
   bytecode that calls a native by index finds the function through the index it was
   declared with. Core's Object natives (operators, maths, vectors, rotators, strings,
   names, states) are in `natives_core.cpp`.
+- Linking never builds a class's property layout while its super class is half
+  linked: object, class and delegate property types are not resolved during
+  linking, and function and state lookups walk the class chain.
+- Classes that exist only inside the engine (Core.Class and friends) are made up on
+  demand when scripts refer to them.
+- `foreach`: the iterator native returns every step up front; IteratorNext assigns
+  the next step and jumps back to the body, and on exhaustion jumps past the
+  closing IteratorPop (the iterator's end offset + 1), as the original engine does.
+- State code: GotoState starts the state's code at its label (Begin by default)
+  from the nearest state in the chain that has code; it runs each tick until it
+  ends or a latent function (Sleep) makes it wait. GotoState from inside state code
+  replaces the running frame.
+- `src/vm/world`: a running level. Map actors become objects with their saved
+  properties; the game (Level.DefaultGameType or HGame.HGame) is created with
+  Level.Game set before it starts; then PreBeginPlay, BeginPlay, PostBeginPlay and
+  PostNetBeginPlay run for every actor, followed by SetInitialState. Each tick
+  runs Tick, timers, LifeSpan and state code. Engine natives so far: spawning and
+  destroying, timers, location/rotation/owner/base/physics/collision setters,
+  controller and pawn lists, the actor iterators, and stubs for animation, sound
+  and traces until those systems exist.
 - Status: all 1,669 linked US classes link with their defaults (3 struct defaults
-  still log a problem); `--call Engine.GameInfo.ParseOption` and friends run the
-  game's own code. Not yet: foreach iterators, state code and latent functions,
-  timers, config/ini values, Engine natives (actors, spawning, rendering), GC.
+  still log a problem). `lapifors vm <system> --map HP_Preamble.unr --seconds 10`
+  starts the game and its cutscene factory (66 actors), with 4 natives still
+  missing. Not yet: config/ini values, collision and movement, animation, sound,
+  rendering from the scripts' point of view, GC.
 
 ## Sound notes
 

@@ -1,7 +1,9 @@
 #include "vm/runtime.h"
 
+#include <algorithm>
 #include <cstring>
 #include <deque>
+#include <set>
 #include <stdexcept>
 
 #include "platform/text.h"
@@ -79,6 +81,25 @@ Property* Struct::find_property(NameId n) const {
     return nullptr;
 }
 
+Function* Class::find_function(NameId n) const {
+    for (const Class* c = this; c; c = c->super_class)
+        if (auto it = c->functions.find(n); it != c->functions.end()) return it->second;
+    return nullptr;
+}
+
+State* Class::find_state(NameId n) const {
+    for (const Class* c = this; c; c = c->super_class)
+        if (auto it = c->states.find(n); it != c->states.end()) return it->second;
+    return nullptr;
+}
+
+State* Class::auto_state() const {
+    for (const Class* c = this; c; c = c->super_class)
+        for (const auto& [n, st] : c->states)
+            if (st->state_flags & 0x1) return st;
+    return nullptr;
+}
+
 bool Class::is_a(const Class* other) const {
     for (const Class* c = this; c; c = c->super_class)
         if (c == other) return true;
@@ -95,8 +116,10 @@ struct Runtime::Impl {
     std::deque<Object> heap;
     std::map<int, Function*> natives_by_index;
     std::map<std::string, NativeFn> natives_by_name;  // "class.function", lower case
+    std::map<std::string, IteratorFn> iterators_by_name;
     std::map<Function*, const NativeFn*> native_cache;
     std::size_t functions = 0, states = 0, structs = 0;
+    std::set<Class*> linking;  // classes whose fields are being linked right now
 
     explicit Impl(Runtime& r) : rt(r) {}
 
@@ -151,11 +174,8 @@ struct Runtime::Impl {
             case PropKind::Byte:
                 if (sp->inner) p->enum_type = enum_type(pkg, sp->inner);
                 break;
-            case PropKind::Object:
-                p->cls = as_class(field(pkg, sp->inner));
-                break;
-            case PropKind::Class:
-                p->cls = as_class(field(pkg, sp->inner2));
+            case PropKind::Object: case PropKind::Class:
+                // Resolved when needed: linking another class here could see this one half-built.
                 break;
             case PropKind::Struct:
                 p->struct_type = dynamic_cast<ScriptStructType*>(field(pkg, sp->inner));
@@ -164,7 +184,6 @@ struct Runtime::Impl {
                 if (sp->inner) p->inner = make_property(pkg, sp->inner);
                 break;
             case PropKind::Delegate:
-                p->delegate_sig = dynamic_cast<Function*>(field(pkg, sp->inner));
                 break;
             default: break;
         }
@@ -310,17 +329,17 @@ struct Runtime::Impl {
         if (data->super) {
             c->super_class = as_class(field(pkg, data->super));
             c->super = c->super_class;
+            if (c->super_class && linking.count(c->super_class) && rt.log)
+                rt.log("warning: " + c->path + " linked before its super class was complete");
             if (c->super_class) {
                 c->properties = c->super_class->properties;
                 c->num_slots = c->super_class->num_slots;
-                c->all_functions = c->super_class->all_functions;
-                c->all_states = c->super_class->all_states;
             }
         }
+        linking.insert(c);
         link_children(pkg, data->children, *c, c, nullptr);
+        linking.erase(c);
         set_code(*c, pkg, data->code);
-        for (const auto& [n, f] : c->functions) c->all_functions[n] = f;
-        for (const auto& [n, s] : c->states) c->all_states[n] = s;
         if (data->within) c->within = as_class(field(pkg, data->within));
         // Defaults: the super class's, then this class's own.
         c->defaults = new_object(c, nullptr, intern("Default__" + pkg.object_name(ref)), /*apply_defaults=*/false);
@@ -456,6 +475,17 @@ struct Runtime::Impl {
 
     // ---- Objects ----
 
+    void apply_object_properties(const Package& pkg, ObjectRef ref, const Class& c, Object& o) {
+        const auto& e = pkg.exports()[static_cast<std::size_t>(ref - 1)];
+        std::vector<std::uint8_t> bytes;
+        if (!pkg.read_export_data(e, bytes)) return;
+        auto start = unreal::skip_object_header(e, bytes);
+        if (!start) return;
+        apply_tagged(pkg, bytes, *start, c, o.props);
+    }
+
+    std::map<std::string, std::size_t> missing_natives;
+
     Object* new_object(Class* cls, Object* outer, NameId name, bool apply_defaults = true) {
         heap.emplace_back();
         Object* o = &heap.back();
@@ -475,10 +505,36 @@ struct Runtime::Impl {
     }
 
     // An object referenced from script: a class, or an asset loaded lazily.
+    // Classes that exist only inside the engine (Core.Class, Core.Function, ...).
+    std::map<NameId, std::unique_ptr<Class>> intrinsics;
+    Object* intrinsic_class(NameId name) {
+        auto& c = intrinsics[name];
+        if (!c) {
+            c = std::make_unique<Class>();
+            c->name = name;
+            c->path = "Core." + name_text(name);
+            c->package_name = intern("Core");
+            c->super_class = find_loaded("core.object");
+            c->super = c->super_class;
+            c->class_object = new_object(nullptr, nullptr, name, false);
+            c->class_object->as_class = c.get();
+            classes_by_name.emplace(to_lower(name_text(name)), c.get());
+        }
+        return c->class_object;
+    }
+    Class* find_loaded(const std::string& key) {
+        auto it = classes_by_name.find(key);
+        return it == classes_by_name.end() ? nullptr : it->second;
+    }
+
     Object* object_for(const Package& pkg, ObjectRef ref) {
         if (!ref) return nullptr;
         ObjectHandle h = rt.packages_.resolve(pkg, ref);
-        if (!h) return nullptr;
+        if (!h) {
+            if (ref < 0 && iequals(unreal::PackageSet::class_of(pkg, ref), "Class"))
+                return intrinsic_class(intern(pkg.object_name(ref)));
+            return nullptr;
+        }
         if (auto it = objects.find(h); it != objects.end()) return it->second;
         const auto& e = h.pkg->exports()[static_cast<std::size_t>(h.ref - 1)];
         Object* o = nullptr;
@@ -489,9 +545,12 @@ struct Runtime::Impl {
             c->class_object = o;
         } else {
             Class* c = as_class(field(*h.pkg, e.class_ref));
-            o = new_object(nullptr, nullptr, intern(h.pkg->object_name(h.ref)), false);
-            o->cls = c;
+            o = new_object(c, nullptr, intern(h.pkg->object_name(h.ref)), true);
             o->source = h;
+            objects[h] = o;  // before its properties, which may refer back to it
+            if (c) apply_object_properties(*h.pkg, h.ref, *c, *o);
+            if (e.outer) o->outer = object_for(*h.pkg, e.outer);
+            return o;
         }
         objects[h] = o;
         return o;
@@ -532,6 +591,36 @@ void Runtime::register_native(std::string_view class_name, std::string_view func
     impl_->natives_by_name[to_lower(std::string(class_name) + "." + std::string(function))] = std::move(fn);
 }
 
+Object* Runtime::load_object(std::string_view path, Class* cls) {
+    const auto dot = path.find('.');
+    if (dot == std::string_view::npos) return nullptr;
+    const std::string pkg_name(path.substr(0, dot));
+    const std::string inner(path.substr(dot + 1));
+    const unreal::Package* pkg = packages_.get(pkg_name);
+    if (!pkg) return nullptr;
+    const bool want_class = cls && iequals(name_text(cls->name), "Class");
+    for (std::size_t i = 0; i < pkg->exports().size(); ++i) {
+        const auto ref = static_cast<unreal::ObjectRef>(i + 1);
+        const bool is_class = pkg->exports()[i].class_ref == 0;
+        if (want_class != is_class) continue;
+        if (!iequals(pkg->object_path(ref), inner)) continue;
+        Object* o = impl_->object_for(*pkg, ref);
+        if (o && cls && !want_class && o->cls && !o->cls->is_a(cls)) continue;
+        return o;
+    }
+    return nullptr;
+}
+
+void Runtime::register_iterator(std::string_view class_name, std::string_view function, IteratorFn fn) {
+    impl_->iterators_by_name[to_lower(std::string(class_name) + "." + std::string(function))] = std::move(fn);
+}
+
+const IteratorFn* Runtime::iterator(const Function& fn) const {
+    if (!fn.owner) return nullptr;
+    auto it = impl_->iterators_by_name.find(to_lower(name_text(fn.owner->name) + "." + name_text(fn.name)));
+    return it == impl_->iterators_by_name.end() ? nullptr : &it->second;
+}
+
 const NativeFn* Runtime::native(const Function& fn) const {
     auto& cache = impl_->native_cache;
     Function* key = const_cast<Function*>(&fn);
@@ -548,6 +637,14 @@ const NativeFn* Runtime::native(const Function& fn) const {
 Function* Runtime::native_function(int index) const {
     auto it = impl_->natives_by_index.find(index);
     return it == impl_->natives_by_index.end() ? nullptr : it->second;
+}
+
+void Runtime::note_missing_native(const Function& fn) { ++impl_->missing_natives[fn.path]; }
+
+std::vector<std::pair<std::string, std::size_t>> Runtime::missing_natives() const {
+    std::vector<std::pair<std::string, std::size_t>> out(impl_->missing_natives.begin(), impl_->missing_natives.end());
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    return out;
 }
 
 RuntimeStats Runtime::stats() const {

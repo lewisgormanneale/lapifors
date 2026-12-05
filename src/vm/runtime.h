@@ -43,11 +43,9 @@ struct Property {
     std::uint32_t flags = 0;
     int array_dim = 1;
     int slot = 0;                       // first slot in the owner's storage
-    Class* cls = nullptr;               // Object: its class; Class: the meta class
     ScriptStructType* struct_type = nullptr;  // Struct
     Enum* enum_type = nullptr;          // Byte
     std::unique_ptr<Property> inner;    // Array: element type
-    Function* delegate_sig = nullptr;   // Delegate
     Value default_value() const;        // zero value of this type
 };
 
@@ -103,11 +101,13 @@ struct Class : State {
     NameId config_name = 0;
     NameId package_name = 0;
     std::unordered_map<NameId, State*> states;         // own states
-    std::unordered_map<NameId, Function*> all_functions;  // own and inherited, class-level only
-    std::unordered_map<NameId, State*> all_states;        // own and inherited
     Object* defaults = nullptr;
     Object* class_object = nullptr;  // the object scripts see for this class
     bool is_a(const Class* other) const;
+    // Lookups through the super class chain.
+    Function* find_function(NameId n) const;
+    State* find_state(NameId n) const;
+    State* auto_state() const;
 };
 
 struct Object {
@@ -120,6 +120,8 @@ struct Object {
     // For objects created from a package export that is not script (textures, sounds...).
     unreal::ObjectHandle source;
     Class* as_class = nullptr;  // set when this object stands for a class
+    std::shared_ptr<struct Frame> state_frame;  // running state code, if any
+    double sleep_until = 0;                     // latent Sleep: state code waits until then
     bool is_a(const Class* c) const { return cls && cls->is_a(c); }
 };
 
@@ -127,19 +129,32 @@ class Runtime;
 
 // A call frame: the function being run, its locals, the object it runs on.
 struct Frame {
+    explicit Frame(Runtime& r) : rt(r) {}
     Runtime& rt;
     Object* self = nullptr;
     Struct* node = nullptr;       // function or state whose code runs
     std::vector<Value> locals;
     std::size_t pc = 0;           // next statement index
     Value switch_value;
+    struct Iteration {
+        std::vector<std::vector<Value>> items;
+        std::size_t next = 0;
+        std::vector<Value*> outs;   // where each step's values go
+        std::size_t body = 0;       // first statement of the loop body
+        std::int32_t end = 0;       // memory offset of the closing IteratorPop
+    };
+    std::vector<Iteration> iterations;
     Value result;                 // set by return
     bool has_result = false;
     std::uint64_t omitted = 0;    // bit i set: optional parameter i was not passed
+    bool state_code = false;      // running a state's code (can be suspended by latent calls)
     Frame* caller = nullptr;
 };
 
 using NativeFn = std::function<void(Frame& caller, Object* self, std::vector<Value*>& args, Value& result)>;
+// A foreach iterator: returns, for each step, the values of its out parameters
+// (in parameter order; other parameters keep their slot empty).
+using IteratorFn = std::function<std::vector<std::vector<Value>>(Frame& caller, Object* self, std::vector<Value*>& args)>;
 
 struct RuntimeStats {
     std::size_t classes = 0, functions = 0, states = 0, structs = 0, objects = 0;
@@ -170,11 +185,22 @@ public:
     void goto_state(Object* self, NameId state, NameId label = 0);
 
     void register_native(std::string_view class_name, std::string_view function, NativeFn fn);
+    void register_iterator(std::string_view class_name, std::string_view function, IteratorFn fn);
+    const IteratorFn* iterator(const Function& fn) const;
+
+    // Runs an object's state code until it finishes or waits on a latent function.
+    void run_state_code(Object* self);
+
+    double time = 0;  // game time in seconds, for latent functions
+    struct World* world = nullptr;  // the level being played, for Engine natives
 
     // Messages from the scripts (Log, Warn) and from the VM itself.
     std::function<void(const std::string&)> log;
 
     RuntimeStats stats() const;
+    // Natives the scripts called that are not implemented yet, with call counts.
+    void note_missing_native(const Function& fn);
+    std::vector<std::pair<std::string, std::size_t>> missing_natives() const;
     std::string describe(const Value& v) const;
 
     // Internal, used by the interpreter and natives.
@@ -183,6 +209,8 @@ public:
     Object* object_for(const unreal::Package& pkg, unreal::ObjectRef ref);  // for object constants
     Property* property(const unreal::Package& pkg, unreal::ObjectRef ref);   // variables in bytecode
     Function* native_function(int index) const;                              // by native index
+    // Loads "Package.[Group.]Name" (a class when `cls` is Core.Class).
+    Object* load_object(std::string_view path, Class* cls);
     void run(Frame& frame);
     const NativeFn* native(const Function& fn) const;
     Value& property_ref(Object* obj, const Property& p, int index = 0);

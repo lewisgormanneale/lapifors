@@ -111,6 +111,7 @@ now it can call individual functions:
 ```sh
 ./build/lapifors vm path/to/system --link-all
 ./build/lapifors vm path/to/system --call Engine.GameInfo.ParseOption "?Name=Harry?Team=1" Name
+./build/lapifors vm path/to/system --map path/to/maps/HP_Preamble.unr --seconds 10
 ```
 
 ## Sounds

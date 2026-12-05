@@ -54,7 +54,7 @@ float dot(const Value& a, const Value& b) { return vx(a, 0) * vx(b, 0) + vx(a, 1
 void register_core_natives(Runtime& rt) {
     auto reg = [&](const char* name, NativeFn fn) { rt.register_native("Object", name, std::move(fn)); };
 #define N(name) reg(#name, [&rt](Frame & f, Object * self, Args & a, Value & r)
-#define UNUSED (void)f, (void)self, (void)a, (void)rt
+#define UNUSED (void)f, (void)self, (void)a, (void)r, (void)rt
     // Integers
     N(Add_IntInt) { UNUSED; r = Value::integer(a[0]->i + a[1]->i); });
     N(Subtract_IntInt) { UNUSED; r = Value::integer(a[0]->i - a[1]->i); });
@@ -312,7 +312,7 @@ void register_core_natives(Runtime& rt) {
     });
     N(Warn) { UNUSED; if (rt.log) rt.log("ScriptWarning: " + a[0]->s); });
     // States
-    N(GotoState) { UNUSED; rt.goto_state(self, a.empty() ? 0 : a[0]->i, a.size() > 1 ? a[1]->i : 0); });
+    N(GotoState) { UNUSED; rt.goto_state(self, a.empty() ? 0 : a[0]->i, a.size() > 1 && !(f.omitted & 2) ? a[1]->i : 0); });
     N(IsInState) {
         UNUSED;
         bool yes = false;
@@ -321,6 +321,12 @@ void register_core_natives(Runtime& rt) {
     });
     N(GetStateName) { UNUSED; r = Value::name(self && self->state ? self->state->name : 0); });
     N(Enable) { UNUSED; });
+    N(DynamicLoadObject) {
+        UNUSED;
+        r = Value::object(rt.load_object(a[0]->s, a[1]->o ? a[1]->o->as_class : nullptr));
+        if (!r.o && !(a.size() > 2 && a[2]->as_bool()) && rt.log) rt.log("DynamicLoadObject: cannot load " + a[0]->s);
+    });
+    N(FindObject) { UNUSED; r = Value::object(rt.load_object(a[0]->s, a[1]->o ? a[1]->o->as_class : nullptr)); });
     N(Disable) { UNUSED; });
 #undef N
 #undef UNUSED
