@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 project(Lapifors
     VERSION 0.1.0
     DESCRIPTION "Native cross-platform reimplementation of the Harry Potter and the Prisoner of Azkaban PC engine"
-    LANGUAGES CXX)
+    LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,11 +21,34 @@ else()
     target_compile_options(lapifors_warnings INTERFACE -Wall -Wextra -Wpedantic)
 endif()
 
+include(FetchContent)
+set(FETCHCONTENT_QUIET ON)
+
+# miniz (MIT): inflate and CRC-32 for reading the game's ZIP archives.
+FetchContent_Declare(miniz
+    URL https://github.com/richgel999/miniz/releases/download/3.0.2/miniz-3.0.2.zip
+    URL_HASH SHA256=ada38db0b703a56d3dd6d57bf84a9c5d664921d870d8fea4db153979fb5332c5
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+FetchContent_MakeAvailable(miniz)  # no CMakeLists.txt in the archive: this only downloads it
+add_library(lapifors_miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
+target_include_directories(lapifors_miniz SYSTEM PUBLIC ${miniz_SOURCE_DIR})
+target_compile_definitions(lapifors_miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES MINIZ_NO_TIME)
+
 configure_file(src/app/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/lapifors/version.h @ONLY)
+
+add_library(lapifors_core STATIC
+    src/import/byte_source.cpp
+    src/import/disc_image.cpp
+    src/import/iso9660.cpp
+    src/import/zip_reader.cpp
+    src/import/importer.cpp
+    src/platform/paths.cpp)
+target_include_directories(lapifors_core PUBLIC src)
+target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_warnings)
 
 add_executable(lapifors src/app/main.cpp)
 target_include_directories(lapifors PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
-target_link_libraries(lapifors PRIVATE lapifors_warnings)
+target_link_libraries(lapifors PRIVATE lapifors_core lapifors_warnings)
 
 include(CTest)
 if(BUILD_TESTING)

@@ -50,8 +50,8 @@ Lapifors never runs or redistributes the original executable or DLLs.
 
 ## Milestones
 
-1. Scaffold and guardrails (this repo layout, CI, game-file checks)
-2. Importer: `lapifors import <disc.cue | .iso | folder>`
+1. Scaffold and guardrails (this repo layout, CI, game-file checks) (done)
+2. Importer: `lapifors import <disc.cue | .iso | folder>` (done)
 3. Package inspector: `lapifors pkg <file>`
 4. Asset viewers (textures, meshes, sounds) via SDL_GPU
 5. First light: fly through a level's BSP and static meshes
@@ -59,6 +59,19 @@ Lapifors never runs or redistributes the original executable or DLLs.
 7. Playable first level (`HP3_Adv1Express`)
 8. Full game, saves, movies, EU languages
 9. Later: widescreen/high-res, UE1 mode for the first two Potter games
+
+## Importer notes
+
+- Both discs: `compressed.zip` holds the game; the EU disc adds `en-uk_`, `nl_` and
+  `sv_compressed.zip` language packs. `System/kwGame.u` on the disc replaces the copy in
+  `compressed.zip` (the installer does the same, per `common_filelist.txt`).
+- Top-level folders are stored lower-case (`system/`, `maps/`, ...); file names keep
+  their case. Engine file lookups must be case-insensitive.
+- Checked on real discs: a US import is byte-identical to an installed copy (apart from
+  the runtime `Running.ini`). The EU English import differs from the US one only in
+  `system/kwGame.u` and `system/Version.txt`.
+- `lapifors-import.json` in the data folder records edition, language and each file's
+  size and CRC-32.
 
 ## Game data rules
 
