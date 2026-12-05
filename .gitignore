@@ -1,0 +1,73 @@
+# Lapifors .gitignore
+# HARD RULE: no game files or extracted assets ever enter this repo.
+# Strategy: deny everything at the top level, then allow only known source paths.
+
+/*
+!/.gitignore
+!/.gitattributes
+!/.github/
+!/README.md
+!/LICENSE*
+!/NOTICE*
+!/CMakeLists.txt
+!/CMakePresets.json
+!/cmake/
+!/docs/
+!/src/
+!/tools/
+!/tests/
+!/thirdparty/
+
+# Belt and braces: block game/asset file types anywhere, even inside allowed dirs.
+# Unreal packages
+*.u
+*.unr
+*.utx
+*.uax
+*.ukx
+*.usx
+*.umx
+*.uvx
+*.uxx
+# Localisation / config files shipped with the game
+*.int
+*.dut
+*.swe
+*.ini
+# Media
+*.bik
+*.ogg
+*.wav
+*.bmp
+*.tga
+*.dds
+# Disc images, installers, binaries
+*.bin
+*.cue
+*.iso
+*.img
+*.mdf
+*.mds
+*.nrg
+*.zip
+*.cab
+*.msi
+*.exe
+*.dll
+*.so
+*.so.*
+*.016
+*.256
+*.TMP
+# Anything we extract or install at runtime
+GameData/
+extracted/
+# Secrets
+*serial*
+*Serial*
+
+# Build output / OS cruft
+build/
+out/
+.cache/
+.DS_Store
