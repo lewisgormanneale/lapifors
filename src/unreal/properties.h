@@ -41,6 +41,9 @@ public:
     bool get_bool(std::string_view name, bool fallback = false) const;
     ObjectRef get_object(std::string_view name) const;
 
+    // For an Array property whose elements are structs: each element's properties.
+    std::vector<PropertyList> struct_array(const Package& pkg, std::string_view name) const;
+
     // Offset just after the terminating "None".
     std::size_t end() const { return end_; }
 

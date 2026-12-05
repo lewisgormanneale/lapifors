@@ -55,6 +55,29 @@ ObjectRef PropertyList::get_object(std::string_view name) const {
     return ar.ok() ? r : 0;
 }
 
+std::vector<PropertyList> PropertyList::struct_array(const Package& pkg, std::string_view name) const {
+    std::vector<PropertyList> out;
+    const Property* p = find(name);
+    if (!p || p->type != PropertyType::Array) return out;
+    // Count, then each element as its own tagged property list. Parse within the
+    // property's bytes so a malformed array cannot run past it.
+    auto bytes = data_.subspan(0, p->value_offset + p->size);
+    MemoryByteSource src(bytes);
+    Archive ar(src);
+    ar.seek(p->value_offset);
+    std::int32_t count = ar.compact_index();
+    std::size_t pos = static_cast<std::size_t>(ar.tell());
+    for (std::int32_t i = 0; i < count && ar.ok() && i < 65536; ++i) {
+        std::string error;
+        auto element = read_properties(pkg, bytes, pos, error);
+        if (!element) break;
+        pos = element->end();
+        element->data_ = data_;
+        out.push_back(std::move(*element));
+    }
+    return out;
+}
+
 std::optional<PropertyList> read_properties(const Package& pkg, std::span<const std::uint8_t> data,
                                             std::size_t offset, std::string& error) {
     PropertyList list;

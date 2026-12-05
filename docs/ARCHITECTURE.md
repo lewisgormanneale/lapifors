@@ -53,7 +53,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 1. Scaffold and guardrails (this repo layout, CI, game-file checks) (done)
 2. Importer: `lapifors import <disc.cue | .iso | folder>` (done)
 3. Package inspector: `lapifors pkg <file>` and `lapifors pkg --scan <folder>` (done)
-4. Asset decoders and viewers: textures (done: `lapifors tex`), then meshes and sounds, viewed via SDL_GPU
+4. Asset decoders and viewers: textures (done: `lapifors tex`, `lapifors view`), static meshes (done: `lapifors mesh`), then skeletal meshes and sounds
 5. First light: fly through a level's BSP and static meshes
 6. UnrealScript VM: `Entry.unr` and the main menu run
 7. Playable first level (`HP3_Adv1Express`)
@@ -95,6 +95,20 @@ Lapifors never runs or redistributes the original executable or DLLs.
 - Some textures ship without their top mip (`NormalLOD`), so use the first mip with data.
 - Exported PNGs are game data: `tex --out` refuses to write inside the repo, and the
   guard blocks images.
+
+## Static mesh notes
+
+- `lapifors mesh --scan` reads all 923 static meshes in a US import (126,668 vertices,
+  97,862 triangles), and every vertex lies inside its mesh's stored bounding box.
+- Layout after the properties: UPrimitive bounds (box + valid byte, sphere), sections
+  (`IsStrip` int32, then five uint16s), a second bounding box, vertex stream
+  (position + normal), colour and alpha streams (B, G, R, A), UV streams (each with
+  coordinate index and revision), index buffer, wireframe indices, collision model, and
+  then collision data that the renderer does not need.
+- Draw `NumPrimitives` triangles per section. `NumTriangles` can be larger (counted
+  before some triangles were removed) and runs past the index buffer.
+- The `Materials` property is an array of structs. Each element is its own tagged
+  property list (`Material`, `EnableCollision`).
 
 ## Game data rules
 

@@ -61,11 +61,12 @@ add_library(lapifors_core STATIC
     src/unreal/archive.cpp
     src/unreal/package.cpp
     src/unreal/properties.cpp
+    src/unreal/static_mesh.cpp
     src/unreal/texture.cpp)
 target_include_directories(lapifors_core PUBLIC src)
 target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_warnings)
 
-add_executable(lapifors src/app/main.cpp src/app/import_command.cpp src/app/pkg_command.cpp src/app/tex_command.cpp)
+add_executable(lapifors src/app/main.cpp src/app/import_command.cpp src/app/pkg_command.cpp src/app/tex_command.cpp src/app/mesh_command.cpp)
 target_include_directories(lapifors PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated src)
 target_link_libraries(lapifors PRIVATE lapifors_core lapifors_warnings)
 if(LAPIFORS_VIEWER)

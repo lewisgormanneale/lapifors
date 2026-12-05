@@ -6,7 +6,7 @@ Named after the spell that turns things into rabbits: the goal is to make the ga
 
 **This repository contains no game content.** Lapifors reads the data files from your own copy of the game (disc image or installed folder) at runtime. Never commit game files or anything extracted from them.
 
-Status: the importer, package inspector, texture decoder and texture viewer work; next are meshes and sounds. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
+Status: the importer, package inspector, texture decoder and viewer, and static mesh reader work; next are skeletal meshes, sounds and a 3D view. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
 
 ## Building
 
@@ -53,6 +53,14 @@ To browse textures in a window (Left/Right to step through, Up/Down to zoom, B t
 
 ```sh
 ./build/lapifors view ~/Library/Application\ Support/Lapifors/hp3/textures/HP3_Floors.utx
+```
+
+## Static meshes
+
+```sh
+./build/lapifors mesh path/to/HP3_Furniture_SM.usx                   # list meshes and materials
+./build/lapifors mesh path/to/HP3_Furniture_SM.usx --obj ~/Desktop/obj # export as .obj
+./build/lapifors mesh --scan ~/Library/Application\ Support/Lapifors/hp3
 ```
 
 ## Contributing
