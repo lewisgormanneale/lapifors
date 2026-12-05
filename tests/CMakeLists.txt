@@ -56,3 +56,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME scripts
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_script.py $<TARGET_FILE:lapifors>)
 endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME vm
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_vm.py $<TARGET_FILE:lapifors>)
+endif()
