@@ -18,5 +18,11 @@ Third-party code:
   https://github.com/FFmpeg/FFmpeg, and the libraries can be replaced with any
   compatible build.
 
+Format references (no code copied):
+
+- UE Viewer / umodel (MIT), https://github.com/gildor2/UEViewer
+  Its notes on Unreal Engine 2 skeletal meshes and animations guided the readers
+  in src/unreal/skeletal.cpp.
+
 Code adapted from SurrealEngine (https://github.com/dpjudas/SurrealEngine) will be
 credited here with its license text when it is added.

@@ -53,7 +53,7 @@ Lapifors never runs or redistributes the original executable or DLLs.
 1. Scaffold and guardrails (this repo layout, CI, game-file checks) (done)
 2. Importer: `lapifors import <disc.cue | .iso | folder>` (done)
 3. Package inspector: `lapifors pkg <file>` and `lapifors pkg --scan <folder>` (done)
-4. Asset decoders and viewers: textures (done: `lapifors tex`, `lapifors view`), static meshes (done: `lapifors mesh`), sounds (done: `lapifors sound`), then skeletal meshes
+4. Asset decoders and viewers: textures (done: `lapifors tex`, `lapifors view`), static meshes (done: `lapifors mesh`), sounds (done: `lapifors sound`), skeletal meshes and animations (done: `lapifors mesh`, `lapifors anim`)
 5. First light: fly through a level's BSP and static meshes
 6. UnrealScript VM: `Entry.unr` and the main menu run
 7. Playable first level (`HP3_Adv1Express`)
@@ -109,6 +109,31 @@ Lapifors never runs or redistributes the original executable or DLLs.
   before some triangles were removed) and runs past the index buffer.
 - The `Materials` property is an array of structs. Each element is its own tagged
   property list (`Material`, `EnableCollision`).
+
+## Skeletal mesh and animation notes
+
+- `lapifors mesh --scan` reads all 169 skeletal meshes (8,817 bones) and 142 animation
+  sets (3,468 sequences) in a US import. Every object is read to its last byte.
+- Layouts follow UE Viewer's notes on UE2 meshes (umodel, MIT); this game uses the
+  generic UE2 path with mesh version 4 and animation version 4.
+- SkeletalMesh: UPrimitive bounds, ULodMesh fields (textures, scale, origin, rotation,
+  materials, LOD settings, impostor, tesselation), then bones, default animation,
+  attachment names, LOD models (skipped), then the full-detail points, wedges,
+  triangles and influences as lazy arrays, and collision data at the end.
+- MeshAnimation: bones, then one motion chunk per sequence. Each chunk ends with an
+  extra, always empty array after its root track (not in UE Viewer's notes).
+- Rotations: a child bone's stored quaternion is the conjugate of its rotation
+  relative to its parent; the root's is not. Key tracks follow the same rule. Key
+  times are in frames. Posing and skinning are in `unreal/pose.cpp`, checked by
+  rendering posed frames of Harry, Buckbeak and the Lapifors rabbit.
+- Reference poses are not upright for every mesh (Harry's lies along an axis); the
+  root bone's animation turns it upright. The game also applies the mesh's
+  rotation origin.
+- A few meshes carry points with no influences (the Whomping Willow has 1,576);
+  they follow the root bone. Materials can name skin slots past the mesh's own
+  textures; actors fill those from their `Skins` property.
+- Dialogue sounds carry lip-sync data, and the character animations have viseme
+  sequences (`AI`, `E`, `O`, `U`, ...) that it probably drives.
 
 ## Sound notes
 

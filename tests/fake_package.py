@@ -215,3 +215,56 @@ def build_sound_package(bink_data=b"BIKi" + bytes(60)):
     w.add_export(sound_cls, "Beep", sound("wav", wav_file(), bytes(8)), outer=group)
     w.add_export(sound_cls, "Line", sound("bik", bink_data, b"lipsync"))
     return w.build()
+
+
+def build_skeletal_package():
+    """A two-bone skeletal mesh ("Stick") with one triangle, and an animation ("StickAnim")
+    whose one sequence ("Bend") turns the second bone 90 degrees about Z over 10 frames."""
+    w = PackageWriter()
+    engine = w.add_import("Core", "Package", 0, "Engine")
+    mesh_cls = w.add_import("Core", "Class", engine, "SkeletalMesh")
+    anim_cls = w.add_import("Core", "Class", engine, "MeshAnimation")
+    skin = w.add_import("Engine", "Texture", engine, "StickSkin")
+    f = lambda *v: struct.pack("<%df" % len(v), *v)
+    i32 = lambda *v: struct.pack("<%di" % len(v), *v)
+    ci = compact_index
+    anim_ref = len(w.exports) + 2  # exported after the mesh
+
+    d = bytearray(w.none())
+    d += f(0, 0, 0, 100, 10, 0) + b"\x01" + f(50, 5, 0, 51)      # UPrimitive bounds
+    d += i32(4, 0) + ci(0)                                         # version, vertex count, verts
+    d += ci(1) + ci(skin)                                          # textures
+    d += f(1, 1, 1) + f(0, 0, 0) + i32(0, 0, 0)                    # scale, origin, rotation
+    d += ci(0) + ci(0) + ci(0) + ci(0)                             # face levels, faces, collapse, wedges
+    d += ci(1) + struct.pack("<Ii", 0, 0)                          # materials
+    d += f(1, 0, 1) + i32(10) + f(0, 0)                            # LOD settings
+    d += i32(0) + ci(0) + bytes(36) + bytes(4) + i32(0, 0, 0)      # impostor
+    d += f(0)                                                       # skin tesselation
+    d += ci(0)                                                      # old points
+    d += ci(2)                                                      # bones
+    for name, pos, parent in (("Root", (0, 0, 0), 0), ("Tip", (50, 0, 0), 0)):
+        d += ci(w.name(name)) + struct.pack("<I", 0) + f(0, 0, 0, 1) + f(*pos) + f(1) + f(1, 1, 1) + i32(1 - parent, parent)
+    d += ci(anim_ref) + i32(2)                                      # animation, depth
+    d += ci(0) + ci(0) + ci(0) + ci(0) + ci(0)                      # weights, influences, attach x3
+    d += ci(0)                                                      # LOD models
+    d += ci(0)                                                      # unused object
+    d += struct.pack("<I", 0) + ci(3) + f(0, 0, 0, 50, 0, 0, 100, 0, 0)                  # points
+    d += struct.pack("<I", 0) + ci(3) + b"".join(struct.pack("<H", i) + f(i / 2, 0) for i in range(3))
+    d += struct.pack("<I", 0) + ci(1) + struct.pack("<HHHBBI", 0, 1, 2, 0, 0, 0)          # triangle
+    d += struct.pack("<I", 0) + ci(3) + f(1) + struct.pack("<HH", 0, 0) + f(1) + struct.pack("<HH", 1, 1) + \
+        f(1) + struct.pack("<HH", 2, 1)                                                    # influences
+    d += struct.pack("<I", 0) + ci(0) + struct.pack("<I", 0) + ci(0)                       # collapse, unknown
+    d += struct.pack("<I", 0) + ci(0) + ci(0) + ci(0) + ci(0)                              # auth key, Karma, spheres, boxes, models
+    w.add_export(mesh_cls, "Stick", bytes(d))
+
+    s = 2 ** -0.5  # stored rotations of non-root bones are conjugated: -45 degrees each half
+    a = bytearray(w.none()) + i32(4)
+    a += ci(2) + ci(w.name("Root")) + struct.pack("<Ii", 0, 0) + ci(w.name("Tip")) + struct.pack("<Ii", 0, 0)
+    a += ci(1) + f(0, 0, 0, 10) + i32(0) + struct.pack("<I", 4) + ci(2) + i32(0, 1)
+    a += ci(2)
+    a += struct.pack("<I", 0) + ci(1) + f(0, 0, 0, 1) + ci(1) + f(0, 0, 0) + ci(0)               # Root: still
+    a += struct.pack("<I", 0) + ci(2) + f(0, 0, 0, 1, 0, 0, -s, s) + ci(1) + f(50, 0, 0) + ci(2) + f(0, 10)
+    a += struct.pack("<I", 0) + ci(0) + ci(0) + ci(0) + ci(0)                                   # root track, extra
+    a += ci(1) + f(0) + ci(w.name("Bend")) + ci(0) + i32(0, 10) + ci(0) + f(30)
+    w.add_export(anim_cls, "StickAnim", bytes(a))
+    return w.build()

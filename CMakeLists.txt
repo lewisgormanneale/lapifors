@@ -69,6 +69,8 @@ add_library(lapifors_core STATIC
     src/unreal/archive.cpp
     src/unreal/package.cpp
     src/unreal/properties.cpp
+    src/unreal/pose.cpp
+    src/unreal/skeletal.cpp
     src/unreal/sound.cpp
     src/unreal/static_mesh.cpp
     src/unreal/texture.cpp)
