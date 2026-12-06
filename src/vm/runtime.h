@@ -251,6 +251,15 @@ public:
     // Console commands from scripts ("get ini:...", "open map"...); returns the reply.
     std::function<std::string(std::string_view)> console_command;
 
+    // Saved games: the folder they go in (<game data>/Save) and a slot's file.
+    std::filesystem::path save_dir;
+    std::filesystem::path save_file(int slot) const { return save_dir / ("Save" + std::to_string(slot) + ".lapsave"); }
+    // Drops the objects made from a package's exports, so the next lookup
+    // makes them afresh from the package (a level entered again starts anew).
+    void forget_package_objects(const unreal::Package& pkg);
+    // Makes an object without instancing its class's subobjects (restoring a save).
+    Object* new_bare_object(Class* cls, Object* outer, NameId name);
+
     // Messages from the scripts (Log, Warn) and from the VM itself.
     std::function<void(const std::string&)> log;
 

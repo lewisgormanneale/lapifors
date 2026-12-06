@@ -110,6 +110,7 @@ add_library(lapifors_core STATIC
     src/vm/raster.cpp
     src/vm/natives_core.cpp
     src/vm/navigation.cpp
+    src/vm/save_game.cpp
     src/vm/runtime.cpp
     src/vm/sound_system.cpp
     src/vm/world.cpp

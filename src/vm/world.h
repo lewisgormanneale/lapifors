@@ -46,6 +46,17 @@ struct World {
     // Loads a map's actors from its package and starts play (BeginPlay events).
     // `options` is the URL's options ("?Name=Harry?GameState=..."), for InitGame.
     bool load_map(const std::filesystem::path& map, std::string& error, const std::string& options = "");
+    // Saved games (save_game.cpp): the whole level as it is now (its actors and
+    // every object they refer to, their states and state code, animations),
+    // written to a file. Objects that belong to the engine rather than the
+    // level (the viewport, console, menus) are written as names from
+    // `engine_objects` and found again by those names when loading.
+    bool save_game(const std::filesystem::path& file, const std::map<Object*, std::string>& engine_objects, std::string& error);
+    // Restores a saved level into this (new, empty) World: the map is read
+    // afresh from `maps_dir` and its objects take the saved values; then
+    // every actor gets PostLoadGame(true).
+    bool load_game(const std::filesystem::path& file, const std::filesystem::path& maps_dir,
+                   const std::map<std::string, Object*>& engine_objects, std::string& error);
     // Advances time: timers, Tick events and state code.
     void tick(float dt);
 

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <map>
 
 #include "platform/text.h"
@@ -55,6 +56,8 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
         std::string merr;
         model = unreal::read_model(*pkg, lvl->model, merr);
     }
+    // A level entered again starts from the map, not from how it was left.
+    rt.forget_package_objects(*pkg);
     for (auto ref : lvl->actors) {
         if (ref <= 0) continue;
         Object* a = rt.object_for(*pkg, ref);
@@ -1179,7 +1182,11 @@ void register_engine_natives(Runtime& rt) {
     A(Error) { USE; if (rt.log) rt.log("ScriptError: " + a[0]->s); });
     A(Clock) { USE; });
     A(UnClock) { USE; });
-    A(SaveGameExists) { USE; r = Value::boolean(false); });
+    A(SaveGameExists) {
+        USE;
+        std::error_code ec;
+        r = Value::boolean(!rt.save_dir.empty() && std::filesystem::is_regular_file(rt.save_file(a[0]->as_int()), ec));
+    });
     // AddNotify(AnimSet, Sequence, Frame, EventName)
     A(AddNotify) {
         USE;

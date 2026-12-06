@@ -108,7 +108,7 @@ public:
                 const Expr& var = e.args[1];
                 Value* base = ref(f, var, ctx);
                 int dim = 1;
-                if (var.token <= 0x02) dim = prop(f, var)->array_dim;
+                if (var.token <= 0x02 || var.token == 0x36) dim = prop(f, var)->array_dim;
                 if (index < 0 || index >= dim) {
                     warn(f, "array index " + std::to_string(index) + " out of bounds");
                     return base;
@@ -118,6 +118,11 @@ public:
                     return &(dummy_ = Value());
                 if (var.token == 0x00 && static_cast<std::size_t>(prop(f, var)->slot + index) >= f.locals.size())
                     return &(dummy_ = Value());
+                // A struct's static array member: its elements are consecutive members.
+                if (var.token == 0x36 && index > 0) {
+                    Value* owner = ref(f, var.args[0], ctx);
+                    if (static_cast<std::size_t>(prop(f, var)->slot + index) >= owner->elems.size()) return &(dummy_ = Value());
+                }
                 return base + index;
             }
             case 0x10: {  // DynArrayElement: index, array

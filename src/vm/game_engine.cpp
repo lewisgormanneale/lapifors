@@ -52,6 +52,11 @@ GameEngine::GameEngine(Runtime& rt) : rt_(rt), sound_(rt, mixer_), canvas_(rt), 
     };
     // Movies are Bink files in the game's Movies folder, played through FFmpeg.
     using Args = std::vector<Value*>;
+    // FindCurrentMusic(out string): the song playing now (a saved game
+    // remembers it and starts it again when loaded).
+    rt.register_native("Actor", "FindCurrentMusic", [this](Frame&, Object*, Args& a, Value&) {
+        *a[0] = Value::string(music_playing_.count(current_song_handle_) ? current_song_ : std::string());
+    });
     rt.register_native("Movie", "Play", [this](Frame&, Object* self, Args& a, Value&) {
         movies_.erase(std::remove_if(movies_.begin(), movies_.end(), [&](const auto& m) { return m->object == self; }),
                       movies_.end());
@@ -107,7 +112,7 @@ GameEngine::~GameEngine() {
     rt_.gui = nullptr;
 }
 
-bool GameEngine::start(const std::filesystem::path& map, std::string& error, const std::string& options) {
+bool GameEngine::start(const std::filesystem::path& map, std::string& error, const std::string& options, const TravelInfo* travel) {
     maps_dir_ = map.parent_path();
     map_path_ = map;
     // The old level goes first: its movies and sounds, then its actors.
@@ -120,14 +125,157 @@ bool GameEngine::start(const std::filesystem::path& map, std::string& error, con
     if (!world_->load_map(map, error, options)) return false;
     if (!viewport_) create_viewport();
     if (!login(error, options)) return false;
+    if (travel) accept_travel(*travel);
     // KW's persistent data: once a level has loaded and the player is in,
-    // every actor restores what it saved before the last travel (the
-    // player's pawn also gets its starting inventory, such as the wand, here).
+    // every actor restores what it saved before the last travel (its
+    // PersistentStore, carried by the inventory carrier pawn; the player's
+    // pawn also gets its starting inventory, such as the wand, here).
     for (const char* event : {"PrePersistentDataRestored", "RestorePersistentData", "PostPersistentDataRestored"})
         for (Object* a : std::vector<Object*>(world_->actors))
             if (!rt_.prop(a, "bDeleteMe").as_bool()) rt_.call(a, event, {});
     if (gui_.controller) rt_.call(gui_.controller, "NotifyLevelChange", {});
     if (console_) rt_.call(console_, "NotifyLevelChange", {});
+    first_tick_ = true;
+    loaded_from_save_ = false;
+    ++level_serial_;
+    return true;
+}
+
+namespace {
+
+constexpr std::uint32_t kTravelProperty = 0x10000;  // CPF_Travel
+
+// Whether a value refers to an actor (which stays behind in the old level).
+bool refers_to_actor(Runtime& rt, const Value& v) {
+    static Class* actor = nullptr;
+    if (!actor) actor = rt.find_class("Engine", "Actor");
+    if ((v.type == ValueType::Object || v.type == ValueType::Delegate) && v.o && actor && v.o->is_a(actor)) return true;
+    for (const Value& e : v.elems)
+        if (refers_to_actor(rt, e)) return true;
+    return false;
+}
+
+GameEngine::Traveller traveller_of(Runtime& rt, Object* o) {
+    GameEngine::Traveller t;
+    t.cls = o->cls;
+    for (Property* p : o->cls->properties) {
+        if (!(p->flags & kTravelProperty)) continue;
+        for (int i = 0; i < p->array_dim; ++i) {
+            const Value& v = rt.property_ref(o, *p, i);
+            if (!refers_to_actor(rt, v)) t.props.push_back({{p, i}, v});
+        }
+    }
+    return t;
+}
+
+}  // namespace
+
+// As the engine did on a travel with items (LevelInfo.bNextItems): the
+// inventory carrier and its inventory export themselves (TravelExporting)
+// and their travel properties go along.
+GameEngine::TravelInfo GameEngine::collect_travel() {
+    TravelInfo out;
+    if (!world_ || !world_->level || !rt_.prop(world_->level, "bNextItems").as_bool()) return out;
+    Object* carrier = rt_.prop(world_->level, "InventoryCarrierPawn").o;
+    if (!carrier || !carrier->cls) return out;
+    rt_.call(carrier, "TravelExporting", {});
+    out.carrier = traveller_of(rt_, carrier);
+    int guard = 0;
+    for (Object* inv = rt_.prop(carrier, "Inventory").o; inv && guard < 256; inv = rt_.prop(inv, "Inventory").o, ++guard) {
+        if (!inv->cls || rt_.prop(inv, "bDeleteMe").as_bool()) continue;
+        rt_.call(inv, "TravelExporting", {});
+        out.items.push_back(traveller_of(rt_, inv));
+    }
+    if (rt_.log) rt_.log("travel: " + std::to_string(out.items.size()) + " inventory items go along");
+    return out;
+}
+
+// In the new level: the carrier takes the travel properties, each item is
+// spawned for it (TravelPreAccept gives it to the carrier), then all get
+// TravelPostAccept.
+void GameEngine::accept_travel(const TravelInfo& travel) {
+    if (!travel.carrier.cls || !world_->level) return;
+    Object* carrier = rt_.prop(world_->level, "InventoryCarrierPawn").o;
+    if (!carrier) {
+        if (rt_.log) rt_.log("travel: the new level has no inventory carrier");
+        return;
+    }
+    if (carrier->cls == travel.carrier.cls)
+        for (const auto& [where, v] : travel.carrier.props) rt_.property_ref(carrier, *where.first, where.second) = v;
+    std::vector<Object*> items;
+    for (const Traveller& t : travel.items) {
+        Object* inv = world_->spawn(t.cls, carrier, 0, nullptr, nullptr, carrier);
+        if (!inv) continue;
+        for (const auto& [where, v] : t.props) rt_.property_ref(inv, *where.first, where.second) = v;
+        rt_.call(inv, "TravelPreAccept", {});
+        items.push_back(inv);
+    }
+    for (Object* inv : items)
+        if (!rt_.prop(inv, "bDeleteMe").as_bool()) rt_.call(inv, "TravelPostAccept", {});
+    rt_.call(carrier, "TravelPostAccept", {});
+}
+
+std::map<Object*, std::string> GameEngine::engine_objects() const {
+    std::map<Object*, std::string> out;
+    if (viewport_) out[viewport_] = "Viewport";
+    if (master_) out[master_] = "InteractionMaster";
+    if (console_) out[console_] = "Console";
+    if (gui_.controller) out[gui_.controller] = "GUIController";
+    if (canvas_object_) out[canvas_object_] = "Canvas";
+    return out;
+}
+
+// The engine saved after the tick in which a controller asked: PreSaveGame
+// on every actor, the level written to the slot, PostSaveGame, then the
+// controller's follow-up command (copying the save to another slot).
+void GameEngine::save_queued_game() {
+    if (!world_) return;
+    Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
+    if (!controller || !rt_.prop(controller, "bQueuedToSaveGame").as_bool()) return;
+    rt_.prop(controller, "bQueuedToSaveGame") = Value::boolean(false);
+    const int slot = rt_.prop(controller, "iSaveSlotID").as_int();
+    if (is_inside_lapifors_repo(rt_.save_dir)) {
+        if (rt_.log) rt_.log("save: not saving inside the Lapifors source folder");
+        return;
+    }
+    for (Object* a : std::vector<Object*>(world_->actors)) rt_.call(a, "PreSaveGame", {});
+    std::string error;
+    if (!world_->save_game(rt_.save_file(slot), engine_objects(), error) && rt_.log) rt_.log("save: " + error);
+    for (Object* a : std::vector<Object*>(world_->actors)) rt_.call(a, "PostSaveGame", {});
+    if (world_->level) rt_.prop(world_->level, "LevelAction") = Value::byte(0);
+    Value& more = rt_.prop(controller, "AdditionalSaveGameCommand");
+    if (more.type == ValueType::String && !more.s.empty()) {
+        const std::string command = more.s;
+        more = Value::string("");
+        exec(command);
+    }
+}
+
+bool GameEngine::load_game(int slot) {
+    std::map<std::string, Object*> by_name;
+    for (const auto& [o, n] : engine_objects()) by_name[n] = o;
+    movies_.clear();
+    auto loaded = std::make_unique<World>(rt_);
+    std::string error;
+    if (!loaded->load_game(rt_.save_file(slot), maps_dir_, by_name, error)) {
+        if (rt_.log) rt_.log("load: " + error);
+        rt_.world = world_.get();  // keep playing the level there was
+        return false;
+    }
+    world_ = std::move(loaded);
+    // The local player's controller is the one with the viewport.
+    player_ = nullptr;
+    Class* pc = rt_.find_class("Engine", "PlayerController");
+    for (Object* a : world_->actors)
+        if (pc && a->is_a(pc) && rt_.prop(a, "Player").o == viewport_) player_ = a;
+    if (viewport_) rt_.prop(viewport_, "Actor") = Value::object(player_);
+    for (const auto& e : std::filesystem::directory_iterator(maps_dir_))
+        if (iequals(path_to_utf8(e.path().stem()), world_->map_name)) map_path_ = e.path();
+    if (gui_.controller) rt_.call(gui_.controller, "NotifyLevelChange", {});
+    if (console_) rt_.call(console_, "NotifyLevelChange", {});
+    first_tick_ = true;
+    loaded_from_save_ = true;
+    ++level_serial_;
     return true;
 }
 
@@ -245,6 +393,14 @@ std::vector<GameEngine::DebugShape> GameEngine::debug_shapes() {
 }
 
 void GameEngine::travel(const std::string& url) {
+    // "?LOAD=N": a saved game instead of a map.
+    {
+        const std::string lower = to_lower(url);
+        if (const auto at = lower.find("?load="); at != std::string::npos) {
+            load_game(std::atoi(url.c_str() + at + 6));
+            return;
+        }
+    }
     std::string map = url.substr(0, url.find('?'));
     if (map.empty()) return;
     if (!ends_with_icase(map, ".unr")) map += ".unr";
@@ -258,7 +414,8 @@ void GameEngine::travel(const std::string& url) {
     }
     std::string error;
     const auto q = url.find('?');
-    if (!start(path, error, q == std::string::npos ? std::string() : url.substr(q)) && rt_.log)
+    const TravelInfo carried = collect_travel();
+    if (!start(path, error, q == std::string::npos ? std::string() : url.substr(q), &carried) && rt_.log)
         rt_.log("travel to " + map + ": " + error);
 }
 
@@ -286,7 +443,14 @@ void GameEngine::tick(float dt) {
         if (dx != 0) key_event(input_key("MouseX"), kAxis, dx);
         if (dy != 0) key_event(input_key("MouseY"), kAxis, -dy);
     }
+    // Before a level's first tick, the player's controller hears whether it
+    // came from a saved game (a new level saves itself to slot 0 then).
+    if (first_tick_ && player_) {
+        first_tick_ = false;
+        rt_.call(player_, "OnEnginePreFirstTick", {Value::boolean(loaded_from_save_)});
+    }
     if (world_) world_->tick(dt);
+    save_queued_game();
     view_ = world_ ? compute_view() : View{};
     sound_.update(world_.get(), {view_.valid, view_.location, view_.rotation}, dt,
                   [this](Object* s) { return sound_clip(s); });
@@ -676,6 +840,28 @@ std::string GameEngine::exec(std::string_view command) {
         return "";
     }
     if (iequals(verb, "isfullscreen")) return fullscreen ? "1" : "0";
+    // Saved games: "SaveGame N" saves to slot N after this tick; "CopySavedGame
+    // A B" copies slot A's save to slot B; "LoadGame N" loads one.
+    if (iequals(verb, "savegame")) {
+        if (Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr) {
+            rt_.prop(controller, "iSaveSlotID") = Value::integer(std::atoi(rest.c_str()));
+            rt_.prop(controller, "bQueuedToSaveGame") = Value::boolean(true);
+        }
+        return "";
+    }
+    if (iequals(verb, "copysavedgame")) {
+        auto [from, to] = split_word(rest);
+        std::error_code ec;
+        if (!from.empty() && !to.empty() && !is_inside_lapifors_repo(rt_.save_dir))
+            std::filesystem::copy_file(rt_.save_file(std::atoi(from.c_str())), rt_.save_file(std::atoi(to.c_str())),
+                                       std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec && rt_.log) rt_.log("CopySavedGame: " + ec.message());
+        return "";
+    }
+    if (iequals(verb, "loadgame")) {
+        pending_travel_ = "?LOAD=" + rest;
+        return "";
+    }
     if (iequals(verb, "open") || iequals(verb, "start") || iequals(verb, "travel")) {
         pending_travel_ = rest;
         return "";
@@ -740,6 +926,10 @@ int GameEngine::play_music(const std::string& song, float fade_in, bool loop, bo
     }
     const int handle = next_music_handle_++;
     music_playing_[handle] = Song{stab, sound_.play_music(clip, fade_in, loop)};
+    if (!stab) {
+        current_song_ = song;
+        current_song_handle_ = handle;
+    }
     if (on_music_play) on_music_play(handle, *clip, fade_in, loop);
     return handle;
 }
