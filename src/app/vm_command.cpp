@@ -47,7 +47,7 @@ int usage() {
                  "                                     [--click X,Y,SECONDS] [--key CODE,FROM,TO] [--screenshot FILE] [--list]\n"
                  "                                     [--dump CLASS] [--debug-console]\n"
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
-                 "                                     [--look-at ACTOR[,DISTANCE]]\n"
+                 "                                     [--look-at ACTOR[,DISTANCE]] [--exec SECONDS,COMMAND]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -339,6 +339,8 @@ int run_vm(std::span<char*> args) {
         bool actors = false;
         std::string world_shot;
         std::vector<std::pair<std::string, float>> look_ats;  // actor, distance
+        // Console commands to run at a time ("SaveGame 3", "LoadGame 3").
+        std::vector<std::pair<float, std::string>> commands;
         bool debug_console = false, skip_cutscenes = false;
         for (std::size_t i = 3; i < args.size(); i += 2) {
             const std::string_view opt = args[i];
@@ -368,6 +370,11 @@ int run_vm(std::span<char*> args) {
                 Hold k{};
                 if (std::sscanf(args[i + 1], "%d,%f,%f", &k.key, &k.t0, &k.t1) == 3) holds.push_back(k);
                 else return usage();
+            } else if (opt == "--exec") {
+                const std::string text = args[i + 1];
+                const auto comma = text.find(',');
+                if (comma == std::string::npos) return usage();
+                commands.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
             } else if (opt == "--click") {
                 Click c{};
                 if (std::sscanf(args[i + 1], "%f,%f,%f", &c.x, &c.y, &c.t) == 3) clicks.push_back(c);
@@ -418,6 +425,18 @@ int run_vm(std::span<char*> args) {
                     engine.key_event(0x01, 1);
                     engine.key_event(0x01, 3);
                 }
+                for (auto& [when, command] : commands)
+                    if (!command.empty() && t >= when) {
+                        vm::Object* pawn = engine.player() ? rt.prop(engine.player(), "Pawn").o : nullptr;
+                        const vm::Value* at = pawn ? &rt.prop(pawn, "Location") : nullptr;
+                        if (at && at->elems.size() == 3)
+                            std::printf("exec:      %s at %.2f s (player at %.0f %.0f %.0f)\n", command.c_str(), t, at->elems[0].as_float(),
+                                        at->elems[1].as_float(), at->elems[2].as_float());
+                        else
+                            std::printf("exec:      %s at %.2f s\n", command.c_str(), t);
+                        engine.exec(command);
+                        command.clear();
+                    }
                 for (auto& k : holds) {
                     if (!k.down && !k.done && t >= k.t0) {
                         engine.key_event(k.key, 1);

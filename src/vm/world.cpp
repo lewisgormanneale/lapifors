@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <map>
 
 #include "platform/text.h"
@@ -54,6 +55,8 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
         std::string merr;
         model = unreal::read_model(*pkg, lvl->model, merr);
     }
+    // A level entered again starts from the map, not from how it was left.
+    rt.forget_package_objects(*pkg);
     for (auto ref : lvl->actors) {
         if (ref <= 0) continue;
         Object* a = rt.object_for(*pkg, ref);
@@ -1014,7 +1017,11 @@ void register_engine_natives(Runtime& rt) {
     A(Error) { USE; if (rt.log) rt.log("ScriptError: " + a[0]->s); });
     A(Clock) { USE; });
     A(UnClock) { USE; });
-    A(SaveGameExists) { USE; r = Value::boolean(false); });
+    A(SaveGameExists) {
+        USE;
+        std::error_code ec;
+        r = Value::boolean(!rt.save_dir.empty() && std::filesystem::is_regular_file(rt.save_file(a[0]->as_int()), ec));
+    });
     A(AddNotify) { USE; });
     A(StopFeedbackEffect) { USE; });
     A(PlayFeedbackEffect) { USE; });
@@ -1074,6 +1081,7 @@ void register_engine_natives(Runtime& rt) {
         if (rt.world) W(rt).prop(self, "ViewTarget") = Value::object(a[0]->o);
     });
     register_navigation_natives(rt);
+    register_save_natives(rt);
     reg("LevelInfo", "IsEntry", [&rt](Frame&, Object*, Args&, Value& r) {
         r = Value::boolean(rt.world && iequals(W(rt).map_name, "Entry"));
     });

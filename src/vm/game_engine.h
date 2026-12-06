@@ -33,8 +33,21 @@ public:
     GameEngine(const GameEngine&) = delete;
     GameEngine& operator=(const GameEngine&) = delete;
 
-    // Loads a map (a path to a .unr file) and logs the player in.
-    bool start(const std::filesystem::path& map, std::string& error, const std::string& options = "");
+    // What travels with the player to the next level (a travel with items):
+    // the inventory carrier pawn's travel properties and its inventory, each
+    // item's class and travel properties.
+    struct Traveller {
+        Class* cls = nullptr;
+        std::vector<std::pair<std::pair<Property*, int>, Value>> props;
+    };
+    struct TravelInfo {
+        Traveller carrier;
+        std::vector<Traveller> items;
+    };
+    // Loads a map (a path to a .unr file) and logs the player in; `travel`
+    // is what came along from the last level.
+    bool start(const std::filesystem::path& map, std::string& error, const std::string& options = "",
+               const TravelInfo* travel = nullptr);
     void tick(float dt);
     // Draws the frame's 2D layer (HUD, console, menus) into `out`.
     void draw(int width, int height, DrawList& out);
@@ -75,6 +88,9 @@ public:
     View view() const { return view_; }
     // The map being played (changes when the game travels).
     const std::filesystem::path& map_path() const { return map_path_; }
+    // Counts levels started or loaded (a saved game of the same map, or the
+    // same map entered again, is a new level with new objects).
+    int level_serial() const { return level_serial_; }
 
     World& world() { return *world_; }
     GuiSystem& gui() { return gui_; }
@@ -92,6 +108,17 @@ public:
 
 private:
     void create_viewport();
+    // Saved games (as the original engine's): a save the player controller
+    // queued (bQueuedToSaveGame, iSaveSlotID) is written after the tick, and
+    // "open ?load=N" loads slot N in place of the level.
+    std::map<Object*, std::string> engine_objects() const;
+    void save_queued_game();
+    TravelInfo collect_travel();
+    void accept_travel(const TravelInfo& travel);
+    bool load_game(int slot);
+    bool first_tick_ = false;        // OnEnginePreFirstTick is still due
+    int level_serial_ = 0;
+    bool loaded_from_save_ = false;  // ... and the level came from a saved game
     View compute_view();
     View view_;
     bool login(std::string& error, const std::string& options);
@@ -119,6 +146,8 @@ private:
     const media::AudioClip* song_clip(const std::string& name);
     std::map<int, bool> music_playing_;
     int next_music_handle_ = 1;
+    std::string current_song_;     // the last song started (not a stab)
+    int current_song_handle_ = 0;
     int play_music(const std::string& song, float fade_in, bool loop, bool stab);
     void stop_music(int handle, float fade_out);
     // Key bindings ([Engine.Input] in the player's ini): what the original

@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <random>
 
+#include "platform/paths.h"
 #include "platform/text.h"
 #include "vm/natives.h"
 
@@ -333,8 +335,12 @@ void register_core_natives(Runtime& rt) {
     N(GetLanguage) { UNUSED; r = Value::string(rt.language); });
     N(GetIniEntry) { UNUSED; r = Value::string(rt.localize(a[0]->s, a[1]->s, a[2]->s)); });
     N(NeedSAPFont) { UNUSED; r = Value::boolean(false); });
-    // Saved games come with Lapifors' own save files; until then there are none.
-    N(KWDeleteSaveGame) { UNUSED; });
+    // Saved games are Lapifors' own files (see save_game.cpp), one per slot.
+    N(KWDeleteSaveGame) {
+        UNUSED;
+        std::error_code ec;
+        if (!rt.save_dir.empty() && !is_inside_lapifors_repo(rt.save_dir)) std::filesystem::remove(rt.save_file(a[0]->as_int()), ec);
+    });
     // Saving settings comes with Lapifors' own settings file; until then changes
     // last for the session.
     N(SaveConfig) { UNUSED; });
