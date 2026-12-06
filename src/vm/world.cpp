@@ -311,6 +311,41 @@ void World::walk_or_fall(Object* a, float dt) {
     set_vec(prop(a, "Velocity"), vel);
 }
 
+// Touch and UnTouch: moving actors against everything that collides with
+// actors, as overlapping collision cylinders (Unreal's Touching list).
+void World::update_touching() {
+    std::set<std::pair<Object*, Object*>> now;
+    std::vector<Object*> colliders;
+    for (Object* a : actors)
+        if (!prop(a, "bDeleteMe").as_bool() && prop(a, "bCollideActors").as_bool()) colliders.push_back(a);
+    for (Object* m : colliders) {
+        if (prop(m, "Physics").as_int() == 0 || prop(m, "bStatic").as_bool()) continue;
+        const unreal::Vec3 ml = vec_of(prop(m, "Location"));
+        const float mr = prop(m, "CollisionRadius").as_float(), mh = prop(m, "CollisionHeight").as_float();
+        for (Object* o : colliders) {
+            if (o == m) continue;
+            const unreal::Vec3 ol = vec_of(prop(o, "Location"));
+            const float r = mr + prop(o, "CollisionRadius").as_float();
+            const float h = mh + prop(o, "CollisionHeight").as_float();
+            const float dx = ml[0] - ol[0], dy = ml[1] - ol[1];
+            if (dx * dx + dy * dy > r * r || std::fabs(ml[2] - ol[2]) > h) continue;
+            // One record per pair, whichever moved.
+            now.insert(m < o ? std::make_pair(m, o) : std::make_pair(o, m));
+        }
+    }
+    for (const auto& pair : now)
+        if (!touching_.count(pair)) {
+            rt.call(pair.first, "Touch", {Value::object(pair.second)});
+            rt.call(pair.second, "Touch", {Value::object(pair.first)});
+        }
+    for (const auto& pair : touching_)
+        if (!now.count(pair)) {
+            if (!prop(pair.first, "bDeleteMe").as_bool()) rt.call(pair.first, "UnTouch", {Value::object(pair.second)});
+            if (!prop(pair.second, "bDeleteMe").as_bool()) rt.call(pair.second, "UnTouch", {Value::object(pair.first)});
+        }
+    touching_ = std::move(now);
+}
+
 void World::tick_physics(float dt) {
     if (!model || dt <= 0) return;
     for (Object* a : std::vector<Object*>(actors)) {
@@ -318,6 +353,7 @@ void World::tick_physics(float dt) {
         const int physics = prop(a, "Physics").as_int();
         if (physics == kPhysWalking || physics == kPhysFalling) walk_or_fall(a, dt);
     }
+    update_touching();
 }
 
 void World::tick(float dt) {
