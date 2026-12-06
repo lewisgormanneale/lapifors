@@ -55,6 +55,10 @@ public:
     void key_event(int key, int action, float delta = 0);
     void key_type(int key, const std::string& unicode);
     void mouse_move(float x, float y);
+    // Mouse movement for looking around (not the menu pointer): screen
+    // pixels, y down. It reaches the game as IK_MouseX/IK_MouseY axis input
+    // at the next tick, as Unreal's viewport sends it.
+    void mouse_look(float dx, float dy) { look_dx_ += dx, look_dy_ += dy; }
 
     // A console command from a script or the player; returns its reply.
     std::string exec(std::string_view command);
@@ -153,6 +157,9 @@ private:
     // Key bindings ([Engine.Input] in the player's ini): what the original
     // engine's input system did with a key the interactions left alone.
     std::vector<int> held_keys_;
+    float look_dx_ = 0, look_dy_ = 0;  // mouse movement since the last tick
+    int input_key(std::string_view name);  // an EInputKey value by name ("MouseX"), -1 if none
+    void bound_axis(int key, float delta);
     std::string key_binding(int key);
     std::vector<std::string> expand_aliases(std::string_view commands, std::vector<std::string> open = {});
     void bound_key(int key, int action);

@@ -30,7 +30,17 @@ inline render::Mat4 actor_mesh_transform(vm::Runtime& rt, vm::Object* a, const s
     std::array<float, 3> scale = vec("DrawScale3D");
     if (scale == std::array<float, 3>{0, 0, 0}) scale = {1, 1, 1};
     for (auto& c : scale) c *= draw_scale;
-    return render::multiply(render::unreal_transform(vec("Location"), rotation, scale), mesh.local);
+    // The mesh is drawn at Location + PrePivot (world space). Character
+    // meshes have their feet at the mesh origin while a pawn's Location is
+    // the middle of its collision cylinder, so the game gives the player's
+    // characters PrePivot.Z = -42 for a CollisionHeight of 38; pawns that set
+    // no PrePivot are drawn with their feet at the bottom of the cylinder.
+    std::array<float, 3> location = vec("Location");
+    std::array<float, 3> pivot = vec("PrePivot");
+    static vm::Class* pawn = rt.find_class("Engine", "Pawn");
+    if (pivot == std::array<float, 3>{0, 0, 0} && pawn && a->is_a(pawn)) pivot[2] = -rt.prop(a, "CollisionHeight").as_float();
+    for (std::size_t i = 0; i < 3; ++i) location[i] += pivot[i];
+    return render::multiply(render::unreal_transform(location, rotation, scale), mesh.local);
 }
 
 // The material for one part: the actor's Skins entry for the part's texture

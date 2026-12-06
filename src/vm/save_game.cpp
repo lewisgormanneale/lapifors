@@ -591,31 +591,4 @@ bool World::load_game(const std::filesystem::path& file, const std::filesystem::
     return true;
 }
 
-// KW's PersistentStore keeps the game's lasting data (what the player has
-// found and done in each level) as two string arrays, Keys and Values; its
-// natives find a key's slot or make one.
-void register_save_natives(Runtime& rt) {
-    using Args = std::vector<Value*>;
-    auto find = [&rt](Object* self, const std::string& key) {
-        const Value& keys = rt.prop(self, "Keys");
-        for (std::size_t i = 0; i < keys.elems.size(); ++i)
-            if (iequals(keys.elems[i].s, key)) return static_cast<int>(i);
-        return -1;
-    };
-    rt.register_native("PersistentStore", "FindSlot", [find](Frame&, Object* self, Args& a, Value& r) {
-        r = Value::integer(find(self, a[0]->s));
-    });
-    rt.register_native("PersistentStore", "CreateSlot", [&rt, find](Frame&, Object* self, Args& a, Value& r) {
-        int slot = find(self, a[0]->s);
-        if (slot < 0) {
-            Value& keys = rt.prop(self, "Keys");
-            Value& values = rt.prop(self, "Values");
-            slot = static_cast<int>(keys.elems.size());
-            keys.elems.push_back(Value::string(a[0]->s));
-            values.elems.resize(keys.elems.size(), Value::string(""));
-        }
-        r = Value::integer(slot);
-    });
-}
-
 }  // namespace lapifors::vm

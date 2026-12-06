@@ -162,8 +162,6 @@ private:
 
 // Registers the Engine natives that need a World (Actor, Controller, Pawn, ...).
 void register_engine_natives(Runtime& rt);
-// KW's PersistentStore natives (save_game.cpp).
-void register_save_natives(Runtime& rt);
 // The Controller and Pawn natives for paths and AI movement (navigation.cpp).
 void register_navigation_natives(Runtime& rt);
 

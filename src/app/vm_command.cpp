@@ -47,7 +47,8 @@ int usage() {
                  "                                     [--click X,Y,SECONDS] [--key CODE,FROM,TO] [--screenshot FILE] [--list]\n"
                  "                                     [--dump CLASS] [--debug-console]\n"
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
-                 "                                     [--look-at ACTOR[,DISTANCE]] [--exec SECONDS,COMMAND]\n"
+                 "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
+                 "                                     [--look-at ACTOR[,DISTANCE]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -65,6 +66,10 @@ int usage() {
                  "the skeletal meshes and the material each of their parts draws with.\n"
                  "--look-at (repeatable) also saves FILE-ACTOR.png, from in front of that actor.\n"
                  "LAPIFORS_REFERENCE_POSE=1 draws world shots' meshes unposed.\n"
+                 "Testing aids: --track prints where the player is twice a second, --warp\n"
+                 "puts the player's pawn at X,Y,Z at time T, --look moves the mouse DX,DY\n"
+                 "pixels a tick from FROM to TO seconds, --exec runs a console command at T.\n"
+                 "--dump '*' prints every actor.\n"
                  "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
                  "(load_object logs object loading).\n"
                  "--decompile prints a class, function or state's compiled script as text.\n");
@@ -279,7 +284,7 @@ int run_vm(std::span<char*> args) {
             const float dt = 1.0f / 30;
             for (float t = 0; t < seconds; t += dt) world.tick(dt);
             for (vm::Object* a : world.actors)
-                if (!dump.empty() && a->cls && iequals(vm::name_text(a->cls->name), dump)) dump_object(rt, a, 0);
+                if (!dump.empty() && a->cls && (dump == "*" || iequals(vm::name_text(a->cls->name), dump))) dump_object(rt, a, 0);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "lapifors vm: %s\n", e.what());
             return 1;
@@ -339,15 +344,22 @@ int run_vm(std::span<char*> args) {
         bool actors = false;
         std::string world_shot;
         std::vector<std::pair<std::string, float>> look_ats;  // actor, distance
-        // Console commands to run at a time ("SaveGame 3", "LoadGame 3").
-        std::vector<std::pair<float, std::string>> commands;
-        bool debug_console = false, skip_cutscenes = false;
+        bool debug_console = false, skip_cutscenes = false, track = false;
+        // Puts the player's pawn at a place at a time (a testing shortcut).
+        struct Warp { float x, y, z, t; bool done = false; };
+        std::vector<Warp> warps;
+        // Console commands run at a time ("--exec 60,summon x").
+        std::vector<std::pair<float, std::string>> execs;
+        // Mouse look: pixels per tick from t0 to t1.
+        struct Look { float dx, dy, t0, t1; };
+        std::vector<Look> looks;
         for (std::size_t i = 3; i < args.size(); i += 2) {
             const std::string_view opt = args[i];
             if (opt == "--list") { list = true; --i; continue; }
             if (opt == "--actors") { actors = true; --i; continue; }
             if (opt == "--debug-console") { debug_console = true; --i; continue; }
             if (opt == "--skip-cutscenes") { skip_cutscenes = true; --i; continue; }
+            if (opt == "--track") { track = true; --i; continue; }
             if (i + 1 >= args.size()) return usage();
             if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
             else if (opt == "--screenshot") shot = args[i + 1];
@@ -370,11 +382,19 @@ int run_vm(std::span<char*> args) {
                 Hold k{};
                 if (std::sscanf(args[i + 1], "%d,%f,%f", &k.key, &k.t0, &k.t1) == 3) holds.push_back(k);
                 else return usage();
+            } else if (opt == "--warp") {
+                Warp wp{};
+                if (std::sscanf(args[i + 1], "%f,%f,%f,%f", &wp.x, &wp.y, &wp.z, &wp.t) == 4) warps.push_back(wp);
+                else return usage();
+            } else if (opt == "--look") {
+                Look lk{};
+                if (std::sscanf(args[i + 1], "%f,%f,%f,%f", &lk.dx, &lk.dy, &lk.t0, &lk.t1) == 4) looks.push_back(lk);
+                else return usage();
             } else if (opt == "--exec") {
                 const std::string text = args[i + 1];
                 const auto comma = text.find(',');
                 if (comma == std::string::npos) return usage();
-                commands.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
+                execs.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
             } else if (opt == "--click") {
                 Click c{};
                 if (std::sscanf(args[i + 1], "%f,%f,%f", &c.x, &c.y, &c.t) == 3) clicks.push_back(c);
@@ -425,18 +445,6 @@ int run_vm(std::span<char*> args) {
                     engine.key_event(0x01, 1);
                     engine.key_event(0x01, 3);
                 }
-                for (auto& [when, command] : commands)
-                    if (!command.empty() && t >= when) {
-                        vm::Object* pawn = engine.player() ? rt.prop(engine.player(), "Pawn").o : nullptr;
-                        const vm::Value* at = pawn ? &rt.prop(pawn, "Location") : nullptr;
-                        if (at && at->elems.size() == 3)
-                            std::printf("exec:      %s at %.2f s (player at %.0f %.0f %.0f)\n", command.c_str(), t, at->elems[0].as_float(),
-                                        at->elems[1].as_float(), at->elems[2].as_float());
-                        else
-                            std::printf("exec:      %s at %.2f s\n", command.c_str(), t);
-                        engine.exec(command);
-                        command.clear();
-                    }
                 for (auto& k : holds) {
                     if (!k.down && !k.done && t >= k.t0) {
                         engine.key_event(k.key, 1);
@@ -448,14 +456,41 @@ int run_vm(std::span<char*> args) {
                         k.done = true;
                     }
                 }
+                vm::Object* pawn = engine.player() ? rt.prop(engine.player(), "Pawn").o : nullptr;
+                for (auto& wp : warps)
+                    if (!wp.done && t >= wp.t && pawn) {
+                        wp.done = true;
+                        vm::Value& l = rt.prop(pawn, "Location");
+                        if (l.elems.size() >= 3) l.elems[0] = vm::Value::flt(wp.x), l.elems[1] = vm::Value::flt(wp.y), l.elems[2] = vm::Value::flt(wp.z);
+                        std::printf("warp:      %s to (%.0f %.0f %.0f) at %.2f s\n", rt.describe(vm::Value::object(pawn)).c_str(), wp.x, wp.y, wp.z, t);
+                    }
+                for (auto& [when, command] : execs)
+                    if (when >= 0 && t >= when) {
+                        when = -1;
+                        std::printf("exec:      %s at %.2f s -> %s\n", command.c_str(), t,
+                                    rt.console_command ? rt.console_command(command).c_str() : "(no console)");
+                    }
+                for (const auto& lk : looks)
+                    if (t >= lk.t0 && t < lk.t1) engine.mouse_look(lk.dx, lk.dy);
                 engine.tick(dt);
+                if (track && pawn && static_cast<int>((t + dt) * 2) != static_cast<int>(t * 2)) {
+                    const vm::Value& l = rt.prop(pawn, "Location");
+                    const vm::Object* state = pawn->state ? pawn : nullptr;
+                    const auto v = engine.view();
+                    std::printf("track:     %.1f s %s at (%.0f %.0f %.0f) state %s; view yaw %.0f pitch %.0f\n", t + dt,
+                                rt.describe(vm::Value::object(pawn)).c_str(),
+                                l.elems.size() > 2 ? l.elems[0].as_float() : 0.0f, l.elems.size() > 2 ? l.elems[1].as_float() : 0.0f,
+                                l.elems.size() > 2 ? l.elems[2].as_float() : 0.0f,
+                                state ? vm::name_text(pawn->state->name).c_str() : "None", v.rotation[1] * 57.2958f,
+                                v.rotation[0] * 57.2958f);
+                }
                 if (engine.quit_requested()) break;
             }
             for (auto [x, y] : mouse) engine.mouse_move(x, y);
             engine.draw(w, h, frame);
             if (!dump.empty())
                 for (vm::Object* a : engine.world().actors)
-                    if (a->cls && iequals(vm::name_text(a->cls->name), dump)) dump_object(rt, a, 0);
+                    if (a->cls && (dump == "*" || iequals(vm::name_text(a->cls->name), dump))) dump_object(rt, a, 0);
             if (actors) {
                 // What `lapifors run` draws for actors with a skeletal mesh:
                 // each mesh once, with its size, to check it loads and scales.
@@ -497,7 +532,21 @@ int run_vm(std::span<char*> args) {
                     std::string error;
                     auto am = scene::build_actor_mesh(rt.packages(), m->source, error);
                     if (!am) continue;
-                    std::printf("actor %s%s:\n", rt.describe(vm::Value::object(a)).c_str(), rt.prop(a, "bHidden").as_bool() ? " (hidden)" : "");
+                    const auto v3 = [&](const char* name) {
+                        const vm::Value& v = rt.prop(a, name);
+                        std::array<float, 3> out{};
+                        for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
+                        return out;
+                    };
+                    const auto loc = v3("Location"), pivot = v3("PrePivot");
+                    float low = 1e30f;
+                    const render::Mat4 placed = actor_mesh_transform(rt, a, *am);
+                    for (const auto& part : am->meshes)
+                        for (const auto& vx : part.vertices)
+                            low = std::min(low, render::transform_point(placed, {vx.position[0], vx.position[1], vx.position[2]})[2]);
+                    std::printf("actor %s%s: at z %.1f, collision height %.1f, PrePivot %.1f %.1f %.1f, mesh bottom (reference pose) z %.1f, mesh offset z %.1f\n",
+                                rt.describe(vm::Value::object(a)).c_str(), rt.prop(a, "bHidden").as_bool() ? " (hidden)" : "", loc[2],
+                                rt.prop(a, "CollisionHeight").as_float(), pivot[0], pivot[1], pivot[2], low, am->local.m[14]);
                     for (std::size_t p = 0; p < am->meshes.size(); ++p) {
                         const unreal::ObjectHandle src = actor_part_material(rt, a, *am, p);
                         const bool from_skin = src && (am->slots[p] >= am->slot_materials.size() ||
@@ -526,16 +575,22 @@ int run_vm(std::span<char*> args) {
                                     vm::name_text(anim.sequence).c_str(), anim.frame);
                         continue;
                     }
-                    float moved = 0;
+                    float moved = 0, posed_low = 1e30f;
+                    const render::Mat4 placed = actor_mesh_transform(rt, a, model->drawable);
                     for (std::size_t p = 0; p < parts.size(); ++p)
                         for (std::size_t v = 0; v < parts[p].size(); ++v) {
+                            const auto& pp = parts[p][v].position;
+                            posed_low = std::min(posed_low, render::transform_point(placed, {pp[0], pp[1], pp[2]})[2]);
                             const auto& ref = model->drawable.meshes[p].vertices[v].position;
                             float d2 = 0;
                             for (int k = 0; k < 3; ++k) d2 += (parts[p][v].position[k] - ref[k]) * (parts[p][v].position[k] - ref[k]);
                             moved = std::max(moved, std::sqrt(d2));
                         }
-                    std::printf("posed %s: %s at %.2f%s, vertices move up to %.0f units\n", rt.describe(vm::Value::object(a)).c_str(),
-                                vm::name_text(anim.sequence).c_str(), anim.frame, anim.looping ? " (loop)" : "", moved);
+                    std::printf("posed %s: %s at %.2f%s, vertices move up to %.0f units, lowest point z %.1f (collision bottom %.1f)\n",
+                                rt.describe(vm::Value::object(a)).c_str(), vm::name_text(anim.sequence).c_str(), anim.frame,
+                                anim.looping ? " (loop)" : "", moved, posed_low,
+                                (rt.prop(a, "Location").elems.size() > 2 ? rt.prop(a, "Location").elems[2].as_float() : 0.0f) -
+                                    rt.prop(a, "CollisionHeight").as_float());
                 }
             }
             if (const auto v = engine.view(); v.valid)
