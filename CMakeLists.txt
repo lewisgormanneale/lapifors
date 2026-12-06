@@ -75,6 +75,7 @@ add_library(lapifors_core STATIC
     src/import/zip_reader.cpp
     src/import/importer.cpp
     src/media/bink.cpp
+    src/media/mixer.cpp
     src/media/ogg.cpp
     src/media/wav.cpp
     src/platform/paths.cpp
@@ -110,6 +111,7 @@ add_library(lapifors_core STATIC
     src/vm/natives_core.cpp
     src/vm/navigation.cpp
     src/vm/runtime.cpp
+    src/vm/sound_system.cpp
     src/vm/world.cpp
     src/vm/mover.cpp
     src/vm/traces.cpp)

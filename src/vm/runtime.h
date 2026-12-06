@@ -168,6 +168,20 @@ struct RuntimeStats {
     std::size_t classes = 0, functions = 0, states = 0, structs = 0, objects = 0;
 };
 
+// Actor.PlaySound's arguments, with the actor's defaults filled in for those
+// the script left out (TransientSoundVolume, TransientSoundRadius, ...).
+struct SoundRequest {
+    Object* actor = nullptr;
+    Object* sound = nullptr;
+    int slot = 1;           // ESoundSlot: 0 (SLOT_None) never replaces a sound
+    float volume = 1;       // 0..1
+    bool no_override = false;  // leave a sound already playing in the slot alone
+    float radius = 300;     // full volume within it; fades out to 100 times it
+    float pitch = 1;
+    bool attenuate = true;  // false: no fall-off with distance
+    bool no3d = false;      // KW: plays in the middle, at full volume
+};
+
 class Runtime {
 public:
     // `system` is the folder with the script packages (Core.u, Engine.u, ...);
@@ -217,8 +231,11 @@ public:
     double time = 0;  // game time in seconds, for latent functions
     struct World* world = nullptr;  // the level being played, for Engine natives
     // Sound objects the game plays (set by the engine that owns the audio):
-    // play one at a volume, and how long one lasts in seconds (0: unknown).
-    std::function<void(Object* sound, float volume)> play_sound;
+    // Actor.PlaySound with its arguments resolved (see SoundRequest), stopping
+    // an actor's sounds (one sound, or all of them for null), and how long a
+    // sound lasts in seconds (0: unknown).
+    std::function<void(const struct SoundRequest&)> play_sound;
+    std::function<void(Object* actor, Object* sound)> stop_sound;
     std::function<float(Object* sound)> sound_duration;
     // Music (the game's Music folder, by song name): start one, giving a
     // handle (0: none), and stop one or all, each fading over seconds.
