@@ -887,6 +887,22 @@ void register_engine_natives(Runtime& rt) {
         }
     });
     A(FinishInterpolation) { USE; if (rt.world) W(rt).wait_for_interpolation(self); });
+    // KW's PersistentStore keeps saved values as parallel Keys and Values
+    // arrays: FindSlot gives a key's index (-1 if none), CreateSlot finds or
+    // adds it.
+    auto store_slot = [&rt](Object* self, const std::string& key, bool create) {
+        Value& keys = rt.prop(self, "Keys");
+        Value& values = rt.prop(self, "Values");
+        for (std::size_t i = 0; i < keys.elems.size(); ++i)
+            if (iequals(keys.elems[i].s, key)) return static_cast<int>(i);
+        if (!create || keys.type != ValueType::Array) return -1;
+        keys.elems.push_back(Value::string(key));
+        if (values.type == ValueType::Array)
+            while (values.elems.size() < keys.elems.size()) values.elems.push_back(Value::string(""));
+        return static_cast<int>(keys.elems.size() - 1);
+    };
+    reg("PersistentStore", "FindSlot", [store_slot](Frame&, Object* self, Args& a, Value& r) { r = Value::integer(store_slot(self, a[0]->s, false)); });
+    reg("PersistentStore", "CreateSlot", [store_slot](Frame&, Object* self, Args& a, Value& r) { r = Value::integer(store_slot(self, a[0]->s, true)); });
     reg("Mover", "GetMoverCollision", [&rt](Frame& f, Object* self, Args& a, Value& r) {
         USE;
         unreal::Vec3 lo{}, hi{};

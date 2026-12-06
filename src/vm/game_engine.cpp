@@ -120,6 +120,12 @@ bool GameEngine::start(const std::filesystem::path& map, std::string& error, con
     if (!world_->load_map(map, error, options)) return false;
     if (!viewport_) create_viewport();
     if (!login(error, options)) return false;
+    // KW's persistent data: once a level has loaded and the player is in,
+    // every actor restores what it saved before the last travel (the
+    // player's pawn also gets its starting inventory, such as the wand, here).
+    for (const char* event : {"PrePersistentDataRestored", "RestorePersistentData", "PostPersistentDataRestored"})
+        for (Object* a : std::vector<Object*>(world_->actors))
+            if (!rt_.prop(a, "bDeleteMe").as_bool()) rt_.call(a, event, {});
     if (gui_.controller) rt_.call(gui_.controller, "NotifyLevelChange", {});
     if (console_) rt_.call(console_, "NotifyLevelChange", {});
     return true;
@@ -272,6 +278,14 @@ void GameEngine::tick(float dt) {
         }
         apply_held_axes();
     }
+    // Mouse movement since the last tick, as axis input (up is positive Y).
+    if (look_dx_ != 0 || look_dy_ != 0) {
+        const float dx = look_dx_, dy = look_dy_;
+        look_dx_ = look_dy_ = 0;
+        constexpr int kAxis = 4;  // IST_Axis
+        if (dx != 0) key_event(input_key("MouseX"), kAxis, dx);
+        if (dy != 0) key_event(input_key("MouseY"), kAxis, -dy);
+    }
     if (world_) world_->tick(dt);
     view_ = world_ ? compute_view() : View{};
     sound_.update(world_.get(), {view_.valid, view_.location, view_.rotation}, dt,
@@ -401,7 +415,8 @@ void GameEngine::key_event(int key, int action, float delta) {
                 return;
         }
     }
-    bound_key(key, action);
+    if (action == 4) bound_axis(key, delta);
+    else bound_key(key, action);
 }
 
 // ---- Key bindings ----
@@ -507,6 +522,44 @@ void GameEngine::bound_key(int key, int action) {
         } else if (action == 1) {
             exec_player_command(command);
         }
+    }
+}
+
+int GameEngine::input_key(std::string_view name) {
+    static const Enum* keys = nullptr;
+    if (!keys)
+        if (Object* e = rt_.load_object("Engine.EInputKey", nullptr)) keys = rt_.enum_for(e);
+    if (!keys) return -1;
+    for (std::size_t i = 0; i < keys->values.size(); ++i) {
+        const std::string& n = name_text(keys->values[i]);
+        if (n.size() > 3 && iequals(std::string_view(n).substr(3), name)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// An axis key moved (the mouse): "Axis X Speed=S" adds delta * S to the
+// input float X, "Count X" counts the input byte X up.
+void GameEngine::bound_axis(int key, float delta) {
+    Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
+    if (!controller || key < 0) return;
+    for (const std::string& command : expand_aliases(key_binding(key))) {
+        auto [verb, rest] = split_word(command);
+        auto [name, options] = split_word(rest);
+        Value* v = input_property(rt_, controller, name);
+        if (!v) continue;
+        if (iequals(verb, "Count")) {
+            *v = Value::byte(static_cast<std::uint8_t>(v->as_int() + 1));
+        } else if (iequals(verb, "Axis")) {
+            float speed = 1, invert = 1;
+            std::istringstream words(options);
+            for (std::string w; words >> w;) {
+                if (w.size() > 6 && iequals(std::string_view(w).substr(0, 6), "Speed=")) speed = std::strtof(w.c_str() + 6, nullptr);
+                else if (w.size() > 7 && iequals(std::string_view(w).substr(0, 7), "Invert=")) invert = std::strtof(w.c_str() + 7, nullptr);
+            }
+            *v = Value::flt(v->as_float() + delta * speed * invert);
+        }
+        if (std::getenv("LAPIFORS_INPUT_LOG"))
+            std::fprintf(stderr, "input: axis key %d delta %g: %s -> %g\n", key, delta, command.c_str(), v->as_float());
     }
 }
 

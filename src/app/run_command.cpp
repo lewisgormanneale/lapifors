@@ -617,6 +617,9 @@ int run_run(std::span<char*> args) {
     }
     if (window) {
         SDL_HideCursor();  // the game draws its own
+        // The mouse turns the camera, as in the game: the window keeps the
+        // pointer and reports movement; the menus' pointer is tracked here.
+        SDL_SetWindowRelativeMouseMode(window, true);
         // Text input stays off: on macOS it opens the accents popup when a
         // key is held. Typed characters come from key presses instead.
         SDL_StopTextInput(window);
@@ -655,6 +658,7 @@ int run_run(std::span<char*> args) {
             } else {
                 Uint64 last = SDL_GetTicksNS();
                 bool running = true;
+                float cursor_x = static_cast<float>(width) / 2, cursor_y = static_cast<float>(height) / 2;
                 while (running && !engine.quit_requested()) {
                     SDL_Event ev;
                     int ww = 1, wh = 1;
@@ -664,12 +668,22 @@ int run_run(std::span<char*> args) {
                     while (SDL_PollEvent(&ev)) {
                         switch (ev.type) {
                             case SDL_EVENT_QUIT: running = false; break;
-                            case SDL_EVENT_MOUSE_MOTION: engine.mouse_move(ev.motion.x * sx, ev.motion.y * sy); break;
+                            case SDL_EVENT_MOUSE_MOTION:
+                                if (SDL_GetWindowRelativeMouseMode(window)) {
+                                    cursor_x = std::clamp(cursor_x + ev.motion.xrel * sx, 0.0f, static_cast<float>(width - 1));
+                                    cursor_y = std::clamp(cursor_y + ev.motion.yrel * sy, 0.0f, static_cast<float>(height - 1));
+                                    engine.mouse_look(ev.motion.xrel, ev.motion.yrel);
+                                } else {
+                                    cursor_x = ev.motion.x * sx, cursor_y = ev.motion.y * sy;
+                                }
+                                engine.mouse_move(cursor_x, cursor_y);
+                                break;
                             case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
                                 const int key = ev.button.button == SDL_BUTTON_LEFT    ? kLeftMouse
                                                 : ev.button.button == SDL_BUTTON_RIGHT ? kRightMouse
                                                                                        : kMiddleMouse;
-                                engine.mouse_move(ev.button.x * sx, ev.button.y * sy);
+                                if (!SDL_GetWindowRelativeMouseMode(window)) cursor_x = ev.button.x * sx, cursor_y = ev.button.y * sy;
+                                engine.mouse_move(cursor_x, cursor_y);
                                 engine.key_event(key, ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? kPress : kRelease);
                                 break;
                             }
