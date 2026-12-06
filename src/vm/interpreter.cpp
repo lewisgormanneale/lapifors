@@ -609,7 +609,7 @@ public:
             case 0x52: case 0x53: return Value::string(std::to_string(v.as_int()));
             case 0x54: return Value::string(v.as_bool() ? "True" : "False");
             case 0x55: return Value::string(float_text(v.as_float()));
-            case 0x56: return Value::string(rt_.describe(v));
+            case 0x56: return Value::string(v.o ? rt_.path_name(v.o) : "None");
             case 0x57: return Value::string(v.type == ValueType::Name ? name_text(v.i) : "None");
             case 0x58: return Value::string(float_text(elem(v, 0)) + "," + float_text(elem(v, 1)) + "," +
                                             float_text(elem(v, 2)));
@@ -626,6 +626,23 @@ Value& Runtime::property_ref(Object* obj, const Property& p, int index) {
     static thread_local Value dummy;
     if (!obj || static_cast<std::size_t>(p.slot + index) >= obj->props.size()) return dummy = Value();
     return obj->props[static_cast<std::size_t>(p.slot + index)];
+}
+
+std::string Runtime::path_name(const Object* o) const {
+    if (!o) return "None";
+    if (o->as_class) return o->as_class->path;
+    std::vector<std::string> parts;
+    for (const Object* x = o; x; x = x->outer) {
+        // Actors live in the level: their path starts with the map's name.
+        if (x != o && x->cls && iequals(name_text(x->cls->name), "LevelInfo")) {
+            if (!level_package.empty()) parts.push_back(level_package);
+            break;
+        }
+        parts.push_back(name_text(x->name));
+    }
+    std::string out;
+    for (auto it = parts.rbegin(); it != parts.rend(); ++it) out += (out.empty() ? "" : ".") + *it;
+    return out;
 }
 
 Function* Runtime::find_function(Object* self, NameId name, bool global_only) const {
