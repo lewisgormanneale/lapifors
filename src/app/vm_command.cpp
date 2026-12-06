@@ -549,7 +549,21 @@ int run_vm(std::span<char*> args) {
                     std::string error;
                     auto am = scene::build_actor_mesh(rt.packages(), m->source, error);
                     if (!am) continue;
-                    std::printf("actor %s%s:\n", rt.describe(vm::Value::object(a)).c_str(), rt.prop(a, "bHidden").as_bool() ? " (hidden)" : "");
+                    const auto v3 = [&](const char* name) {
+                        const vm::Value& v = rt.prop(a, name);
+                        std::array<float, 3> out{};
+                        for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
+                        return out;
+                    };
+                    const auto loc = v3("Location"), pivot = v3("PrePivot");
+                    float low = 1e30f;
+                    const render::Mat4 placed = actor_mesh_transform(rt, a, *am);
+                    for (const auto& part : am->meshes)
+                        for (const auto& vx : part.vertices)
+                            low = std::min(low, render::transform_point(placed, {vx.position[0], vx.position[1], vx.position[2]})[2]);
+                    std::printf("actor %s%s: at z %.1f, collision height %.1f, PrePivot %.1f %.1f %.1f, mesh bottom (reference pose) z %.1f, mesh offset z %.1f\n",
+                                rt.describe(vm::Value::object(a)).c_str(), rt.prop(a, "bHidden").as_bool() ? " (hidden)" : "", loc[2],
+                                rt.prop(a, "CollisionHeight").as_float(), pivot[0], pivot[1], pivot[2], low, am->local.m[14]);
                     for (std::size_t p = 0; p < am->meshes.size(); ++p) {
                         const unreal::ObjectHandle src = actor_part_material(rt, a, *am, p);
                         const bool from_skin = src && (am->slots[p] >= am->slot_materials.size() ||
@@ -578,16 +592,22 @@ int run_vm(std::span<char*> args) {
                                     vm::name_text(anim.sequence).c_str(), anim.frame);
                         continue;
                     }
-                    float moved = 0;
+                    float moved = 0, posed_low = 1e30f;
+                    const render::Mat4 placed = actor_mesh_transform(rt, a, model->drawable);
                     for (std::size_t p = 0; p < parts.size(); ++p)
                         for (std::size_t v = 0; v < parts[p].size(); ++v) {
+                            const auto& pp = parts[p][v].position;
+                            posed_low = std::min(posed_low, render::transform_point(placed, {pp[0], pp[1], pp[2]})[2]);
                             const auto& ref = model->drawable.meshes[p].vertices[v].position;
                             float d2 = 0;
                             for (int k = 0; k < 3; ++k) d2 += (parts[p][v].position[k] - ref[k]) * (parts[p][v].position[k] - ref[k]);
                             moved = std::max(moved, std::sqrt(d2));
                         }
-                    std::printf("posed %s: %s at %.2f%s, vertices move up to %.0f units\n", rt.describe(vm::Value::object(a)).c_str(),
-                                vm::name_text(anim.sequence).c_str(), anim.frame, anim.looping ? " (loop)" : "", moved);
+                    std::printf("posed %s: %s at %.2f%s, vertices move up to %.0f units, lowest point z %.1f (collision bottom %.1f)\n",
+                                rt.describe(vm::Value::object(a)).c_str(), vm::name_text(anim.sequence).c_str(), anim.frame,
+                                anim.looping ? " (loop)" : "", moved, posed_low,
+                                (rt.prop(a, "Location").elems.size() > 2 ? rt.prop(a, "Location").elems[2].as_float() : 0.0f) -
+                                    rt.prop(a, "CollisionHeight").as_float());
                 }
             }
             if (const auto v = engine.view(); v.valid)
