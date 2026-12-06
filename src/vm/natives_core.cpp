@@ -328,6 +328,35 @@ void register_core_natives(Runtime& rt) {
     });
     N(FindObject) { UNUSED; r = Value::object(rt.load_object(a[0]->s, a[1]->o ? a[1]->o->as_class : nullptr)); });
     N(Disable) { UNUSED; });
+    // Configuration and localization
+    N(Localize) { UNUSED; r = Value::string(rt.localize(a[0]->s, a[1]->s, a[2]->s)); });
+    N(GetLanguage) { UNUSED; r = Value::string(rt.language); });
+    N(GetIniEntry) { UNUSED; r = Value::string(rt.localize(a[0]->s, a[1]->s, a[2]->s)); });
+    N(NeedSAPFont) { UNUSED; r = Value::boolean(false); });
+    // Saving settings comes with Lapifors' own settings file; until then changes
+    // last for the session.
+    N(SaveConfig) { UNUSED; });
+    N(StaticSaveConfig) { UNUSED; });
+    N(ResetConfig) { UNUSED; });
+    N(GetPropertyText) {
+        UNUSED;
+        if (!self || !self->cls) return;
+        if (Property* p = self->cls->find_property(intern(a[0]->s)))
+            r = Value::string(rt.describe(self->props[static_cast<std::size_t>(p->slot)]));
+    });
+    N(SetPropertyText) {
+        UNUSED;
+        if (!self || !self->cls) return;
+        if (Property* p = self->cls->find_property(intern(a[0]->s)))
+            rt.import_text(*p, a[1]->s, self->props[static_cast<std::size_t>(p->slot)]);
+    });
+    N(GetEnum) {
+        UNUSED;
+        r = Value::name(0);
+        if (const Enum* e = rt.enum_for(a[0]->o))
+            if (a[1]->i >= 0 && static_cast<std::size_t>(a[1]->i) < e->values.size()) r = Value::name(e->values[static_cast<std::size_t>(a[1]->i)]);
+    });
+    N(GetLastStateName) { UNUSED; r = Value::name(self && self->state ? self->state->name : 0); });
 #undef N
 #undef UNUSED
 }

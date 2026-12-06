@@ -15,6 +15,7 @@
 #include <miniz.h>
 
 #include "platform/paths.h"
+#include "platform/png.h"
 #include "platform/text.h"
 #include "unreal/package.h"
 #include "unreal/package_set.h"
@@ -85,16 +86,6 @@ std::string file_name_for(std::string_view object_path) {
         out += ok ? c : '_';
     }
     return out + ".png";
-}
-
-bool write_png(const fs::path& path, const std::vector<std::uint8_t>& rgba, int w, int h) {
-    std::size_t len = 0;
-    void* png = tdefl_write_image_to_png_file_in_memory(rgba.data(), w, h, 4, &len);
-    if (!png) return false;
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    out.write(static_cast<const char*>(png), static_cast<std::streamsize>(len));
-    mz_free(png);
-    return static_cast<bool>(out);
 }
 
 std::vector<ObjectRef> texture_refs(const Package& pkg) {

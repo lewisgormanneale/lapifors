@@ -10,8 +10,10 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
+#include "unreal/ini.h"
 #include "unreal/package_set.h"
 #include "unreal/script.h"
 #include "vm/names.h"
@@ -195,8 +197,22 @@ public:
     // Runs an object's state code until it finishes or waits on a latent function.
     void run_state_code(Object* self);
 
+    // Configuration: the game's settings (Default.ini) and the player's (defuser.ini),
+    // read from the system folder; config properties take their values from them
+    // as classes link. "System" or "User" picks one.
+    unreal::IniFile& config(std::string_view which = "System");
+    // Localized text from <package>.int (the current language's file).
+    std::string localize(std::string_view section, std::string_view key, std::string_view package);
+    std::string language = "int";
+    // Sets a property from its text form, as in an ini file ("(X=1,Y=2)", "True", "HGame.Harry").
+    bool import_text(const Property& p, std::string_view text, Value& out);
+
     double time = 0;  // game time in seconds, for latent functions
     struct World* world = nullptr;  // the level being played, for Engine natives
+    class CanvasSystem* canvas = nullptr;  // 2D drawing, for Canvas natives
+    class GuiSystem* gui = nullptr;        // the menu system, for GUI natives
+    // Console commands from scripts ("get ini:...", "open map"...); returns the reply.
+    std::function<std::string(std::string_view)> console_command;
 
     // Messages from the scripts (Log, Warn) and from the VM itself.
     std::function<void(const std::string&)> log;
@@ -206,6 +222,7 @@ public:
     void note_missing_native(const Function& fn);
     std::vector<std::pair<std::string, std::size_t>> missing_natives() const;
     std::string describe(const Value& v) const;
+    std::unordered_set<NameId> trace;  // function names to log when called (debugging)
 
     // Internal, used by the interpreter and natives.
     unreal::PackageSet& packages() { return packages_; }
@@ -213,11 +230,15 @@ public:
     Object* object_for(const unreal::Package& pkg, unreal::ObjectRef ref);  // for object constants
     Property* property(const unreal::Package& pkg, unreal::ObjectRef ref);   // variables in bytecode
     Function* native_function(int index) const;                              // by native index
+    const Enum* enum_for(const Object* o) const;                              // an enum's object
     // Loads "Package.[Group.]Name" (a class when `cls` is Core.Class).
     Object* load_object(std::string_view path, Class* cls);
     void run(Frame& frame);
     const NativeFn* native(const Function& fn) const;
     Value& property_ref(Object* obj, const Property& p, int index = 0);
+    // A property by name, for natives (cached per class); a scratch value if the
+    // object's class has no such property.
+    Value& prop(Object* o, std::string_view name);
 
 private:
     struct Impl;

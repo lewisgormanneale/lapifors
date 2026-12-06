@@ -120,8 +120,72 @@ struct Runtime::Impl {
     std::map<Function*, const NativeFn*> native_cache;
     std::size_t functions = 0, states = 0, structs = 0;
     std::set<Class*> linking;  // classes whose fields are being linked right now
+    std::filesystem::path system_dir;
+    std::map<std::pair<Class*, NameId>, Property*> prop_cache;
+    Value scratch;
+    unreal::IniFile system_ini, user_ini;
+    std::map<std::string, std::optional<unreal::IniFile>> localization;  // lower-case package name
 
     explicit Impl(Runtime& r) : rt(r) {}
+
+    // ---- Config and localization ----
+
+    // Config properties take their value from [Package.Class] in the class's
+    // config file; localized ones from [Class] in <Package>.int.
+    void apply_config(Class& c) {
+        const std::string pkg = name_text(c.package_name);
+        const std::string cls = name_text(c.name);
+        const std::string section = pkg + "." + cls;
+        unreal::IniFile& ini = iequals(name_text(c.config_name), "User") ? user_ini : system_ini;
+        const bool has_config = ini.has_section(section);
+        for (Property* p : c.properties) {
+            if ((p->flags & kConfig) && has_config) {
+                if (p->kind == PropKind::Array && p->inner) {
+                    auto values = ini.get_all(section, name_text(p->name));
+                    if (values.empty()) continue;
+                    Value arr = p->default_value();
+                    arr.elems.clear();
+                    for (const auto& text : values) {
+                        Value e = p->inner->default_value();
+                        rt.import_text(*p->inner, text, e);
+                        arr.elems.push_back(std::move(e));
+                    }
+                    c.defaults->props[static_cast<std::size_t>(p->slot)] = std::move(arr);
+                } else if (p->array_dim > 1) {
+                    auto values = ini.get_all(section, name_text(p->name));
+                    for (int i = 0; i < p->array_dim && i < static_cast<int>(values.size()); ++i)
+                        if (!values[static_cast<std::size_t>(i)].empty())
+                            rt.import_text(*p, values[static_cast<std::size_t>(i)], c.defaults->props[static_cast<std::size_t>(p->slot + i)]);
+                } else if (auto v = ini.get(section, name_text(p->name))) {
+                    rt.import_text(*p, *v, c.defaults->props[static_cast<std::size_t>(p->slot)]);
+                }
+            }
+            if (p->flags & kLocalized) {
+                const unreal::IniFile* loc = localization_file(pkg);
+                if (!loc) continue;
+                if (auto v = loc->get(cls, name_text(p->name)))
+                    rt.import_text(*p, *v, c.defaults->props[static_cast<std::size_t>(p->slot)]);
+            }
+        }
+    }
+
+    const unreal::IniFile* localization_file(const std::string& package) {
+        const std::string key = to_lower(package);
+        auto it = localization.find(key);
+        if (it == localization.end()) {
+            std::optional<unreal::IniFile> f;
+            std::error_code ec;
+            for (const auto& e : std::filesystem::directory_iterator(system_dir, ec)) {
+                const std::string file = to_lower(e.path().filename().string());
+                if (file == key + "." + to_lower(rt.language)) {
+                    f = unreal::IniFile::load(e.path());
+                    break;
+                }
+            }
+            it = localization.emplace(key, std::move(f)).first;
+        }
+        return it->second ? &*it->second : nullptr;
+    }
 
     // ---- Linking ----
 
@@ -350,6 +414,7 @@ struct Runtime::Impl {
         std::vector<std::uint8_t> bytes;
         pkg.read_export_data(pkg.exports()[static_cast<std::size_t>(ref - 1)], bytes);
         apply_tagged(pkg, bytes, data->defaults_offset, *c, c->defaults->props);
+        apply_config(*c);
         return c;
     }
 
@@ -561,6 +626,8 @@ struct Runtime::Impl {
             c->class_object = o;
         } else {
             Class* c = as_class(field(*h.pkg, e.class_ref));
+            // Engine-only classes (Font, Texture's kin in some packages) have no export.
+            if (!c && e.class_ref < 0) c = intrinsic_class(intern(h.pkg->object_name(e.class_ref)))->as_class;
             o = new_object(c, nullptr, intern(h.pkg->object_name(h.ref)), true);
             o->source = h;
             objects[h] = o;  // before its properties, which may refer back to it
@@ -574,7 +641,108 @@ struct Runtime::Impl {
 };
 
 Runtime::Runtime(std::filesystem::path system)
-    : impl_(std::make_unique<Impl>(*this)), packages_(system.parent_path()) {}
+    : impl_(std::make_unique<Impl>(*this)), packages_(system.parent_path()) {
+    impl_->system_dir = system;
+    // The game's own settings, then the player's: the original game copies these
+    // to its own ini files on first run.
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(system, ec)) {
+        const std::string file = to_lower(e.path().filename().string());
+        if (file == "default.ini") {
+            if (auto ini = unreal::IniFile::load(e.path())) impl_->system_ini = std::move(*ini);
+        } else if (file == "defuser.ini") {
+            if (auto ini = unreal::IniFile::load(e.path())) impl_->user_ini = std::move(*ini);
+        }
+    }
+}
+
+unreal::IniFile& Runtime::config(std::string_view which) {
+    return iequals(which, "User") ? impl_->user_ini : impl_->system_ini;
+}
+
+std::string Runtime::localize(std::string_view section, std::string_view key, std::string_view package) {
+    if (const unreal::IniFile* f = impl_->localization_file(std::string(package)))
+        if (auto v = f->get(section, key)) return *v;
+    return "<?" + language + "?" + std::string(package) + "." + std::string(section) + "." + std::string(key) + "?>";
+}
+
+namespace {
+
+// Splits "(A=1,B=(X=2,Y=3),C="x,y")" into its top-level "Key=Value" parts.
+std::vector<std::pair<std::string, std::string>> struct_fields(std::string_view text) {
+    std::vector<std::pair<std::string, std::string>> out;
+    while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
+    if (text.size() < 2 || text.front() != '(') return out;
+    text = text.substr(1, text.rfind(')') == std::string_view::npos ? text.size() - 1 : text.rfind(')') - 1);
+    int depth = 0;
+    bool quoted = false;
+    std::size_t start = 0;
+    for (std::size_t i = 0; i <= text.size(); ++i) {
+        const char c = i < text.size() ? text[i] : ',';
+        if (c == '"') quoted = !quoted;
+        if (quoted) continue;
+        if (c == '(') ++depth;
+        if (c == ')') --depth;
+        if (c == ',' && depth == 0) {
+            std::string_view part = text.substr(start, i - start);
+            const auto eq = part.find('=');
+            if (eq != std::string_view::npos) out.emplace_back(std::string(part.substr(0, eq)), std::string(part.substr(eq + 1)));
+            start = i + 1;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+bool Runtime::import_text(const Property& p, std::string_view text, Value& out) {
+    std::string t(text);
+    if (t.size() >= 2 && t.front() == '"' && t.back() == '"') t = t.substr(1, t.size() - 2);
+    switch (p.kind) {
+        case PropKind::Int: out = Value::integer(std::atoi(t.c_str())); return true;
+        case PropKind::Float: out = Value::flt(static_cast<float>(std::atof(t.c_str()))); return true;
+        case PropKind::Bool: out = Value::boolean(iequals(t, "true") || t == "1" || iequals(t, "yes")); return true;
+        case PropKind::Byte:
+            if (p.enum_type) {
+                for (std::size_t i = 0; i < p.enum_type->values.size(); ++i)
+                    if (iequals(name_text(p.enum_type->values[i]), t)) {
+                        out = Value::byte(static_cast<std::uint8_t>(i));
+                        return true;
+                    }
+            }
+            out = Value::byte(static_cast<std::uint8_t>(std::atoi(t.c_str())));
+            return true;
+        case PropKind::Name: out = Value::name(iequals(t, "None") ? 0 : intern(t)); return true;
+        case PropKind::String: out = Value::string(t); return true;
+        case PropKind::Class: case PropKind::Object: {
+            if (t.empty() || iequals(t, "None")) {
+                out = Value::object(nullptr);
+                return true;
+            }
+            // Class'Pkg.Name' or Pkg.Name
+            if (auto q = t.find('\''); q != std::string::npos && t.back() == '\'') t = t.substr(q + 1, t.size() - q - 2);
+            Object* o = nullptr;
+            if (p.kind == PropKind::Class) {
+                o = load_object(t, intrinsic_class("Class"));
+            } else {
+                o = load_object(t, nullptr);
+            }
+            out = Value::object(o);
+            return o != nullptr;
+        }
+        case PropKind::Struct: {
+            if (!p.struct_type) return false;
+            if (out.type != ValueType::Struct) out = p.default_value();
+            for (const auto& [key, value] : struct_fields(t)) {
+                Property* member = p.struct_type->find_property(intern(key));
+                if (!member || static_cast<std::size_t>(member->slot) >= out.elems.size()) continue;
+                import_text(*member, value, out.elems[static_cast<std::size_t>(member->slot)]);
+            }
+            return true;
+        }
+        default: return false;
+    }
+}
 
 Runtime::~Runtime() = default;
 
@@ -593,6 +761,22 @@ Class* Runtime::find_class(std::string_view qualified) {
     if (dot != std::string_view::npos) return find_class(qualified.substr(0, dot), qualified.substr(dot + 1));
     auto it = impl_->classes_by_name.find(to_lower(qualified));
     return it == impl_->classes_by_name.end() ? nullptr : it->second;
+}
+
+Value& Runtime::prop(Object* o, std::string_view name) {
+    if (!o || !o->cls) return impl_->scratch = Value();
+    const auto key = std::make_pair(o->cls, intern(name));
+    auto it = impl_->prop_cache.find(key);
+    if (it == impl_->prop_cache.end()) it = impl_->prop_cache.emplace(key, o->cls->find_property(key.second)).first;
+    Property* p = it->second;
+    if (!p || static_cast<std::size_t>(p->slot) >= o->props.size()) return impl_->scratch = Value();
+    return o->props[static_cast<std::size_t>(p->slot)];
+}
+
+const Enum* Runtime::enum_for(const Object* o) const {
+    if (!o || !o->source) return nullptr;
+    auto it = impl_->enums.find(o->source);
+    return it == impl_->enums.end() ? nullptr : it->second.get();
 }
 
 Class* Runtime::intrinsic_class(std::string_view name) { return impl_->intrinsic_class(intern(name))->as_class; }
@@ -615,6 +799,7 @@ Object* Runtime::load_object(std::string_view path, Class* cls) {
     const std::string pkg_name(path.substr(0, dot));
     const std::string inner(path.substr(dot + 1));
     const unreal::Package* pkg = packages_.get(pkg_name);
+    if (log && trace.count(intern("load_object"))) log("load_object " + std::string(path) + (pkg ? ": package found" : ": no package"));
     if (!pkg) return nullptr;
     const bool want_class = cls && iequals(name_text(cls->name), "Class");
     for (std::size_t i = 0; i < pkg->exports().size(); ++i) {
@@ -623,6 +808,9 @@ Object* Runtime::load_object(std::string_view path, Class* cls) {
         if (want_class != is_class) continue;
         if (!iequals(pkg->object_path(ref), inner)) continue;
         Object* o = impl_->object_for(*pkg, ref);
+        if (log && trace.count(intern("load_object")))
+            log("load_object " + std::string(path) + ": export " + std::to_string(ref) + " object " + describe(Value::object(o)) +
+                " class " + (o && o->cls ? name_text(o->cls->name) : std::string("none")) + " want " + (cls ? cls->path : std::string("any")) + (o && o->cls && cls && o->cls->is_a(cls) ? " (matches)" : " (differs: " + (o && o->cls ? o->cls->path : std::string()) + ")"));
         if (o && cls && !want_class && o->cls && !o->cls->is_a(cls)) continue;
         return o;
     }

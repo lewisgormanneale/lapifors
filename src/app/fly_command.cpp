@@ -16,6 +16,7 @@
 #include <miniz.h>
 
 #include "platform/paths.h"
+#include "platform/png.h"
 #include "render/renderer.h"
 #include "scene/level_scene.h"
 
@@ -45,22 +46,6 @@ int usage() {
                  "Exit code %d means no usable GPU was found.\n",
                  kNoGpu);
     return 1;
-}
-
-bool write_png(const fs::path& path, const std::vector<std::uint8_t>& rgba, int w, int h) {
-    std::size_t len = 0;
-    void* png = tdefl_write_image_to_png_file_in_memory(rgba.data(), w, h, 4, &len);
-    if (!png) return false;
-    std::FILE* f = nullptr;
-#ifdef _WIN32
-    _wfopen_s(&f, path.c_str(), L"wb");
-#else
-    f = std::fopen(path.c_str(), "wb");
-#endif
-    bool ok = f && std::fwrite(png, 1, len, f) == len;
-    if (f) std::fclose(f);
-    mz_free(png);
-    return ok;
 }
 
 struct Camera {

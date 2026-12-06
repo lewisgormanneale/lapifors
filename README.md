@@ -123,6 +123,18 @@ function or state.
 ./build/lapifors vm path/to/system --decompile GUI > gui.txt
 ```
 
+`--boot` runs the game the way the engine does: it loads a map, logs the player
+in, sets up the console and the menu system, and ticks the world. From
+`HP_Preamble` the intro sequence plays (movies are timed stand-ins for now) and
+opens the main menu, which `--screenshot` saves as a PNG drawn on the CPU.
+
+```sh
+./build/lapifors vm path/to/system --boot path/to/maps/HP_Preamble.unr --seconds 20 --screenshot menu.png
+```
+
+`LAPIFORS_TRACE=PostLogin,TriggerEvent` logs every call of the named script
+functions.
+
 ## Sounds
 
 ```sh

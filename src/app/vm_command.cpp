@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,7 +14,12 @@
 #include "platform/text.h"
 #include "unreal/model.h"
 #include "unreal/package.h"
+#include "platform/png.h"
+#include "vm/canvas.h"
 #include "vm/decompile.h"
+#include "vm/game_engine.h"
+#include "vm/gui.h"
+#include "vm/raster.h"
 #include "vm/natives.h"
 #include "vm/runtime.h"
 #include "vm/world.h"
@@ -28,6 +35,9 @@ int usage() {
                  "usage: lapifors vm <system folder> --link-all\n"
                  "       lapifors vm <system folder> --call Package.Class.Function [ARG...]\n"
                  "       lapifors vm <system folder> --map MAP.unr [--seconds S] [--dump CLASS]\n"
+                 "       lapifors vm <system folder> --boot MAP.unr [--seconds S] [--size WxH] [--mouse X,Y]\n"
+                 "                                     [--screenshot FILE] [--list]\n"
+                 "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
                  "--link-all links every script class (properties, functions, states and\n"
@@ -37,6 +47,11 @@ int usage() {
                  "--map loads a map's actors, starts play and runs S seconds of game time,\n"
                  "then lists the native functions the scripts needed that are not\n"
                  "implemented yet. --dump prints the actors of a class afterwards.\n"
+                 "--boot runs the game as the engine would (player, console, menus) and can\n"
+                 "save the frame's 2D layer, drawn on the CPU, as a PNG; --list prints what\n"
+                 "the frame draws.\n"
+                 "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
+                 "(load_object logs object loading).\n"
                  "--decompile prints a class, function or state's compiled script as text.\n");
     return 1;
 }
@@ -93,8 +108,20 @@ int run_vm(std::span<char*> args) {
     vm::Runtime rt(system);
     std::size_t messages = 0;
     rt.log = [&](const std::string& m) {
-        if (++messages <= 200) std::printf("log: %s\n", m.c_str());
+        // Repeats of a message are counted, not printed.
+        static std::map<std::string, int> seen;
+        if (++seen[m] > 3) return;
+        if (++messages <= 3000) std::printf("log: %s\n", m.c_str());
     };
+    // LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions.
+    if (const char* t = std::getenv("LAPIFORS_TRACE")) {
+        std::string_view list(t);
+        while (!list.empty()) {
+            const auto comma = list.find(',');
+            rt.trace.insert(vm::intern(list.substr(0, comma)));
+            list = comma == std::string_view::npos ? std::string_view() : list.substr(comma + 1);
+        }
+    }
     vm::register_core_natives(rt);
     if (args.size() >= 2 && std::string_view(args[1]) == "--link-all") {
         std::vector<fs::path> files;
@@ -183,6 +210,97 @@ int run_vm(std::span<char*> args) {
         try {
             vm::Value r = rt.call(cls->defaults, fn, values);
             std::printf("result:    %s\n", rt.describe(r).c_str());
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "lapifors vm: %s\n", e.what());
+            return 1;
+        }
+        return 0;
+    }
+    if (args.size() >= 3 && std::string_view(args[1]) == "--boot") {
+        // The whole engine: map, player, console and menus, drawn on the CPU.
+        float seconds = 0;
+        int w = 640, h = 480;
+        std::string shot;
+        bool list = false;
+        std::vector<std::pair<float, float>> mouse;
+        for (std::size_t i = 3; i < args.size(); i += 2) {
+            const std::string_view opt = args[i];
+            if (opt == "--list") { list = true; --i; continue; }
+            if (i + 1 >= args.size()) return usage();
+            if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
+            else if (opt == "--screenshot") shot = args[i + 1];
+            else if (opt == "--size" && std::sscanf(args[i + 1], "%dx%d", &w, &h) == 2) {}
+            else if (opt == "--mouse") {
+                float x = 0, y = 0;
+                if (std::sscanf(args[i + 1], "%f,%f", &x, &y) == 2) mouse.emplace_back(x, y);
+            } else return usage();
+        }
+        vm::register_engine_natives(rt);
+        vm::register_canvas_natives(rt);
+        vm::register_gui_natives(rt);
+        vm::register_engine_loop_natives(rt);
+        try {
+            vm::GameEngine engine(rt);
+            std::string error;
+            if (!engine.start(path_from_utf8(args[2]), error)) {
+                std::fprintf(stderr, "lapifors vm: %s\n", error.c_str());
+                return 1;
+            }
+            std::printf("started:   %s, player %s\n", engine.world().map_name.c_str(),
+                        rt.describe(vm::Value::object(engine.player())).c_str());
+            const float dt = 1.0f / 30;
+            vm::DrawList frame;
+            for (float t = 0; t < seconds; t += dt) {
+                engine.tick(dt);
+                if (engine.quit_requested()) break;
+            }
+            for (auto [x, y] : mouse) engine.mouse_move(x, y);
+            engine.draw(w, h, frame);
+            vm::Object* page = engine.gui().controller ? rt.prop(engine.gui().controller, "ActivePage").o : nullptr;
+            std::printf("ran:       %.1f seconds; map %s; menu %s; %zu things drawn\n", rt.time,
+                        engine.world().map_name.c_str(), page ? page->cls->path.c_str() : "none", frame.items.size());
+            if (list)
+                for (const auto& it : frame.items)
+                    std::printf("  %-40s %6.1f %6.1f %6.1f %6.1f  uv %g,%g %gx%g  rgba %d,%d,%d,%d style %d\n",
+                                rt.describe(vm::Value::object(it.material)).c_str(), it.x, it.y, it.w, it.h, it.u, it.v, it.ul,
+                                it.vl, it.color[0], it.color[1], it.color[2], it.color[3], it.style);
+            if (!shot.empty()) {
+                vm::SoftwareCanvas soft(rt);
+                if (!write_png(path_from_utf8(shot), soft.draw(frame), w, h)) {
+                    std::fprintf(stderr, "lapifors vm: cannot write %s\n", shot.c_str());
+                    return 1;
+                }
+            }
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "lapifors vm: %s\n", e.what());
+            return 1;
+        }
+        const auto missing = rt.missing_natives();
+        std::printf("missing natives: %zu\n", missing.size());
+        for (std::size_t i = 0; i < missing.size() && i < 40; ++i)
+            std::printf("  %6zu  %s\n", missing[i].second, missing[i].first.c_str());
+        return 0;
+    }
+    if (args.size() >= 3 && std::string_view(args[1]) == "--defaults") {
+        try {
+            vm::Class* cls = rt.find_class(args[2]);
+            if (!cls || !cls->defaults) {
+                // An object in a package (a menu's button, a style...): what it sets.
+                if (vm::Object* o = rt.load_object(args[2], nullptr)) {
+                    dump_object(rt, o, 0);
+                    return 0;
+                }
+                std::fprintf(stderr, "lapifors vm: no class or object %s\n", args[2]);
+                return 1;
+            }
+            // Everything, not just what differs from the super class.
+            for (const vm::Property* p : cls->properties)
+                for (int i = 0; i < p->array_dim; ++i) {
+                    std::string name = vm::name_text(p->name);
+                    if (p->array_dim > 1) name += "[" + std::to_string(i) + "]";
+                    std::printf("%s = %s\n", name.c_str(),
+                                rt.describe(cls->defaults->props[static_cast<std::size_t>(p->slot + i)]).substr(0, 400).c_str());
+                }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "lapifors vm: %s\n", e.what());
             return 1;
