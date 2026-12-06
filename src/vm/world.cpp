@@ -289,6 +289,37 @@ void World::walk_or_fall(Object* a, float dt) {
                 target = {loc[0], loc[1], target[2]};
         }
     }
+    // Blocking actors: a cylinder that would overlap one is pushed back out
+    // sideways, and both get Bump (once per contact, not every tick).
+    if (prop(a, "bBlockActors").as_bool()) {
+        for (Object* o : actors) {
+            if (o == a || prop(o, "bDeleteMe").as_bool()) continue;
+            if (!prop(o, "bCollideActors").as_bool() || !prop(o, "bBlockActors").as_bool()) continue;
+            const unreal::Vec3 ol = vec_of(prop(o, "Location"));
+            const float r = radius + prop(o, "CollisionRadius").as_float();
+            const float h = height + prop(o, "CollisionHeight").as_float();
+            if (std::fabs(target[2] - ol[2]) >= h) continue;
+            const float dx = target[0] - ol[0], dy = target[1] - ol[1];
+            const float d2 = dx * dx + dy * dy;
+            if (d2 >= r * r) continue;
+            // Already overlapping before the move: let it walk out.
+            const float bx = loc[0] - ol[0], by = loc[1] - ol[1];
+            if (bx * bx + by * by < r * r && d2 >= bx * bx + by * by) continue;
+            const float d = std::sqrt(d2);
+            const float nx = d > 0.001f ? dx / d : 1.0f, ny = d > 0.001f ? dy / d : 0.0f;
+            target[0] = ol[0] + nx * r;
+            target[1] = ol[1] + ny * r;
+            const float vin = vel[0] * nx + vel[1] * ny;
+            if (vin < 0) {
+                vel[0] -= nx * vin;
+                vel[1] -= ny * vin;
+            }
+            if (bumped_.insert(a < o ? std::make_pair(a, o) : std::make_pair(o, a)).second) {
+                rt.call(a, "Bump", {Value::object(o)});
+                rt.call(o, "Bump", {Value::object(a)});
+            }
+        }
+    }
     // Floors: look below the cylinder's bottom (a step's height further when walking).
     const float reach = physics == kPhysWalking ? kMaxStepHeight : 0.0f;
     const unreal::Vec3 top{target[0], target[1], std::max(target[2], loc[2])};
@@ -354,6 +385,13 @@ void World::tick_physics(float dt) {
         if (physics == kPhysWalking || physics == kPhysFalling) walk_or_fall(a, dt);
     }
     update_touching();
+    // Pairs that have moved apart can bump again.
+    std::erase_if(bumped_, [&](const std::pair<Object*, Object*>& p) {
+        if (prop(p.first, "bDeleteMe").as_bool() || prop(p.second, "bDeleteMe").as_bool()) return true;
+        const unreal::Vec3 a = vec_of(prop(p.first, "Location")), b = vec_of(prop(p.second, "Location"));
+        const float r = prop(p.first, "CollisionRadius").as_float() + prop(p.second, "CollisionRadius").as_float() + 1.0f;
+        return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) > r * r;
+    });
 }
 
 void World::tick(float dt) {
