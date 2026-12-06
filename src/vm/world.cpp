@@ -470,6 +470,9 @@ void World::walk_or_fall(Object* a, float dt) {
         float wall_time = 2;
         unreal::Vec3 n{};
         if (blocked(target, wall_time, n)) {
+            if (std::getenv("LAPIFORS_PHYS_LOG") && controlled_by_player(a))
+                std::fprintf(stderr, "phys: player meets a wall at (%.0f %.0f %.0f), normal (%.2f %.2f %.2f)\n", loc[0], loc[1],
+                             loc[2], n[0], n[1], n[2]);
             // Remove the part of the move into the wall (in the horizontal plane).
             float nx = n[0], ny = n[1];
             const float nl = std::sqrt(nx * nx + ny * ny);
@@ -503,6 +506,7 @@ void World::walk_or_fall(Object* a, float dt) {
         for (Object* o : actors) {
             if (o == a || prop(o, "bDeleteMe").as_bool()) continue;
             if (!prop(o, "bCollideActors").as_bool() || !prop(o, "bBlockActors").as_bool()) continue;
+            if (!collides_as_cylinder(o)) continue;
             const unreal::Vec3 ol = vec_of(prop(o, "Location"));
             const float r = radius + prop(o, "CollisionRadius").as_float();
             const float h = height + prop(o, "CollisionHeight").as_float();
@@ -515,6 +519,10 @@ void World::walk_or_fall(Object* a, float dt) {
             if (bx * bx + by * by < r * r && d2 >= bx * bx + by * by) continue;
             const float d = std::sqrt(d2);
             const float nx = d > 0.001f ? dx / d : 1.0f, ny = d > 0.001f ? dy / d : 0.0f;
+            if (std::getenv("LAPIFORS_PHYS_LOG") && controlled_by_player(a))
+                std::fprintf(stderr, "phys: player blocked by %s (radius %.0f, height %.0f) at (%.0f %.0f %.0f)\n",
+                             rt.describe(Value::object(o)).c_str(), prop(o, "CollisionRadius").as_float(),
+                             prop(o, "CollisionHeight").as_float(), ol[0], ol[1], ol[2]);
             target[0] = ol[0] + nx * r;
             target[1] = ol[1] + ny * r;
             const float vin = vel[0] * nx + vel[1] * ny;
@@ -564,6 +572,27 @@ void World::walk_or_fall(Object* a, float dt) {
     }
     set_vec(prop(a, "Location"), target);
     set_vec(prop(a, "Velocity"), vel);
+}
+
+// Whether an actor blocks others with its collision cylinder. Brushes (movers,
+// volumes) collide by their shape, and so do static meshes unless they ask for
+// the cylinder: their shapes are in the triangle collision, not here (a moving
+// one, such as a door, does not block yet).
+bool World::collides_as_cylinder(Object* o) {
+    static Class* brush = nullptr;
+    if (!brush) brush = rt.find_class("Engine.Brush");
+    if (brush && o->is_a(brush)) return false;
+    constexpr int kDrawStaticMesh = 8;
+    if (prop(o, "DrawType").as_int() == kDrawStaticMesh && !prop(o, "bUseCylinderCollision").as_bool()) return false;
+    return true;
+}
+
+// Whether a pawn is the player's (for traces that would be noise otherwise).
+bool World::controlled_by_player(Object* pawn) {
+    Object* c = prop(pawn, "Controller").o;
+    static Class* player_controller = nullptr;
+    if (!player_controller) player_controller = rt.find_class("Engine.PlayerController");
+    return c && player_controller && c->is_a(player_controller);
 }
 
 // Touch and UnTouch: moving actors against everything that collides with
