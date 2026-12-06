@@ -46,6 +46,7 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
     if (!lvl) return false;
     map_name = pkg->name_of_package();
     rt.level_package = map_name;
+    level_pkg_ = pkg;
     nav_.reset();
     moves_.clear();
     moving_anim_.clear();
@@ -421,6 +422,7 @@ void set_vec(Value& v, const unreal::Vec3& x) {
 // Blocking static mesh actors and terrain, as triangles for traces.
 void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<unreal::ObjectRef>& refs) {
     mesh_collision = unreal::TriangleCollision{};
+    collision_materials_.clear();
     constexpr float kRotToRad = 2.0f * 3.14159265f / 65536.0f;
     for (auto ref : refs) {
         if (ref <= 0) continue;
@@ -464,7 +466,15 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
         std::array<float, 3> rot{};
         for (std::size_t i = 0; i < 3 && i < r.elems.size(); ++i) rot[i] = static_cast<float>(r.elems[i].as_int()) * kRotToRad;
         const render::Mat4 t = render::unreal_transform(vec_of(prop(a, "Location")), rot, scale3);
-        for (const auto& sec : m.sections) {
+        for (std::size_t si = 0; si < m.sections.size(); ++si) {
+            const auto& sec = m.sections[si];
+            // The section's material, for what the surface is made of (footsteps).
+            std::uint32_t tag = 0;
+            if (si < m.materials.size() && m.materials[si])
+                if (Object* mat = rt.object_for(*mesh->source.pkg, m.materials[si])) {
+                    collision_materials_.push_back(mat);
+                    tag = static_cast<std::uint32_t>(collision_materials_.size());
+                }
             for (std::size_t k = 0; k < sec.num_primitives; ++k) {
                 std::array<std::size_t, 3> idx{};
                 if (sec.is_strip) {
@@ -479,7 +489,7 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
                 if (idx[0] >= m.vertices.size() || idx[1] >= m.vertices.size() || idx[2] >= m.vertices.size()) continue;
                 mesh_collision.add(render::transform_point(t, m.vertices[idx[0]].position),
                                    render::transform_point(t, m.vertices[idx[1]].position),
-                                   render::transform_point(t, m.vertices[idx[2]].position));
+                                   render::transform_point(t, m.vertices[idx[2]].position), tag);
             }
         }
     }
@@ -518,6 +528,16 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
     }
     mesh_collision.build();
     if (std::getenv("LAPIFORS_PHYS_LOG")) std::fprintf(stderr, "phys: %zu collision triangles\n", mesh_collision.size());
+}
+
+// The material a trace hit: a static mesh section's, or the BSP surface's.
+Object* World::hit_material(const unreal::BspHit& hit) {
+    if (hit.tag > 0 && hit.tag <= collision_materials_.size()) return collision_materials_[hit.tag - 1];
+    if (hit.node < 0 || !model || !level_pkg_ || static_cast<std::size_t>(hit.node) >= model->nodes.size()) return nullptr;
+    const std::int32_t surf = model->nodes[static_cast<std::size_t>(hit.node)].surf;
+    if (surf < 0 || static_cast<std::size_t>(surf) >= model->surfs.size()) return nullptr;
+    const unreal::ObjectRef ref = model->surfs[static_cast<std::size_t>(surf)].material;
+    return ref ? rt.object_for(*level_pkg_, ref) : nullptr;
 }
 
 std::optional<unreal::BspHit> World::trace_level(const unreal::Vec3& start, const unreal::Vec3& end) const {
@@ -1128,6 +1148,8 @@ void register_engine_natives(Runtime& rt) {
                 if (a[1]->elems.size() >= 3) a[1]->elems[k] = Value::flt(hit->normal[k]);
             }
             r = Value::object(mover ? mover : W(rt).level);  // the world is hit as the LevelInfo
+            // optional out Material: what the surface is made of (MaterialType).
+            if (a.size() > 6 && !(f.omitted & 64) && !mover) *a[6] = Value::object(W(rt).hit_material(*hit));
         }
     });
     A(FastTrace) {

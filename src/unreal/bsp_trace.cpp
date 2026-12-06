@@ -23,34 +23,36 @@ struct Tracer {
     // Traces the part of the segment between times t0 and t1 (points a and b)
     // through the subtree at `node`; true when it hit something.
     // `entry` is the normal of the last plane the segment crossed from its
-    // front to its back: the surface a solid leaf further down was entered by.
-    bool trace(std::int32_t node, bool front_leaf, float t0, float t1, const Vec3& a, const Vec3& b, const Vec3& entry) {
+    // front to its back: the surface a solid leaf further down was entered by
+    // (entry_node is that plane's node).
+    bool trace(std::int32_t node, bool front_leaf, float t0, float t1, const Vec3& a, const Vec3& b, const Vec3& entry,
+               std::int32_t entry_node) {
         if (node < 0) {
             if (front_leaf) return false;
             // A solid leaf: the hit is where this piece begins (with no
             // normal when the segment started inside solid).
-            hit = BspHit{t0, a, t0 > 0 ? entry : Vec3{0, 0, 0}};
+            hit = BspHit{t0, a, t0 > 0 ? entry : Vec3{0, 0, 0}, t0 > 0 ? entry_node : -1};
             return true;
         }
         if (++depth > 100000 || static_cast<std::size_t>(node) >= model.nodes.size()) return false;
         const BspNode& n = model.nodes[static_cast<std::size_t>(node)];
         const float da = side(n.plane, a), db = side(n.plane, b);
-        if (da >= -kEpsilon && db >= -kEpsilon) return trace(n.front, true, t0, t1, a, b, entry);
-        if (da < kEpsilon && db < kEpsilon) return trace(n.back, false, t0, t1, a, b, entry);
+        if (da >= -kEpsilon && db >= -kEpsilon) return trace(n.front, true, t0, t1, a, b, entry, entry_node);
+        if (da < kEpsilon && db < kEpsilon) return trace(n.back, false, t0, t1, a, b, entry, entry_node);
         // The segment crosses the plane: the near side first, then the far.
         const bool near_front = da >= 0;
         const float f = da / (da - db);
         const float tm = t0 + (t1 - t0) * f;
         const Vec3 mid = lerp(a, b, f);
-        if (trace(near_front ? n.front : n.back, near_front, t0, tm, a, mid, entry)) return true;
+        if (trace(near_front ? n.front : n.back, near_front, t0, tm, a, mid, entry, entry_node)) return true;
         const std::int32_t far = near_front ? n.back : n.front;
         const Vec3 normal{n.plane[0], n.plane[1], n.plane[2]};
         if (far < 0 && near_front) {
             // Into solid space through this plane: here is the surface.
-            hit = BspHit{tm, mid, normal};
+            hit = BspHit{tm, mid, normal, node};
             return true;
         }
-        return trace(far, !near_front, tm, t1, mid, b, near_front ? normal : entry);
+        return trace(far, !near_front, tm, t1, mid, b, near_front ? normal : entry, near_front ? node : entry_node);
     }
 };
 
@@ -59,7 +61,7 @@ struct Tracer {
 std::optional<BspHit> bsp_line_trace(const Model& model, const Vec3& start, const Vec3& end) {
     if (model.nodes.empty()) return std::nullopt;
     Tracer t{model, start, end, std::nullopt};
-    t.trace(0, true, 0, 1, start, end, Vec3{0, 0, 0});
+    t.trace(0, true, 0, 1, start, end, Vec3{0, 0, 0}, -1);
     return t.hit;
 }
 

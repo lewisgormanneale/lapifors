@@ -15,10 +15,10 @@ float dot(const Vec3& a, const Vec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2
 
 }  // namespace
 
-void TriangleCollision::add(const Vec3& a, const Vec3& b, const Vec3& c) {
+void TriangleCollision::add(const Vec3& a, const Vec3& b, const Vec3& c, std::uint32_t tag) {
     const Vec3 n = cross(sub(b, a), sub(c, a));
     if (dot(n, n) < 1e-8f) return;  // degenerate
-    tris_.push_back({a, b, c});
+    tris_.push_back({a, b, c, tag});
 }
 
 void TriangleCollision::build(float cell_size) {
@@ -73,6 +73,7 @@ std::optional<BspHit> TriangleCollision::line_trace(const Vec3& start, const Vec
         return std::nullopt;
     float best = 2;
     Vec3 best_normal{};
+    std::uint32_t best_tag = 0;
     for (int y = y0; y <= y1; ++y)
         for (int x = x0; x <= x1; ++x)
             for (std::uint32_t i : cells_[static_cast<std::size_t>(y) * static_cast<std::size_t>(nx_) + static_cast<std::size_t>(x)]) {
@@ -95,6 +96,7 @@ std::optional<BspHit> TriangleCollision::line_trace(const Vec3& start, const Vec
                 if (time < 0 || time > 1 || time >= best) continue;
                 best = time;
                 best_normal = cross(e1, e2);
+                best_tag = t.tag;
             }
     if (best > 1) return std::nullopt;
     const float len = std::sqrt(dot(best_normal, best_normal));
@@ -105,6 +107,7 @@ std::optional<BspHit> TriangleCollision::line_trace(const Vec3& start, const Vec
     hit.time = best;
     hit.location = {start[0] + dir[0] * best, start[1] + dir[1] * best, start[2] + dir[2] * best};
     hit.normal = best_normal;
+    hit.tag = best_tag;
     return hit;
 }
 
