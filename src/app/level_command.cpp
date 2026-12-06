@@ -3,6 +3,8 @@
 #include "app/commands.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdlib>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -13,6 +15,7 @@
 #include "platform/paths.h"
 #include "platform/text.h"
 #include "scene/level_scene.h"
+#include "unreal/bsp_trace.h"
 #include "unreal/model.h"
 #include "unreal/package.h"
 
@@ -25,13 +28,14 @@ using namespace unreal;
 
 int usage() {
     std::fprintf(stderr,
-                 "usage: lapifors level <map.unr> [--obj FILE] [--scene]\n"
+                 "usage: lapifors level <map.unr> [--obj FILE] [--scene] [--trace X Y Z X Y Z]...\n"
                  "       lapifors level --scan <folder>\n"
                  "\n"
                  "Reads a map's level and BSP geometry and checks it. --obj writes the visible\n"
                  "BSP surfaces as a Wavefront .obj file. --scene builds what `lapifors fly` draws\n"
-                 "(BSP, static mesh actors, textures) and reports on it. --scan checks every map\n"
-                 "under a folder.\n");
+                 "(BSP, static mesh actors, textures) and reports on it. --trace reports where a\n"
+                 "line between two points first meets solid BSP. --scan checks every map under\n"
+                 "a folder.\n");
     return 1;
 }
 
@@ -183,6 +187,7 @@ int run_level(std::span<char*> args) {
     std::string file;
     fs::path obj;
     bool scene_info = false;
+    std::vector<std::array<float, 6>> traces;
     for (std::size_t i = 0; i < args.size(); ++i) {
         std::string_view a = args[i];
         if (a == "--scan") {
@@ -190,6 +195,11 @@ int run_level(std::span<char*> args) {
             return scan(path_from_utf8(args[i + 1]));
         } else if (a == "--scene") {
             scene_info = true;
+        } else if (a == "--trace" && i + 6 < args.size()) {
+            std::array<float, 6> t{};
+            for (std::size_t k = 0; k < 6; ++k) t[k] = static_cast<float>(std::atof(args[i + 1 + k]));
+            traces.push_back(t);
+            i += 6;
         } else if (a == "--obj" && i + 1 < args.size()) {
             obj = path_from_utf8(args[++i]);
         } else if (!a.empty() && a[0] != '-' && file.empty()) {
@@ -230,6 +240,14 @@ int run_level(std::span<char*> args) {
     std::printf("bounds:    (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f)\n", m.bounds[0], m.bounds[1], m.bounds[2], m.bounds[3],
                 m.bounds[4], m.bounds[5]);
     for (const auto& p : info.problems) std::printf("problem:   %s\n", p.c_str());
+    for (const auto& t : traces) {
+        const Vec3 from{t[0], t[1], t[2]}, to{t[3], t[4], t[5]};
+        if (auto hit = bsp_line_trace(m, from, to))
+            std::printf("trace:     hit at (%.1f, %.1f, %.1f), time %.3f, normal (%.2f, %.2f, %.2f)\n", hit->location[0],
+                        hit->location[1], hit->location[2], hit->time, hit->normal[0], hit->normal[1], hit->normal[2]);
+        else
+            std::printf("trace:     clear\n");
+    }
     if (!obj.empty()) {
         if (is_inside_lapifors_repo(obj)) {
             std::fprintf(stderr, "lapifors level: refusing to write game geometry inside the Lapifors source folder\n");

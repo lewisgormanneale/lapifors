@@ -5,8 +5,11 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "unreal/model.h"
 
 #include "vm/runtime.h"
 
@@ -22,6 +25,7 @@ struct World {
     std::string map_name;         // e.g. "HP_Preamble"
     Class* actor_class = nullptr;
     Object* world_info = nullptr;  // Level.WorldInfo, kept across levels
+    std::optional<unreal::Model> model;  // the level's BSP, for collision
     bool begun_play = false;       // spawning runs begin-play events only after this
 
 

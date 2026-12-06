@@ -75,6 +75,7 @@ add_library(lapifors_core STATIC
     src/unreal/ini.cpp
     src/unreal/material.cpp
     src/unreal/model.cpp
+    src/unreal/bsp_trace.cpp
     src/unreal/package.cpp
     src/unreal/package_set.cpp
     src/unreal/properties.cpp
