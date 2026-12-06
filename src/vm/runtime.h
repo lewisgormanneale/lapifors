@@ -129,6 +129,7 @@ struct Object {
     Class* as_class = nullptr;  // set when this object stands for a class
     std::shared_ptr<struct Frame> state_frame;  // running state code, if any
     double sleep_until = 0;                     // latent Sleep: state code waits until then
+    int latent_action = 0;  // a latent native the state code waits on (its native index: 502 MoveToward...), 0: none
     bool is_a(const Class* c) const { return cls && cls->is_a(c); }
 };
 

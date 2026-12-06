@@ -65,7 +65,23 @@ struct World {
     bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel = 0);
     // Seconds until a non-looping animation ends (0 when none plays).
     float anim_time_left(Object* actor, int channel = 0) const;
+    // How many frames a sequence of a mesh has (0: unknown).
+    float sequence_frames(Object* mesh, NameId sequence);
     Anim* anim(Object* actor, int channel);
+
+    // Navigation (navigation.cpp): the level's path network, routes through
+    // it, and AI controllers' latent moves and turns.
+    // Whether a pawn of this size could walk in a straight line from `start`
+    // to within reach of `goal` (an actor's place, with its own size).
+    bool walk_reachable(const unreal::Vec3& start, const unreal::Vec3& goal, float radius, float height,
+                        float goal_radius = 0, float goal_height = 0) const;
+    // A route for a controller's pawn to an actor or a point: fills the
+    // controller's RouteCache, RouteGoal and RouteDist and returns the next
+    // navigation point to move to (nullptr: no route).
+    Object* find_path(Object* controller, Object* goal_actor, const unreal::Vec3* goal_point);
+    // Starts a latent MoveTo (no target) or MoveToward on a controller.
+    void start_move(Object* controller, Object* target, const unreal::Vec3& destination, float offset);
+    struct NavGraph;
 
     // A property by name (cached per class); a dummy if the class has none.
     Value& prop(Object* o, std::string_view name);
@@ -111,6 +127,23 @@ private:
     void note_mover_contact(Object* pawn, Object* mover) { mover_contacts_now_.insert({pawn, mover}); }
     void set_floor_base(Object* pawn, Object* floor_actor);
     void walk_or_fall(Object* a, float dt);
+    // Navigation (navigation.cpp)
+    struct Move {
+        Object* target = nullptr;  // MoveToward's goal (nullptr: MoveTo a point)
+        unreal::Vec3 destination{};
+        float offset = 0, timer = 0, best = 1e30f, stuck = 0;
+    };
+    std::map<Object*, Move> moves_;               // by controller
+    std::map<Object*, bool> moving_anim_;         // pawns playing a movement animation
+    std::map<Object*, float> landing_wait_;       // WaitForLanding: seconds waited
+    std::shared_ptr<NavGraph> nav_;
+    const NavGraph& nav();
+    void tick_ai(float dt);
+    void tick_move(Object* controller, Object* pawn, Move& m, float dt);
+    void turn_pawn(Object* controller, Object* pawn, float dt);
+    void update_movement_anim(Object* pawn);
+    void forget_navigation(Object* a);
+    bool ai_moving(Object* pawn) const;  // an AI MoveTo/MoveToward steers it
     void build_mesh_collision(const unreal::Package& pkg, const std::vector<unreal::ObjectRef>& refs);
     void begin_play(Object* a);
     void assign_location(Object* a, const Value& v);
@@ -118,5 +151,7 @@ private:
 
 // Registers the Engine natives that need a World (Actor, Controller, Pawn, ...).
 void register_engine_natives(Runtime& rt);
+// The Controller and Pawn natives for paths and AI movement (navigation.cpp).
+void register_navigation_natives(Runtime& rt);
 
 }  // namespace lapifors::vm
