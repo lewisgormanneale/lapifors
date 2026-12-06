@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -251,6 +252,8 @@ public:
             models_.clear();  // the old level's objects are gone
             actors_.clear();
             materials_.clear();
+            movers_.clear();
+            movers_found_ = false;
             std::string error;
             scene_ = scene::build_level_scene(loaded_, error);
             if (scene_) uploaded_ = upload_scene(r_, *scene_);
@@ -258,6 +261,7 @@ public:
         }
         const auto v = engine.view();
         if (!scene_ || !v.valid) return render::Mat4{};
+        place_movers(engine.world());
         queue_scene(r_, *scene_, uploaded_);
         queue_actors(engine.world());
         set_scene_fog(r_, *scene_, v.location);
@@ -330,6 +334,51 @@ private:
         }
         return r_.add_mesh(v, idx);
     }
+
+    // Movers (doors, lifts, moving crates) are static mesh actors in the
+    // level's scene: their draws follow the actor wherever it is now.
+    void place_movers(vm::World& world) {
+        vm::Runtime& rt = world.rt;
+        // The world can be made anew for the same map, so its movers are
+        // looked up every frame (by name, in the scene's actors).
+        if (!movers_found_) {
+            movers_found_ = true;
+            mover_draws_.clear();
+            for (const auto& [name, draws] : scene_->actor_draws) mover_draws_[lower(name)] = &draws;
+        }
+        movers_.clear();
+        for (vm::Object* a : world.actors)
+            if (world.is_mover(a))
+                if (auto it = mover_draws_.find(lower(std::string(vm::name_text(a->name)))); it != mover_draws_.end())
+                    movers_.push_back({a, it->second});
+        constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
+        for (const auto& [a, draws] : movers_) {
+            render::Mat4 t;
+            t.m.fill(0);  // drawn nowhere
+            if (!rt.prop(a, "bDeleteMe").as_bool() && !rt.prop(a, "bHidden").as_bool()) {
+                std::array<float, 3> location{}, rotation{}, scale{};
+                const vm::Value& l = rt.prop(a, "Location");
+                const vm::Value& r = rt.prop(a, "Rotation");
+                const vm::Value& s3 = rt.prop(a, "DrawScale3D");
+                for (std::size_t i = 0; i < 3; ++i) {
+                    if (i < l.elems.size()) location[i] = l.elems[i].as_float();
+                    if (i < r.elems.size()) rotation[i] = static_cast<float>(r.elems[i].as_int()) * kRotToRad;
+                    scale[i] = i < s3.elems.size() ? s3.elems[i].as_float() : 1.0f;
+                }
+                if (scale == std::array<float, 3>{0, 0, 0}) scale = {1, 1, 1};
+                for (auto& c : scale) c *= rt.prop(a, "DrawScale").as_float();
+                t = render::unreal_transform(location, rotation, scale);
+            }
+            for (std::size_t d : *draws) scene_->draws[d].transform = t;
+        }
+    }
+    static std::string lower(std::string s) {
+        for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    }
+    std::vector<std::pair<vm::Object*, const std::vector<std::size_t>*>> movers_;
+    std::map<std::string, const std::vector<std::size_t>*> mover_draws_;  // by lower-case actor name
+    bool movers_found_ = false;
 
     std::array<render::MeshId, 3> cylinders_{};
     bool have_cylinders_ = false;

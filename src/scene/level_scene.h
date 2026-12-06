@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -63,6 +64,9 @@ struct Scene {
     std::vector<SceneTexture> textures;
     std::vector<SceneMesh> meshes;
     std::vector<SceneDraw> draws;
+    // Each static mesh actor's draws, by the actor's name (so that a viewer
+    // can move the ones that move, such as doors).
+    std::map<std::string, std::vector<std::size_t>> actor_draws;
     std::array<float, 6> bounds{};  // min xyz, max xyz of the BSP
     std::array<float, 3> start{};   // a player start, or the middle of the level
     float start_yaw = 0;            // radians
