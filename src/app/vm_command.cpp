@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <map>
 #include <string>
 #include <string_view>
@@ -21,6 +22,7 @@
 #include "vm/gui.h"
 #include "vm/raster.h"
 #include "vm/natives.h"
+#include "scene/actor_mesh.h"
 #include "vm/runtime.h"
 #include "vm/world.h"
 
@@ -226,9 +228,11 @@ int run_vm(std::span<char*> args) {
         std::vector<std::pair<float, float>> mouse;
         struct Click { float x, y, t; };
         std::vector<Click> clicks;
+        bool actors = false;
         for (std::size_t i = 3; i < args.size(); i += 2) {
             const std::string_view opt = args[i];
             if (opt == "--list") { list = true; --i; continue; }
+            if (opt == "--actors") { actors = true; --i; continue; }
             if (i + 1 >= args.size()) return usage();
             if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
             else if (opt == "--screenshot") shot = args[i + 1];
@@ -285,6 +289,63 @@ int run_vm(std::span<char*> args) {
             if (!dump.empty())
                 for (vm::Object* a : engine.world().actors)
                     if (a->cls && iequals(vm::name_text(a->cls->name), dump)) dump_object(rt, a, 0);
+            if (actors) {
+                // What `lapifors run` draws for actors with a skeletal mesh:
+                // each mesh once, with its size, to check it loads and scales.
+                std::map<vm::Object*, std::size_t> users;
+                for (vm::Object* a : engine.world().actors)
+                    if (!rt.prop(a, "bDeleteMe").as_bool() && rt.prop(a, "DrawType").as_int() == 2)
+                        if (vm::Object* m = rt.prop(a, "Mesh").o) ++users[m];
+                for (const auto& [m, count] : users) {
+                    std::string error;
+                    auto am = m->source ? scene::build_actor_mesh(rt.packages(), m->source, error) : std::nullopt;
+                    if (!am) {
+                        std::printf("actor mesh %s (%zu actors): %s\n", rt.describe(vm::Value::object(m)).c_str(), count,
+                                    m->source ? error.c_str() : "not from a package");
+                        continue;
+                    }
+                    std::size_t tris = 0, textured = 0;
+                    std::array<float, 6> b{1e30f, 1e30f, 1e30f, -1e30f, -1e30f, -1e30f};
+                    for (const auto& part : am->meshes) {
+                        tris += part.indices.size() / 3;
+                        if (part.texture >= 0) ++textured;
+                        for (const auto& v : part.vertices) {
+                            const auto p = render::transform_point(am->local, {v.position[0], v.position[1], v.position[2]});
+                            for (int k = 0; k < 3; ++k) {
+                                b[k] = std::min(b[k], p[k]);
+                                b[3 + k] = std::max(b[3 + k], p[k]);
+                            }
+                        }
+                    }
+                    std::printf("actor mesh %s (%zu actors): %zu triangles, %zu/%zu parts textured, size %.0f x %.0f x %.0f, z %.0f..%.0f\n",
+                                rt.describe(vm::Value::object(m)).c_str(), count, tris, textured, am->meshes.size(),
+                                b[3] - b[0], b[4] - b[1], b[5] - b[2], b[2], b[5]);
+                }
+                // Actors the game is animating: how far posing moves their
+                // vertices from the reference pose (0 would mean no effect).
+                for (const auto& [a, anim] : engine.world().anims) {
+                    vm::Object* m = rt.prop(a, "Mesh").o;
+                    if (!m || !m->source || !anim.sequence) continue;
+                    std::string error;
+                    auto model = scene::build_actor_model(rt.packages(), m->source, error);
+                    std::vector<std::vector<render::Vertex>> parts;
+                    if (!model || !scene::pose_actor_model(*model, vm::name_text(anim.sequence), anim.frame, parts)) {
+                        std::printf("posed %s: %s %.2f: cannot pose\n", rt.describe(vm::Value::object(a)).c_str(),
+                                    vm::name_text(anim.sequence).c_str(), anim.frame);
+                        continue;
+                    }
+                    float moved = 0;
+                    for (std::size_t p = 0; p < parts.size(); ++p)
+                        for (std::size_t v = 0; v < parts[p].size(); ++v) {
+                            const auto& ref = model->drawable.meshes[p].vertices[v].position;
+                            float d2 = 0;
+                            for (int k = 0; k < 3; ++k) d2 += (parts[p][v].position[k] - ref[k]) * (parts[p][v].position[k] - ref[k]);
+                            moved = std::max(moved, std::sqrt(d2));
+                        }
+                    std::printf("posed %s: %s at %.2f%s, vertices move up to %.0f units\n", rt.describe(vm::Value::object(a)).c_str(),
+                                vm::name_text(anim.sequence).c_str(), anim.frame, anim.looping ? " (loop)" : "", moved);
+                }
+            }
             if (const auto v = engine.view(); v.valid)
                 std::printf("view:      at %.0f %.0f %.0f, pitch %.1f yaw %.1f roll %.1f degrees, fov %.0f\n", v.location[0],
                             v.location[1], v.location[2], v.rotation[0] * 57.2958f, v.rotation[1] * 57.2958f,

@@ -166,6 +166,8 @@ public:
             return;
         }
         if (props->get_bool("bDeleteMe")) return;
+        if (lower_contains(cls, "levelinfo")) level_info_ = ref;
+        if (lower_contains(cls, "zoneinfo") || lower_contains(cls, "levelinfo")) read_zone_fog(pkg, ref, *props, bytes);
         if (iequals(cls, "TerrainInfo")) {
             add_terrain(pkg, ref);
             return;
@@ -195,6 +197,34 @@ public:
             scene_.draws.push_back({m, t});
             scene_.stats.static_mesh_triangles += scene_.meshes[m].indices.size() / 3;
         }
+    }
+
+    void read_zone_fog(const Package& pkg, ObjectRef ref, const PropertyList& props, const std::vector<std::uint8_t>& bytes) {
+        ZoneFog fog;
+        fog.enabled = props.get_bool("bDistanceFog");
+        fog.start = props.get_float("DistanceFogStart", fog.start);
+        fog.end = props.get_float("DistanceFogEnd", fog.end);
+        // Color is B, G, R, A: four bytes, or tagged members in some packages.
+        if (const auto* c = props.find("DistanceFogColor")) {
+            if (c->size == 4 && c->value_offset + 4 <= bytes.size()) {
+                for (int i = 0; i < 3; ++i) fog.colour[static_cast<std::size_t>(i)] = bytes[c->value_offset + 2 - static_cast<std::size_t>(i)] / 255.0f;
+            } else if (auto m = props.struct_value(pkg, "DistanceFogColor")) {
+                fog.colour = {m->get_byte("R") / 255.0f, m->get_byte("G") / 255.0f, m->get_byte("B") / 255.0f};
+            }
+        }
+        zone_fog_[ref] = fog;
+    }
+
+    // Each zone's fog, from the zone actors the BSP names (zone 0, outside
+    // every zone actor, takes the LevelInfo's).
+    void finish_zones(const Model& model) {
+        for (std::size_t i = 0; i < model.zones.size(); ++i) {
+            ObjectRef actor = model.zones[i].actor;
+            if (!actor) actor = level_info_;
+            auto it = zone_fog_.find(actor);
+            scene_.zone_fog.push_back(it == zone_fog_.end() ? ZoneFog{} : it->second);
+        }
+        for (const auto& n : model.nodes) scene_.zone_tree.push_back({n.plane, n.front, n.back, n.zone});
     }
 
     void add_terrain(const Package& pkg, ObjectRef ref) {
@@ -280,6 +310,8 @@ private:
     Scene& scene_;
     PackageSet& set_;
     bool found_start_ = false;
+    std::map<ObjectRef, ZoneFog> zone_fog_;
+    ObjectRef level_info_ = 0;
     std::map<ObjectHandle, std::pair<int, BlendMode>> materials_;
     std::map<ObjectHandle, int> textures_;
     std::map<ObjectHandle, std::vector<std::size_t>> static_meshes_;
@@ -305,7 +337,28 @@ std::optional<Scene> build_level_scene(const std::filesystem::path& path, std::s
     b.add_bsp(*pkg, *model);
     for (ObjectRef a : level->actors)
         if (a > 0 && static_cast<std::size_t>(a) <= pkg->exports().size()) b.add_actor(*pkg, a);
+    b.finish_zones(*model);
     return scene;
+}
+
+int zone_at(const Scene& scene, const std::array<float, 3>& p) {
+    const auto& nodes = scene.zone_tree;
+    if (nodes.empty()) return 0;
+    std::int32_t node = 0, parent = 0;
+    int front = 0;
+    for (std::size_t steps = 0; node >= 0 && static_cast<std::size_t>(node) < nodes.size() && steps <= nodes.size(); ++steps) {
+        const auto& n = nodes[static_cast<std::size_t>(node)];
+        front = n.plane[0] * p[0] + n.plane[1] * p[1] + n.plane[2] * p[2] - n.plane[3] >= 0 ? 1 : 0;
+        parent = node;
+        node = front ? n.front : n.back;
+    }
+    return nodes[static_cast<std::size_t>(parent)].zone[static_cast<std::size_t>(front)];
+}
+
+const ZoneFog* fog_at(const Scene& scene, const std::array<float, 3>& p) {
+    const auto zone = static_cast<std::size_t>(zone_at(scene, p));
+    if (zone >= scene.zone_fog.size() || !scene.zone_fog[zone].enabled) return nullptr;
+    return &scene.zone_fog[zone];
 }
 
 }  // namespace lapifors::scene

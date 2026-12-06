@@ -51,7 +51,9 @@ public:
         std::array<float, 3> rotation{};
         float fov = 90;
     };
-    View view();
+    // The view as of the last tick: the game works it out once a frame (it
+    // compares bTicked to see whether it already did).
+    View view() const { return view_; }
     // The map being played (changes when the game travels).
     const std::filesystem::path& map_path() const { return map_path_; }
 
@@ -65,6 +67,8 @@ public:
 
 private:
     void create_viewport();
+    View compute_view();
+    View view_;
     bool login(std::string& error, const std::string& options);
     void travel(const std::string& url);
 

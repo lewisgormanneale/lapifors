@@ -152,7 +152,7 @@ bool GameEngine::login(std::string& error, const std::string& options) {
     return true;
 }
 
-GameEngine::View GameEngine::view() {
+GameEngine::View GameEngine::compute_view() {
     View v;
     if (!player_) return v;
     Function* fn = rt_.find_function(player_, intern("PlayerCalcView"));
@@ -216,6 +216,7 @@ void GameEngine::tick(float dt) {
         travel(url);
     }
     if (world_) world_->tick(dt);
+    view_ = world_ ? compute_view() : View{};
     // A server travel the game asked for (LevelInfo.NextURL) happens once its
     // countdown runs out.
     if (world_ && world_->level && pending_travel_.empty()) {

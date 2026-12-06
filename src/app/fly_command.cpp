@@ -107,6 +107,7 @@ int screenshot(const scene::Scene& s, const fs::path& out, int w, int h) {
     Camera cam{s.start, s.start_yaw, -0.15f};
     cam.eye[2] += 60;  // eye height above the start point
     queue_scene(*r, s, u);
+    set_scene_fog(*r, s, cam.eye);
     if (!r->render_frame(cam.view_projection(w, h), kSky, error)) {
         std::fprintf(stderr, "lapifors fly: cannot render: %s\n", error.c_str());
         return 1;
@@ -174,6 +175,7 @@ int fly(const scene::Scene& s, const std::string& title) {
             int w = 0, h = 0;
             SDL_GetWindowSizeInPixels(window, &w, &h);
             queue_scene(*r, s, u);
+            set_scene_fog(*r, s, cam.eye);
             if (!r->render_frame(cam.view_projection(w, h), kSky, error)) {
                 std::fprintf(stderr, "lapifors fly: %s\n", error.c_str());
                 result = 1;

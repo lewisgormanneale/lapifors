@@ -34,6 +34,20 @@ struct World {
     Object* spawn(Class* cls, Object* owner, NameId tag, const Value* location, const Value* rotation, Object* spawner);
     bool destroy(Object* actor);
 
+    // An actor's main animation channel: which sequence plays and how far it
+    // has got (0..1), at what rate (sequences per second).
+    struct Anim {
+        NameId sequence = 0;
+        float frame = 0, rate = 0;
+        bool looping = false, playing = false;
+    };
+    std::map<Object*, Anim> anims;
+    // Starts `sequence` on an actor (play_rate 1 is the sequence's own speed);
+    // false when the actor's mesh has no such sequence.
+    bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop);
+    // Seconds until a non-looping animation ends (0 when none plays).
+    float anim_time_left(Object* actor) const;
+
     // A property by name (cached per class); a dummy if the class has none.
     Value& prop(Object* o, std::string_view name);
     Property* find_prop(Class* c, NameId name);
@@ -42,6 +56,10 @@ private:
     bool ticked_ = false;
     Class* player_controller_class_ = nullptr;
     std::map<std::pair<Class*, NameId>, Property*> prop_cache_;
+    // Sequence lengths by mesh object: frames and frames per second.
+    std::map<Object*, std::map<std::string, std::pair<float, float>>> sequences_;
+    const std::map<std::string, std::pair<float, float>>& sequences(Object* mesh);
+    void tick_anims(float dt);
     void begin_play(Object* a);
     void assign_location(Object* a, const Value& v);
 };
