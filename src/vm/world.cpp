@@ -2,12 +2,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 
 #include "platform/text.h"
 #include "unreal/bsp_trace.h"
 #include "unreal/model.h"
 #include "unreal/skeletal.h"
+#include "unreal/static_mesh.h"
+#include "unreal/terrain.h"
+#include "render/types.h"
 
 namespace lapifors::vm {
 
@@ -70,6 +75,7 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
         prop(level, "PawnList") = Value::object(nullptr);
     }
     for (Object* a : actors) prop(a, "Level") = Value::object(level);
+    build_mesh_collision(*pkg, lvl->actors);
     // The persistent world info (game states and such), shared by all levels.
     if (level) {
         if (!world_info) {
@@ -271,6 +277,115 @@ void set_vec(Value& v, const unreal::Vec3& x) {
 
 }  // namespace
 
+// Blocking static mesh actors and terrain, as triangles for traces.
+void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<unreal::ObjectRef>& refs) {
+    mesh_collision = unreal::TriangleCollision{};
+    constexpr float kRotToRad = 2.0f * 3.14159265f / 65536.0f;
+    for (auto ref : refs) {
+        if (ref <= 0) continue;
+        const auto& e = pkg.exports()[static_cast<std::size_t>(ref - 1)];
+        if (!iequals(pkg.export_class(e), "TerrainInfo")) continue;
+        std::string error;
+        auto t = unreal::read_terrain(rt.packages(), pkg, ref, error);
+        if (!t) continue;
+        for (int y = 0; y + 1 < t->height; ++y)
+            for (int x = 0; x + 1 < t->width; ++x) {
+                if (!t->quad_visible(x, y)) continue;
+                const auto a = t->vertex(x, y), b = t->vertex(x + 1, y), c = t->vertex(x + 1, y + 1), d = t->vertex(x, y + 1);
+                if (t->quad_turned(x, y)) {
+                    mesh_collision.add(a, b, d);
+                    mesh_collision.add(b, c, d);
+                } else {
+                    mesh_collision.add(a, b, c);
+                    mesh_collision.add(a, c, d);
+                }
+            }
+    }
+    std::map<const Object*, std::optional<unreal::StaticMesh>> meshes;
+    for (Object* a : actors) {
+        Object* mesh = prop(a, "StaticMesh").o;
+        if (!mesh || !mesh->source) continue;
+        if (prop(a, "DrawType").as_int() != 8) continue;  // DT_StaticMesh
+        if (!prop(a, "bCollideActors").as_bool() || !(prop(a, "bBlockActors").as_bool() || prop(a, "bBlockPlayers").as_bool()))
+            continue;
+        auto [it, fresh] = meshes.try_emplace(mesh);
+        if (fresh) {
+            std::string error;
+            it->second = unreal::read_static_mesh(*mesh->source.pkg, mesh->source.ref, error);
+        }
+        if (!it->second) continue;
+        const unreal::StaticMesh& m = *it->second;
+        const float scale = prop(a, "DrawScale").as_float();
+        std::array<float, 3> scale3 = vec_of(prop(a, "DrawScale3D"));
+        for (float& v : scale3) v *= scale;
+        const Value& r = prop(a, "Rotation");
+        std::array<float, 3> rot{};
+        for (std::size_t i = 0; i < 3 && i < r.elems.size(); ++i) rot[i] = static_cast<float>(r.elems[i].as_int()) * kRotToRad;
+        const render::Mat4 t = render::unreal_transform(vec_of(prop(a, "Location")), rot, scale3);
+        for (const auto& sec : m.sections) {
+            for (std::size_t k = 0; k < sec.num_primitives; ++k) {
+                std::array<std::size_t, 3> idx{};
+                if (sec.is_strip) {
+                    const std::size_t base = sec.first_index + k;
+                    if (base + 2 >= m.indices.size()) break;
+                    idx = {m.indices[base], m.indices[base + 1], m.indices[base + 2]};
+                } else {
+                    const std::size_t base = sec.first_index + 3 * k;
+                    if (base + 2 >= m.indices.size()) break;
+                    idx = {m.indices[base], m.indices[base + 1], m.indices[base + 2]};
+                }
+                if (idx[0] >= m.vertices.size() || idx[1] >= m.vertices.size() || idx[2] >= m.vertices.size()) continue;
+                mesh_collision.add(render::transform_point(t, m.vertices[idx[0]].position),
+                                   render::transform_point(t, m.vertices[idx[1]].position),
+                                   render::transform_point(t, m.vertices[idx[2]].position));
+            }
+        }
+    }
+    // Blocking volumes: their brush's polygons (local to the brush, about its
+    // PrePivot), turned and placed like the actor.
+    Class* blocking = rt.find_class("Engine", "BlockingVolume");
+    for (Object* a : actors) {
+        if (!blocking || !a->is_a(blocking)) continue;
+        if (!prop(a, "bCollideActors").as_bool() || !(prop(a, "bBlockActors").as_bool() || prop(a, "bBlockPlayers").as_bool()))
+            continue;
+        Object* brush = prop(a, "Brush").o;
+        if (!brush || !brush->source) continue;
+        std::string error;
+        auto bm = unreal::read_model(*brush->source.pkg, brush->source.ref, error);
+        if (!bm) continue;
+        const Value& r = prop(a, "Rotation");
+        std::array<float, 3> rot{};
+        for (std::size_t i = 0; i < 3 && i < r.elems.size(); ++i) rot[i] = static_cast<float>(r.elems[i].as_int()) * kRotToRad;
+        const render::Mat4 t = render::unreal_transform(vec_of(prop(a, "Location")), rot, {1, 1, 1});
+        const unreal::Vec3 pivot = vec_of(prop(a, "PrePivot"));
+        auto place = [&](const unreal::Vec3& p) {
+            return render::transform_point(t, {p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]});
+        };
+        for (const auto& n : bm->nodes) {
+            if (n.num_vertices < 3) continue;
+            std::vector<unreal::Vec3> poly;
+            for (int k = 0; k < n.num_vertices; ++k) {
+                const std::size_t vi = static_cast<std::size_t>(n.vert_pool + k);
+                if (vi >= bm->verts.size()) break;
+                const std::size_t pi = static_cast<std::size_t>(bm->verts[vi].point);
+                if (pi >= bm->points.size()) break;
+                poly.push_back(place(bm->points[pi]));
+            }
+            for (std::size_t k = 2; k < poly.size(); ++k) mesh_collision.add(poly[0], poly[k - 1], poly[k]);
+        }
+    }
+    mesh_collision.build();
+    if (std::getenv("LAPIFORS_PHYS_LOG")) std::fprintf(stderr, "phys: %zu collision triangles\n", mesh_collision.size());
+}
+
+std::optional<unreal::BspHit> World::trace(const unreal::Vec3& start, const unreal::Vec3& end) const {
+    std::optional<unreal::BspHit> hit;
+    if (model) hit = unreal::bsp_line_trace(*model, start, end);
+    if (auto m = mesh_collision.line_trace(start, end); m && (!hit || m->time < hit->time)) hit = m;
+    return hit;
+}
+
+
 // Walking and falling against the level's BSP, for actors that collide with
 // the world: a simplified version of Unreal's physWalking and physFalling
 // (the actor is a point at the middle of its collision cylinder; traces
@@ -305,24 +420,59 @@ void World::walk_or_fall(Object* a, float dt) {
     if (physics == kPhysWalking) target[2] = loc[2];
     const unreal::Vec3 dir{target[0] - loc[0], target[1] - loc[1], 0};
     const float dir_len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]);
-    if (dir_len > 0.001f) {
-        const unreal::Vec3 probe{target[0] + dir[0] / dir_len * radius, target[1] + dir[1] / dir_len * radius, loc[2]};
-        if (auto wall = unreal::bsp_line_trace(*model, {loc[0], loc[1], loc[2]}, probe); wall && wall->time > 0) {
-            // Remove the part of the move into the wall.
-            const auto& n = wall->normal;
-            const float into = (target[0] - loc[0]) * n[0] + (target[1] - loc[1]) * n[1];
-            if (into < 0) {
-                target[0] -= n[0] * into;
-                target[1] -= n[1] * into;
+    // Probe at several heights of the cylinder: its middle, near its top,
+    // and just above a step from its bottom (lower things are stepped onto).
+    // A single probe at one height can run along a ledge exactly at that
+    // height and miss it.
+    const float low = physics == kPhysWalking ? -(height - kMaxStepHeight - 1.0f) : -height * 0.9f;
+    const float levels[3] = {0.0f, std::min(0.0f, low), height * 0.8f};
+    auto blocked = [&](const unreal::Vec3& to, float& time, unreal::Vec3& normal) {
+        const float dx = to[0] - loc[0], dy = to[1] - loc[1];
+        const float len = std::sqrt(dx * dx + dy * dy);
+        if (len < 0.001f) return false;
+        bool any = false;
+        time = 2;
+        for (float dz : levels) {
+            const unreal::Vec3 from{loc[0], loc[1], loc[2] + dz};
+            const unreal::Vec3 end{to[0] + dx / len * radius, to[1] + dy / len * radius, loc[2] + dz};
+            if (auto h = trace(from, end); h && std::fabs(h->normal[2]) < kMinFloorZ && h->time < time) {
+                time = h->time;
+                normal = h->normal;
+                any = true;
             }
-            const float vin = vel[0] * n[0] + vel[1] * n[1];
-            if (vin < 0) {
-                vel[0] -= n[0] * vin;
-                vel[1] -= n[1] * vin;
-            }
-            if (auto again = unreal::bsp_line_trace(*model, {loc[0], loc[1], loc[2]}, {target[0], target[1], loc[2]}); again)
-                target = {loc[0], loc[1], target[2]};
         }
+        return any;
+    };
+    if (dir_len > 0.001f) {
+        float wall_time = 2;
+        unreal::Vec3 n{};
+        if (blocked(target, wall_time, n)) {
+            // Remove the part of the move into the wall (in the horizontal plane).
+            float nx = n[0], ny = n[1];
+            const float nl = std::sqrt(nx * nx + ny * ny);
+            if (nl > 0.001f) {
+                nx /= nl;
+                ny /= nl;
+            }
+            const float into = (target[0] - loc[0]) * nx + (target[1] - loc[1]) * ny;
+            if (into < 0) {
+                target[0] -= nx * into;
+                target[1] -= ny * into;
+            }
+            const float vin = vel[0] * nx + vel[1] * ny;
+            if (vin < 0) {
+                vel[0] -= nx * vin;
+                vel[1] -= ny * vin;
+            }
+            // The slide itself must not run into another wall (corners).
+            float t2 = 2;
+            unreal::Vec3 n2{};
+            if (blocked(target, t2, n2)) target = {loc[0], loc[1], target[2]};
+        }
+        // Never end a move with the cylinder's centre inside solid space.
+        if (unreal::bsp_point_solid(*model, {target[0], target[1], loc[2]}) &&
+            !unreal::bsp_point_solid(*model, {loc[0], loc[1], loc[2]}))
+            target = {loc[0], loc[1], target[2]};
     }
     // Blocking actors: a cylinder that would overlap one is pushed back out
     // sideways, and both get Bump (once per contact, not every tick).
@@ -355,11 +505,21 @@ void World::walk_or_fall(Object* a, float dt) {
             }
         }
     }
+    // Pushes from other actors must not end in a wall either.
+    {
+        float t3 = 2;
+        unreal::Vec3 n3{};
+        if ((target[0] != loc[0] || target[1] != loc[1]) && blocked(target, t3, n3)) {
+            const float dx = target[0] - loc[0], dy = target[1] - loc[1];
+            // Allow moves away from the wall, refuse moves into it.
+            if (dx * n3[0] + dy * n3[1] < 0) target = {loc[0], loc[1], target[2]};
+        }
+    }
     // Floors: look below the cylinder's bottom (a step's height further when walking).
     const float reach = physics == kPhysWalking ? kMaxStepHeight : 0.0f;
     const unreal::Vec3 top{target[0], target[1], std::max(target[2], loc[2])};
     const unreal::Vec3 bottom{target[0], target[1], target[2] - height - reach};
-    auto floor = unreal::bsp_line_trace(*model, top, bottom);
+    auto floor = trace(top, bottom);
     if (floor && floor->time > 0 && floor->normal[2] >= kMinFloorZ) {
         target[2] = floor->location[2] + height;
         if (physics == kPhysFalling) {
@@ -370,6 +530,12 @@ void World::walk_or_fall(Object* a, float dt) {
             rt.call(a, "Landed", {normal});
         }
     } else if (physics == kPhysWalking) {
+        if (std::getenv("LAPIFORS_PHYS_LOG")) {
+            const auto below = trace(target, {target[0], target[1], target[2] - 2000});
+            std::fprintf(stderr, "phys: %s falls at (%.1f %.1f %.1f) from (%.1f %.1f %.1f); height %.1f; ground %.1f n.z %.2f\n",
+                         rt.describe(Value::object(a)).c_str(), target[0], target[1], target[2], loc[0], loc[1], loc[2],
+                         height, below ? below->location[2] : -99999.0f, below ? below->normal[2] : 0.0f);
+        }
         prop(a, "Physics") = Value::byte(kPhysFalling);
         rt.call(a, "Falling", {});
     }
@@ -671,7 +837,7 @@ void register_engine_natives(Runtime& rt) {
         if (!rt.world || !W(rt).model || start.elems.size() < 3 || end.elems.size() < 3) return;
         const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
         const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
-        if (auto hit = unreal::bsp_line_trace(*W(rt).model, s3, e3)) {
+        if (auto hit = W(rt).trace(s3, e3)) {
             for (std::size_t k = 0; k < 3; ++k) {
                 a[0]->elems[k] = Value::flt(hit->location[k]);
                 if (a[1]->elems.size() >= 3) a[1]->elems[k] = Value::flt(hit->normal[k]);
@@ -688,7 +854,7 @@ void register_engine_natives(Runtime& rt) {
         if (!rt.world || !W(rt).model || start.elems.size() < 3 || end.elems.size() < 3) return;
         const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
         const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
-        r = Value::boolean(!unreal::bsp_line_trace(*W(rt).model, s3, e3));
+        r = Value::boolean(!W(rt).trace(s3, e3));
     });
     A(PlayerCanSeeMe) { USE; r = Value::boolean(true); });
     A(MakeNoise) { USE; });
