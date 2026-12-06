@@ -108,6 +108,7 @@ add_library(lapifors_core STATIC
     src/vm/names.cpp
     src/vm/raster.cpp
     src/vm/natives_core.cpp
+    src/vm/navigation.cpp
     src/vm/runtime.cpp
     src/vm/world.cpp
     src/vm/mover.cpp)

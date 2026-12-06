@@ -46,6 +46,10 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
     if (!lvl) return false;
     map_name = pkg->name_of_package();
     rt.level_package = map_name;
+    nav_.reset();
+    moves_.clear();
+    moving_anim_.clear();
+    landing_wait_.clear();
     {
         std::string merr;
         model = unreal::read_model(*pkg, lvl->model, merr);
@@ -175,6 +179,7 @@ bool World::destroy(Object* a) {
     rt.call(a, "Destroyed", {});
     prop(a, "bDeleteMe") = Value::boolean(true);
     anims.erase(a);
+    forget_navigation(a);
     std::erase_if(channel_anims, [a](const auto& e) { return e.first.first == a; });
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
@@ -241,6 +246,12 @@ bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop
     return true;
 }
 
+float World::sequence_frames(Object* mesh, NameId sequence) {
+    const auto& seqs = sequences(mesh);
+    auto it = seqs.find(to_lower(name_text(sequence)));
+    return it == seqs.end() ? 0.0f : it->second.first;
+}
+
 float World::anim_time_left(Object* actor, int channel) const {
     const Anim* a = nullptr;
     if (channel == 0) {
@@ -286,6 +297,7 @@ constexpr std::uint8_t kPhysWalking = 1, kPhysFalling = 2;
 constexpr float kDefaultGravity = -950.0f;  // PhysicsVolume's default Gravity.Z
 constexpr float kMaxStepHeight = 35.0f;     // as Unreal's walking code
 constexpr float kMinFloorZ = 0.7f;          // steeper than this is a wall
+constexpr float kMaxAiDrop = 100.0f;        // the furthest an AI-steered pawn steps down
 
 unreal::Vec3 vec_of(const Value& v) {
     unreal::Vec3 out{};
@@ -424,7 +436,12 @@ void World::walk_or_fall(Object* a, float dt) {
         // Acceleration (set by the controller) drives horizontal velocity.
         const unreal::Vec3 acc = vec_of(prop(a, "Acceleration"));
         const float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1]);
-        const float ground_speed = prop(a, "GroundSpeed").as_float();
+        float ground_speed = prop(a, "GroundSpeed").as_float();
+        // A walking pawn (bIsWalking) moves at WalkingPct of its speed.
+        if (prop(a, "bIsWalking").as_bool()) {
+            const float pct = prop(a, "WalkingPct").as_float();
+            if (pct > 0) ground_speed *= pct;
+        }
         if (acc_len > 0.01f) {
             const float accel_rate = std::max(1.0f, prop(a, "AccelRate").as_float());
             const float speed = ground_speed * std::min(1.0f, acc_len / accel_rate);
@@ -569,6 +586,12 @@ void World::walk_or_fall(Object* a, float dt) {
             set_vec(normal, floor->normal);
             rt.call(a, "Landed", {normal});
         }
+    } else if (physics == kPhysWalking && ai_moving(a) &&
+               !trace(target, {target[0], target[1], target[2] - height - kMaxStepHeight - kMaxAiDrop})) {
+        // A pawn an AI move steers does not walk off a ledge with no floor
+        // close below (the engine's AI keeps off ledges): it stops at the edge.
+        target = {loc[0], loc[1], loc[2]};
+        vel[0] = vel[1] = 0;
     } else if (physics == kPhysWalking) {
         if (std::getenv("LAPIFORS_PHYS_LOG")) {
             const auto below = trace(target, {target[0], target[1], target[2] - 2000});
@@ -712,6 +735,7 @@ void World::tick(float dt) {
         rt.run_state_code(a);
     }
     tick_physics(dt);
+    tick_ai(dt);
 }
 
 // ---- Natives ----
@@ -826,6 +850,16 @@ void register_engine_natives(Runtime& rt) {
         if (!rt.world) return;
         auto it = W(rt).anims.find(self);
         r = Value::name(it == W(rt).anims.end() ? 0 : it->second.sequence);
+    });
+    // GetAnimNumFrames(optional Channel): the playing sequence's frame count.
+    A(GetAnimNumFrames) {
+        USE;
+        r = Value::flt(0);
+        if (!rt.world) return;
+        const int channel = (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int();
+        const World::Anim* an = W(rt).anim(self, channel);
+        if (!an) return;
+        r = Value::flt(W(rt).sequence_frames(W(rt).prop(self, "Mesh").o, an->sequence));
     });
     A(TweenAnim) { USE; r = Value::boolean(true); });
     // Latent: the state code waits until the animation ends.
@@ -1031,18 +1065,6 @@ void register_engine_natives(Runtime& rt) {
         for (const Value& action : rt.prop(self, "Actions").elems) total += rt.prop(action.o, "Duration").as_float();
         r = Value::flt(total);
     });
-    // No navigation network yet: every goal is reached directly, at once.
-    reg("Controller", "actorReachable", [](Frame&, Object*, Args& a, Value& r) { r = Value::boolean(a[0]->o != nullptr); });
-    reg("Controller", "FindPathToward", [](Frame&, Object*, Args& a, Value& r) { r = Value::object(a[0]->o); });
-    reg("Controller", "WaitForLanding", [](Frame&, Object*, Args&, Value&) {});
-    reg("Controller", "MoveToward", [&rt](Frame&, Object* self, Args& a, Value&) {
-        Object* pawn = rt.prop(self, "Pawn").o;
-        if (!pawn || !a[0]->o) return;
-        rt.prop(pawn, "Location") = rt.prop(a[0]->o, "Location");
-        rt.prop(self, "Destination") = rt.prop(a[0]->o, "Location");
-        rt.prop(self, "bMoveToSuccess") = Value::boolean(true);  // KW's: the goal was reached
-    });
-    reg("Controller", "FinishRotation", [](Frame&, Object*, Args&, Value&) {});
     reg("Projector", "AttachProjector", [](Frame&, Object*, Args&, Value&) {});
     reg("Projector", "DetachProjector", [](Frame&, Object*, Args&, Value&) {});
     reg("Projector", "AbandonProjector", [](Frame&, Object*, Args&, Value&) {});
@@ -1051,6 +1073,7 @@ void register_engine_natives(Runtime& rt) {
     reg("PlayerController", "SetViewTarget", [&rt](Frame&, Object* self, Args& a, Value&) {
         if (rt.world) W(rt).prop(self, "ViewTarget") = Value::object(a[0]->o);
     });
+    register_navigation_natives(rt);
     reg("LevelInfo", "IsEntry", [&rt](Frame&, Object*, Args&, Value& r) {
         r = Value::boolean(rt.world && iequals(W(rt).map_name, "Entry"));
     });

@@ -331,7 +331,7 @@ public:
                 if (f.state_code) f.self->state_frame.reset();
                 return;
             }
-            if (f.state_code && (f.self->state_frame.get() != &f || f.self->sleep_until > rt_.time)) return;
+            if (f.state_code && (f.self->state_frame.get() != &f || f.self->sleep_until > rt_.time || f.self->latent_action)) return;
         }
     }
 
@@ -683,6 +683,7 @@ void Runtime::goto_state(Object* self, NameId state, NameId label) {
     // State code starts at the label (Begin by default), from the nearest state that has code.
     self->state_frame.reset();
     self->sleep_until = 0;
+    self->latent_action = 0;  // a state change ends any latent move or turn
     if (!next) return;
     const NameId want = label ? label : intern("Begin");
     for (Struct* s = next; s; s = s->super) {
@@ -707,7 +708,7 @@ void Runtime::goto_state(Object* self, NameId state, NameId label) {
 }
 
 void Runtime::run_state_code(Object* self) {
-    if (!self || !self->state_frame || self->sleep_until > time) return;
+    if (!self || !self->state_frame || self->sleep_until > time || self->latent_action) return;
     std::shared_ptr<Frame> keep = self->state_frame;  // stays alive even if the state changes
     Interpreter in(*this);
     in.execute(*keep);
