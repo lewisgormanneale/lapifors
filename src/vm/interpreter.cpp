@@ -116,8 +116,12 @@ public:
                 const std::int32_t index = eval(f, e.args[0], f.self).as_int();
                 const Expr& var = e.args[1];
                 Value* base = ref(f, var, ctx);
+                // The array may sit behind a context (Other.Array[i]) or be a struct's member
+                // (S.Array[i]): its size is the member's.
+                const Expr* member = &var;
+                while ((member->token == 0x19 || member->token == 0x12) && member->args.size() > 1) member = &member->args[1];
                 int dim = 1;
-                if (var.token <= 0x02) dim = prop(f, var)->array_dim;
+                if (member->token <= 0x02 || member->token == 0x36) dim = prop(f, *member)->array_dim;
                 if (index < 0 || index >= dim) {
                     warn(f, "array index " + std::to_string(index) + " out of bounds");
                     return base;
