@@ -34,6 +34,16 @@ struct World {
     // movers where they are now; `hit_actor` gets the mover hit (nullptr for
     // the level's own geometry).
     std::optional<unreal::BspHit> trace(const unreal::Vec3& start, const unreal::Vec3& end, Object** hit_actor = nullptr) const;
+    // Everything a segment (grown by an extent) meets, nearest first: actors'
+    // collision cylinders, then the level (as the LevelInfo, or the mover it
+    // hit), where tracing stops. `source` is left out.
+    struct ActorHit {
+        Object* actor = nullptr;
+        float time = 1;
+        unreal::Vec3 location{}, normal{};
+    };
+    std::vector<ActorHit> trace_actors(const unreal::Vec3& start, const unreal::Vec3& end, const unreal::Vec3& extent,
+                                       Object* source);
     // The same against the level's own geometry only (BSP, meshes, terrain).
     std::optional<unreal::BspHit> trace_level(const unreal::Vec3& start, const unreal::Vec3& end) const;
     // Whether two actors' collision cylinders overlap (as of the last tick).
@@ -108,6 +118,7 @@ private:
     bool controlled_by_player(Object* pawn);
     bool collides_as_cylinder(Object* o);
     std::set<std::pair<Object*, Object*>> touching_;
+    std::map<Object*, unreal::Vec3> last_location_;  // for touch tests: who moved
     std::set<std::pair<Object*, Object*>> bumped_;  // pairs in blocking contact
     // Movers (see mover.cpp): their collision in their own space, the ones in
     // the level, pawns walking into one this tick and last tick, and the

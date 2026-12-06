@@ -636,8 +636,26 @@ void World::update_touching() {
     // Movers touch by their shape, not a cylinder: left out for now.
     for (Object* a : actors)
         if (!prop(a, "bDeleteMe").as_bool() && prop(a, "bCollideActors").as_bool() && !is_mover(a)) colliders.push_back(a);
+    // Actors that moved this tick, by physics or by SetLocation (the spell
+    // cursor), are tested against everything; pairs where neither moved keep
+    // touching as they were.
+    std::set<Object*> moved;
     for (Object* m : colliders) {
-        if (prop(m, "Physics").as_int() == 0 || prop(m, "bStatic").as_bool()) continue;
+        if (prop(m, "bStatic").as_bool()) continue;
+        const unreal::Vec3 l = vec_of(prop(m, "Location"));
+        auto [it, fresh] = last_location_.try_emplace(m, l);
+        // (An actor first seen here has not moved: overlaps saved in the map
+        // do not touch anew.)
+        if (prop(m, "Physics").as_int() != 0 || (!fresh && it->second != l)) moved.insert(m);
+        it->second = l;
+    }
+    for (const auto& pair : touching_)
+        if (!moved.count(pair.first) && !moved.count(pair.second) && !prop(pair.first, "bDeleteMe").as_bool() &&
+            !prop(pair.second, "bDeleteMe").as_bool() && prop(pair.first, "bCollideActors").as_bool() &&
+            prop(pair.second, "bCollideActors").as_bool())
+            now.insert(pair);
+    for (Object* m : colliders) {
+        if (!moved.count(m)) continue;
         const unreal::Vec3 ml = vec_of(prop(m, "Location"));
         const float mr = prop(m, "CollisionRadius").as_float(), mh = prop(m, "CollisionHeight").as_float();
         for (Object* o : colliders) {
@@ -1134,9 +1152,10 @@ void register_engine_natives(Runtime& rt) {
         });
     });
     // TraceActors(BaseClass, out Actor, out HitLoc, out HitNorm, End, optional
-    // Start, optional Extent): the level's geometry (BSP, meshes, terrain) as
-    // the LevelInfo, where the line first meets it. Actors are not hit yet.
-    // The game's camera uses this to stay out of walls.
+    // Start, optional Extent): every colliding actor the line meets, nearest
+    // first, then the level's geometry (as the LevelInfo, or a mover) where it
+    // stops (traces.cpp). The camera uses it to stay out of walls, the spell
+    // cursor to find what Harry aims at.
     iter("Actor", "TraceActors", [&rt](Frame& f, Object* self, Args& a) {
         std::vector<std::vector<Value>> out;
         if (!rt.world || !W(rt).level || a.size() < 5) return out;
@@ -1144,20 +1163,17 @@ void register_engine_natives(Runtime& rt) {
         const Value start = (f.omitted & 32) || a.size() < 6 ? W(rt).prop(self, "Location") : *a[5];
         if (start.elems.size() < 3 || end.elems.size() < 3) return out;
         Class* base = class_arg(a[0]);
-        if (base && !W(rt).level->is_a(base)) return out;
-        const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
-        const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
-        auto hit = W(rt).trace(s3, e3);
-        if (!hit) return out;
-        std::vector<Value> step(a.size());
-        step[1] = Value::object(W(rt).level);
-        step[2] = end;
-        step[3] = end;
-        for (std::size_t k = 0; k < 3; ++k) {
-            step[2].elems[k] = Value::flt(hit->location[k]);
-            step[3].elems[k] = Value::flt(hit->normal[k]);
+        const unreal::Vec3 extent = (f.omitted & 64) || a.size() < 7 ? unreal::Vec3{} : vec_of(*a[6]);
+        for (const auto& hit : W(rt).trace_actors(vec_of(start), vec_of(end), extent, self)) {
+            if (base && !hit.actor->is_a(base)) continue;
+            std::vector<Value> step(a.size());
+            step[1] = Value::object(hit.actor);
+            step[2] = end;
+            step[3] = end;
+            set_vec(step[2], hit.location);
+            set_vec(step[3], hit.normal);
+            out.push_back(std::move(step));
         }
-        out.push_back(std::move(step));
         return out;
     });
     for (const char* name : {"RadiusActors", "VisibleActors", "VisibleCollidingActors", "CollidingActors"}) {
