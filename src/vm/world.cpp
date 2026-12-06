@@ -21,16 +21,14 @@ Property* World::find_prop(Class* c, NameId name) {
     return p;
 }
 
-Value& World::prop(Object* o, std::string_view name) {
-    if (!o) return dummy_ = Value();
-    Property* p = find_prop(o->cls, intern(name));
-    if (!p || static_cast<std::size_t>(p->slot) >= o->props.size()) return dummy_ = Value();
-    return o->props[static_cast<std::size_t>(p->slot)];
-}
+Value& World::prop(Object* o, std::string_view name) { return rt.prop(o, name); }
 
 void World::begin_play(Object* a) {
-    for (const char* event : {"PreBeginPlay", "BeginPlay", "PostBeginPlay", "SetInitialState", "PostNetBeginPlay"})
+    // Kw's game states hide actors that are not part of the current one.
+    for (const char* event : {"FilterForCurrentGameState", "PreBeginPlay", "BeginPlay", "PostBeginPlay", "SetInitialState", "PostNetBeginPlay"}) {
         rt.call(a, event, {});
+        if (prop(a, "bDeleteMe").as_bool()) break;
+    }
 }
 
 bool World::load_map(const std::filesystem::path& map, std::string& error) {
@@ -46,31 +44,65 @@ bool World::load_map(const std::filesystem::path& map, std::string& error) {
         actors.push_back(a);
         if (!level && a->cls && iequals(name_text(a->cls->name), "LevelInfo")) level = a;
     }
+    // The editor saves its viewport cameras (with their HUDs and replication
+    // infos) in the map; the engine drops them when a level loads for play.
+    if (Class* camera = rt.find_class("Engine", "Camera")) {
+        std::vector<Object*> editor_only;
+        for (Object* a : actors)
+            if (a->is_a(camera)) {
+                editor_only.push_back(a);
+                for (const char* part : {"myHUD", "PlayerReplicationInfo"})
+                    if (Object* o = prop(a, part).o) editor_only.push_back(o);
+            }
+        std::erase_if(actors, [&](Object* a) { return std::find(editor_only.begin(), editor_only.end(), a) != editor_only.end(); });
+        for (Object* a : editor_only) prop(a, "bDeleteMe") = Value::boolean(true);
+    }
+    // Controllers and pawns join these lists again as play begins.
+    if (level) {
+        prop(level, "ControllerList") = Value::object(nullptr);
+        prop(level, "PawnList") = Value::object(nullptr);
+    }
     for (Object* a : actors) prop(a, "Level") = Value::object(level);
+    // The persistent world info (game states and such), shared by all levels.
+    if (level) {
+        if (!world_info) {
+            const auto cls_name = rt.config().get("Engine.Engine", "WorldInfo");
+            if (Class* wc = cls_name ? rt.find_class(*cls_name) : nullptr) world_info = rt.new_object(wc, nullptr, intern("WorldInfo0"));
+        }
+        prop(level, "WorldInfo") = Value::object(world_info);
+    }
     // The game type: from the level, else the default.
     Class* game_class = nullptr;
     if (level) {
         Value& dg = prop(level, "DefaultGameType");
         if (dg.type == ValueType::String && !dg.s.empty()) game_class = rt.find_class(dg.s);
     }
+    if (!game_class) {
+        const auto dg = rt.config().get("Engine.Engine", "DefaultGame");
+        if (dg) game_class = rt.find_class(*dg);
+    }
     if (!game_class) game_class = rt.find_class("HGame", "HGame");
+    // As the engine does: until play begins, spawning runs no events; the game
+    // is spawned, InitGame runs, then every actor (including any spawned so far)
+    // gets its begin-play events in order, then SetInitialState.
+    begun_play = false;
     if (game_class) {
-        // As the engine does: the game exists (and Level.Game points at it) before play starts.
-        game = rt.new_object(game_class, level, intern(name_text(game_class->name) + "0"));
-        actors.push_back(game);
-        prop(game, "Level") = Value::object(level);
+        game = spawn(game_class, nullptr, 0, nullptr, nullptr, nullptr);
         if (level) prop(level, "Game") = Value::object(game);
-        begin_play(game);
-        rt.call(game, "InitGame", {Value::string(""), Value::string("")});
+        if (game) rt.call(game, "InitGame", {Value::string(""), Value::string("")});
     }
-    // Start play for everything in the level, then the game.
-    std::vector<Object*> initial = actors;
-    for (Object* a : initial) {
-        if (a == game || prop(a, "bDeleteMe").as_bool()) continue;
-        for (const char* event : {"PreBeginPlay", "BeginPlay", "PostBeginPlay", "PostNetBeginPlay"}) rt.call(a, event, {});
+    for (std::size_t i = 0; i < actors.size(); ++i) {
+        Object* a = actors[i];
+        if (prop(a, "bDeleteMe").as_bool()) continue;
+        for (const char* event : {"FilterForCurrentGameState", "PreBeginPlay", "BeginPlay", "PostBeginPlay", "PostNetBeginPlay"}) {
+            rt.call(a, event, {});
+            if (prop(a, "bDeleteMe").as_bool()) break;
+        }
     }
-    for (Object* a : initial)
-        if (a != game && !prop(a, "bDeleteMe").as_bool()) rt.call(a, "SetInitialState", {});
+    for (std::size_t i = 0; i < actors.size(); ++i)
+        if (!prop(actors[i], "bDeleteMe").as_bool()) rt.call(actors[i], "SetInitialState", {});
+    begun_play = true;
+    if (level) prop(level, "bBegunPlay") = Value::boolean(true);
     return true;
 }
 
@@ -87,8 +119,11 @@ Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* locatio
     if (rotation) prop(a, "Rotation") = *rotation;
     else if (spawner) prop(a, "Rotation") = prop(spawner, "Rotation");
     if (spawner && prop(spawner, "Instigator").o) prop(a, "Instigator") = prop(spawner, "Instigator");
+    // Engine-made parts of some actors: a HUD's movie player.
+    if (Property* movie = cls->find_property(intern("Movie")); movie && movie->kind == PropKind::Object && !prop(a, "Movie").o)
+        if (Class* mc = rt.find_class("Engine", "Movie")) prop(a, "Movie") = Value::object(rt.new_object(mc, a, intern("Movie")));
     rt.call(a, "Spawned", {});
-    begin_play(a);
+    if (begun_play) begin_play(a);
     if (owner) rt.call(owner, "GainedChild", {Value::object(a)});
     return prop(a, "bDeleteMe").as_bool() ? nullptr : a;
 }
@@ -275,7 +310,7 @@ void register_engine_natives(Runtime& rt) {
     A(PlayerCanSeeMe) { USE; r = Value::boolean(true); });
     A(MakeNoise) { USE; });
     A(OnlyAffectPawns) { USE; });
-    A(ConsoleCommand) { USE; r = Value::string(""); });
+    A(ConsoleCommand) { USE; r = Value::string(rt.console_command ? rt.console_command(a[0]->s) : ""); });
     A(GetRenderBoundingSphere) {
         USE;
         if (!rt.world) return;
@@ -327,7 +362,11 @@ void register_engine_natives(Runtime& rt) {
             link = &W(rt).prop(link->o, "nextPawn");
         }
     });
-    reg("PlayerController", "ConsoleCommand", [](Frame&, Object*, Args&, Value& r) { r = Value::string(""); });
+    reg("PlayerController", "ConsoleCommand", [&rt](Frame&, Object*, Args& a, Value& r) {
+        r = Value::string(rt.console_command ? rt.console_command(a[0]->s) : "");
+    });
+    reg("Actor", "SetAnimTime", [](Frame&, Object*, Args&, Value&) {});
+    reg("Controller", "FinishRotation", [](Frame&, Object*, Args&, Value&) {});
     reg("Projector", "AttachProjector", [](Frame&, Object*, Args&, Value&) {});
     reg("Projector", "DetachProjector", [](Frame&, Object*, Args&, Value&) {});
     reg("Projector", "AbandonProjector", [](Frame&, Object*, Args&, Value&) {});

@@ -66,9 +66,12 @@ add_library(lapifors_core STATIC
     src/media/bink.cpp
     src/media/wav.cpp
     src/platform/paths.cpp
+    src/platform/png.cpp
     src/render/math.cpp
     src/scene/level_scene.cpp
     src/unreal/archive.cpp
+    src/unreal/font.cpp
+    src/unreal/ini.cpp
     src/unreal/material.cpp
     src/unreal/model.cpp
     src/unreal/package.cpp
@@ -81,9 +84,13 @@ add_library(lapifors_core STATIC
     src/unreal/static_mesh.cpp
     src/unreal/terrain.cpp
     src/unreal/texture.cpp
+    src/vm/canvas.cpp
     src/vm/decompile.cpp
+    src/vm/game_engine.cpp
+    src/vm/gui.cpp
     src/vm/interpreter.cpp
     src/vm/names.cpp
+    src/vm/raster.cpp
     src/vm/natives_core.cpp
     src/vm/runtime.cpp
     src/vm/world.cpp)

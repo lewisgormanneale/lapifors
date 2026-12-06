@@ -113,6 +113,11 @@ public:
                     warn(f, "array index " + std::to_string(index) + " out of bounds");
                     return base;
                 }
+                if (base == &dummy_) return base;  // the array's owner was None
+                if (var.token == 0x01 && ctx && static_cast<std::size_t>(prop(f, var)->slot + index) >= ctx->props.size())
+                    return &(dummy_ = Value());
+                if (var.token == 0x00 && static_cast<std::size_t>(prop(f, var)->slot + index) >= f.locals.size())
+                    return &(dummy_ = Value());
                 return base + index;
             }
             case 0x10: {  // DynArrayElement: index, array
@@ -231,6 +236,8 @@ public:
             return Value();
         }
         struct Depth { ~Depth() { --call_depth; } } depth_guard;
+        if (!rt_.trace.empty() && rt_.log && rt_.trace.count(fn->name))
+            rt_.log("trace: " + fn->path + " on " + rt_.describe(Value::object(callee.self)));
         Value result = fn->return_value ? fn->return_value->default_value() : Value();
         if (fn->is(kFuncNative)) {
             const NativeFn* nf = rt_.native(*fn);
@@ -390,7 +397,7 @@ public:
     // ---- Expressions ----
 
     Value eval(Frame& f, const Expr& e, Object* ctx) {
-        if (e.native >= 0) return call_with_exprs(f, f.self, rt_.native_function(e.native), e.args, ctx);
+        if (e.native >= 0) return call_with_exprs(f, ctx ? ctx : f.self, rt_.native_function(e.native), e.args, f.self);
         switch (e.token) {
             case 0x00: case 0x01: case 0x02: case 0x2D: case 0x36: case 0x19: case 0x12:
                 return *ref(f, e, ctx);
@@ -458,8 +465,10 @@ public:
                 var.token = 0x01;
                 var.object = e.object;
                 Value* d = ref(f, var, ctx);
+                // A delegate set in default properties names its function but no
+                // object: it runs on the object that holds the delegate.
                 Object* target = d->o ? d->o : (ctx ? ctx : f.self);
-                NameId fname = d->o ? d->i : intern(pkg(f).name(e.name));
+                NameId fname = d->i ? d->i : intern(pkg(f).name(e.name));
                 Function* fn = rt_.find_function(target, fname);
                 return call_with_exprs(f, target, fn, e.args, f.self);
             }
@@ -501,12 +510,16 @@ public:
             }
             case 0x13: {  // MetaCast: class to subclass
                 Class* target = dynamic_cast<Class*>(rt_.field(pkg(f), e.object));
+                if (!target)  // an engine-only class such as Font
+                    if (Object* co = rt_.object_for(pkg(f), e.object)) target = co->as_class;
                 Value v = eval(f, e.args[0], ctx);
                 if (!v.o || !v.o->as_class || !target || !v.o->as_class->is_a(target)) v.o = nullptr;
                 return v;
             }
             case 0x2E: {  // DynamicCast
                 Class* target = dynamic_cast<Class*>(rt_.field(pkg(f), e.object));
+                if (!target)
+                    if (Object* co = rt_.object_for(pkg(f), e.object)) target = co->as_class;
                 Value v = eval(f, e.args[0], ctx);
                 if (!v.o || !target || !v.o->is_a(target)) v.o = nullptr;
                 v.type = ValueType::Object;
@@ -554,6 +567,9 @@ public:
         return v;
     }
 
+    // A struct member as a float; 0 when the value is not a struct (None, say).
+    static float elem(const Value& v, std::size_t i) { return i < v.elems.size() ? v.elems[i].as_float() : 0.0f; }
+
     Value cast(std::uint8_t type, const Value& v) {
         switch (type) {
             case 0x39: {  // RotatorToVector
@@ -585,7 +601,7 @@ public:
                 return Value::boolean(any);
             }
             case 0x50: {  // VectorToRotator
-                const float x = v.elems[0].as_float(), y = v.elems[1].as_float(), z = v.elems[2].as_float();
+                const float x = elem(v, 0), y = elem(v, 1), z = elem(v, 2);
                 const float k = 32768.0f / 3.14159265358979f;
                 return rotator(static_cast<std::int32_t>(std::atan2(z, std::sqrt(x * x + y * y)) * k),
                                static_cast<std::int32_t>(std::atan2(y, x) * k), 0);
@@ -595,10 +611,10 @@ public:
             case 0x55: return Value::string(float_text(v.as_float()));
             case 0x56: return Value::string(rt_.describe(v));
             case 0x57: return Value::string(v.type == ValueType::Name ? name_text(v.i) : "None");
-            case 0x58: return Value::string(float_text(v.elems[0].as_float()) + "," + float_text(v.elems[1].as_float()) + "," +
-                                            float_text(v.elems[2].as_float()));
-            case 0x59: return Value::string(std::to_string(v.elems[0].as_int()) + "," + std::to_string(v.elems[1].as_int()) + "," +
-                                            std::to_string(v.elems[2].as_int()));
+            case 0x58: return Value::string(float_text(elem(v, 0)) + "," + float_text(elem(v, 1)) + "," +
+                                            float_text(elem(v, 2)));
+            case 0x59: return Value::string(std::to_string(static_cast<std::int32_t>(elem(v, 0))) + "," + std::to_string(static_cast<std::int32_t>(elem(v, 1))) + "," +
+                                            std::to_string(static_cast<std::int32_t>(elem(v, 2))));
             case 0x5A: return Value::name(intern(v.s));
             default:
                 return v;

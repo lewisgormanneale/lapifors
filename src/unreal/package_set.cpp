@@ -1,5 +1,7 @@
 #include "unreal/package_set.h"
 
+#include <algorithm>
+
 #include "platform/paths.h"
 #include "platform/text.h"
 
@@ -26,7 +28,13 @@ const Package* PackageSet::get(const std::string& name) {
         for (auto it = fs::recursive_directory_iterator(root_, ec); it != fs::recursive_directory_iterator();
              it.increment(ec)) {
             if (ec) break;
-            if (it->is_regular_file(ec)) index_.emplace(to_lower(path_to_utf8(it->path().stem())), it->path());
+            // Only package files: System also holds HGame.int, Core.ini and the like.
+            static const char* kPackageExts[] = {".u", ".unr", ".utx", ".usx", ".ukx", ".uax", ".umx", ".uvx", ".upx"};
+            const std::string ext = to_lower(path_to_utf8(it->path().extension()));
+            if (!it->is_regular_file(ec) ||
+                std::find(std::begin(kPackageExts), std::end(kPackageExts), ext) == std::end(kPackageExts))
+                continue;
+            index_.emplace(to_lower(path_to_utf8(it->path().stem())), it->path());
         }
     }
     std::unique_ptr<Package> pkg;
