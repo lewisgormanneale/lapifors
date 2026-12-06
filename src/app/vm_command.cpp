@@ -36,7 +36,7 @@ int usage() {
                  "       lapifors vm <system folder> --call Package.Class.Function [ARG...]\n"
                  "       lapifors vm <system folder> --map MAP.unr [--seconds S] [--dump CLASS]\n"
                  "       lapifors vm <system folder> --boot MAP.unr [--seconds S] [--size WxH] [--mouse X,Y]\n"
-                 "                                     [--screenshot FILE] [--list]\n"
+                 "                                     [--click X,Y,SECONDS] [--screenshot FILE] [--list]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -223,6 +223,8 @@ int run_vm(std::span<char*> args) {
         std::string shot;
         bool list = false;
         std::vector<std::pair<float, float>> mouse;
+        struct Click { float x, y, t; };
+        std::vector<Click> clicks;
         for (std::size_t i = 3; i < args.size(); i += 2) {
             const std::string_view opt = args[i];
             if (opt == "--list") { list = true; --i; continue; }
@@ -233,6 +235,10 @@ int run_vm(std::span<char*> args) {
             else if (opt == "--mouse") {
                 float x = 0, y = 0;
                 if (std::sscanf(args[i + 1], "%f,%f", &x, &y) == 2) mouse.emplace_back(x, y);
+            } else if (opt == "--click") {
+                Click c{};
+                if (std::sscanf(args[i + 1], "%f,%f,%f", &c.x, &c.y, &c.t) == 3) clicks.push_back(c);
+                else return usage();
             } else return usage();
         }
         vm::register_engine_natives(rt);
@@ -250,7 +256,25 @@ int run_vm(std::span<char*> args) {
                         rt.describe(vm::Value::object(engine.player())).c_str());
             const float dt = 1.0f / 30;
             vm::DrawList frame;
+            std::size_t next_click = 0;
+            std::sort(clicks.begin(), clicks.end(), [](const Click& a, const Click& b) { return a.t < b.t; });
             for (float t = 0; t < seconds; t += dt) {
+                while (next_click < clicks.size() && clicks[next_click].t <= t) {
+                    const Click& c = clicks[next_click++];
+                    // The menus see the pointer arrive, then a left-button press and release.
+                    vm::DrawList scratch;
+                    engine.draw(w, h, scratch);  // lays out the menus at this size
+                    engine.mouse_move(c.x, c.y);
+                    vm::Object* under = engine.gui().control_under(c.x, c.y);
+                    std::printf("click:     %.0f,%.0f at %.2f s on %s\n", c.x, c.y, t, rt.describe(vm::Value::object(under)).c_str());
+                    if (under)
+                        for (const vm::Property* p : under->cls->properties)
+                            if (p->kind == vm::PropKind::Delegate && under->props[static_cast<std::size_t>(p->slot)].i)
+                                std::printf("           %s = %s\n", vm::name_text(p->name).c_str(),
+                                            rt.describe(under->props[static_cast<std::size_t>(p->slot)]).c_str());
+                    engine.key_event(0x01, 1);
+                    engine.key_event(0x01, 3);
+                }
                 engine.tick(dt);
                 if (engine.quit_requested()) break;
             }

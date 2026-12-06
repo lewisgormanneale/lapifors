@@ -25,7 +25,8 @@ struct World {
     bool begun_play = false;       // spawning runs begin-play events only after this
 
     // Loads a map's actors from its package and starts play (BeginPlay events).
-    bool load_map(const std::filesystem::path& map, std::string& error);
+    // `options` is the URL's options ("?Name=Harry?GameState=..."), for InitGame.
+    bool load_map(const std::filesystem::path& map, std::string& error, const std::string& options = "");
     // Advances time: timers, Tick events and state code.
     void tick(float dt);
 

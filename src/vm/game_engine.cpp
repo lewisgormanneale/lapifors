@@ -89,12 +89,15 @@ GameEngine::~GameEngine() {
     rt_.gui = nullptr;
 }
 
-bool GameEngine::start(const std::filesystem::path& map, std::string& error) {
+bool GameEngine::start(const std::filesystem::path& map, std::string& error, const std::string& options) {
     maps_dir_ = map.parent_path();
+    // The old level goes first: its movies, then its actors.
+    movies_.clear();
+    world_.reset();
     world_ = std::make_unique<World>(rt_);
-    if (!world_->load_map(map, error)) return false;
+    if (!world_->load_map(map, error, options)) return false;
     if (!viewport_) create_viewport();
-    if (!login(error)) return false;
+    if (!login(error, options)) return false;
     if (gui_.controller) rt_.call(gui_.controller, "NotifyLevelChange", {});
     if (console_) rt_.call(console_, "NotifyLevelChange", {});
     return true;
@@ -123,7 +126,7 @@ void GameEngine::create_viewport() {
     }
 }
 
-bool GameEngine::login(std::string& error) {
+bool GameEngine::login(std::string& error, const std::string& options) {
     Object* game = world_->game;
     if (!game) {
         error = "the map has no game";
@@ -134,7 +137,7 @@ bool GameEngine::login(std::string& error) {
         error = "the game has no Login";
         return false;
     }
-    player_ = rt_.call(game, fn, {Value::string(""), Value::string("?Name=Player"), Value::string("")}).o;
+    player_ = rt_.call(game, fn, {Value::string(""), Value::string("?Name=Player" + options), Value::string("")}).o;
     if (!player_) {
         error = "login failed: no player controller";
         return false;
@@ -159,7 +162,9 @@ void GameEngine::travel(const std::string& url) {
         return;
     }
     std::string error;
-    if (!start(path, error) && rt_.log) rt_.log("travel to " + map + ": " + error);
+    const auto q = url.find('?');
+    if (!start(path, error, q == std::string::npos ? std::string() : url.substr(q)) && rt_.log)
+        rt_.log("travel to " + map + ": " + error);
 }
 
 void GameEngine::tick(float dt) {
@@ -169,6 +174,19 @@ void GameEngine::tick(float dt) {
         travel(url);
     }
     if (world_) world_->tick(dt);
+    // A server travel the game asked for (LevelInfo.NextURL) happens once its
+    // countdown runs out.
+    if (world_ && world_->level && pending_travel_.empty()) {
+        Value& next = rt_.prop(world_->level, "NextURL");
+        if (next.type == ValueType::String && !next.s.empty()) {
+            Value& countdown = rt_.prop(world_->level, "NextSwitchCountdown");
+            countdown = Value::flt(countdown.as_float() - dt);
+            if (countdown.as_float() <= 0) {
+                pending_travel_ = next.s;
+                next = Value::string("");
+            }
+        }
+    }
     if (master_) {
         rt_.call(master_, "Process_Tick", {rt_.prop(master_, "GlobalInteractions"), Value::flt(dt)});
         if (viewport_) rt_.call(master_, "Process_Tick", {rt_.prop(viewport_, "LocalInteractions"), Value::flt(dt)});

@@ -735,7 +735,8 @@ std::string Runtime::describe(const Value& v) const {
             if (!v.o) return "None";
             if (v.o->as_class) return "Class'" + v.o->as_class->path + "'";
             return (v.o->cls ? name_text(v.o->cls->name) : std::string("Object")) + "'" + name_text(v.o->name) + "'";
-        case ValueType::Delegate: return "delegate " + name_text(v.i);
+        case ValueType::Delegate:
+            return "delegate " + (v.o ? describe(Value::object(v.o)) + "." : std::string()) + name_text(v.i);
         case ValueType::Struct: case ValueType::Array: {
             std::string s = v.type == ValueType::Struct ? "(" : "[";
             for (std::size_t i = 0; i < v.elems.size(); ++i) s += (i ? "," : "") + describe(v.elems[i]);

@@ -333,6 +333,8 @@ void register_core_natives(Runtime& rt) {
     N(GetLanguage) { UNUSED; r = Value::string(rt.language); });
     N(GetIniEntry) { UNUSED; r = Value::string(rt.localize(a[0]->s, a[1]->s, a[2]->s)); });
     N(NeedSAPFont) { UNUSED; r = Value::boolean(false); });
+    // Saved games come with Lapifors' own save files; until then there are none.
+    N(KWDeleteSaveGame) { UNUSED; });
     // Saving settings comes with Lapifors' own settings file; until then changes
     // last for the session.
     N(SaveConfig) { UNUSED; });

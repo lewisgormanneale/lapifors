@@ -145,6 +145,10 @@ opens the main menu, which `--screenshot` saves as a PNG drawn on the CPU.
 ./build/lapifors vm path/to/system --boot path/to/maps/HP_Preamble.unr --seconds 20 --screenshot menu.png
 ```
 
+`--click X,Y,SECONDS` clicks the menus at a moment of the run, so
+`--click 150,268,14 --click 134,160,16 --seconds 30` starts a new game and travels
+to the first level.
+
 `LAPIFORS_TRACE=PostLogin,TriggerEvent` logs every call of the named script
 functions.
 

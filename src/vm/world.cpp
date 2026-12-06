@@ -31,7 +31,7 @@ void World::begin_play(Object* a) {
     }
 }
 
-bool World::load_map(const std::filesystem::path& map, std::string& error) {
+bool World::load_map(const std::filesystem::path& map, std::string& error, const std::string& options) {
     const unreal::Package* pkg = rt.packages().open(map, error);
     if (!pkg) return false;
     auto lvl = unreal::read_level(*pkg, error);
@@ -89,7 +89,7 @@ bool World::load_map(const std::filesystem::path& map, std::string& error) {
     if (game_class) {
         game = spawn(game_class, nullptr, 0, nullptr, nullptr, nullptr);
         if (level) prop(level, "Game") = Value::object(game);
-        if (game) rt.call(game, "InitGame", {Value::string(""), Value::string("")});
+        if (game) rt.call(game, "InitGame", {Value::string(options), Value::string("")});
     }
     for (std::size_t i = 0; i < actors.size(); ++i) {
         Object* a = actors[i];

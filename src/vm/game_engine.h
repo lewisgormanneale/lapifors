@@ -30,7 +30,7 @@ public:
     GameEngine& operator=(const GameEngine&) = delete;
 
     // Loads a map (a path to a .unr file) and logs the player in.
-    bool start(const std::filesystem::path& map, std::string& error);
+    bool start(const std::filesystem::path& map, std::string& error, const std::string& options = "");
     void tick(float dt);
     // Draws the frame's 2D layer (HUD, console, menus) into `out`.
     void draw(int width, int height, DrawList& out);
@@ -52,7 +52,7 @@ public:
 
 private:
     void create_viewport();
-    bool login(std::string& error);
+    bool login(std::string& error, const std::string& options);
     void travel(const std::string& url);
 
     Runtime& rt_;

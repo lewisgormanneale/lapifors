@@ -357,6 +357,15 @@ Object* GuiSystem::control_at(Object* c, float x, float y) {
     }
     if (page_class_ && c->is_a(page_class_)) return nullptr;
     if (!P(c, "bAcceptsInput").as_bool() || P(c, "MenuState").i == kDisabled) return nullptr;
+    // Decorations (a button used only as a frame: nothing but its own default
+    // handlers is listening) let the pointer through to the control under them.
+    bool handles = false;
+    for (const char* d : {"OnClick", "OnDblClick", "OnRightClick", "OnMousePressed", "OnMouseRelease", "OnWatch",
+                          "OnKeyEvent", "OnChange", "OnActivate"}) {
+        const Value& v = P(c, (std::string("__") + d + "__Delegate").c_str());
+        if (v.type == ValueType::Delegate && v.i && v.o && v.o != c) handles = true;
+    }
+    if (!handles && !(multi_class_ && c->is_a(multi_class_))) return nullptr;
     const float l = actual_left(c), t = actual_top(c);
     if (x >= l && y >= t && x <= l + actual_width(c) && y <= t + actual_height(c)) return c;
     return nullptr;
@@ -384,13 +393,8 @@ void GuiSystem::mouse_move(float x, float y) {
 bool GuiSystem::key_event(int key, int action, float delta) {
     if (!active()) return false;
     Object* page = active_page();
-    // Scripts first: the page's own key handling.
-    Value k = Value::byte(static_cast<std::uint8_t>(key)), a = Value::byte(static_cast<std::uint8_t>(action));
-    if (has_delegate(page, "OnKeyEvent") && call_bool_delegate(page, "OnKeyEvent", {k, a, Value::flt(delta)})) return true;
+    // The left button goes to the control under the pointer, as the engine did.
     Object* focused = P(controller, "FocusedControl").o;
-    if (focused && focused != page && has_delegate(focused, "OnKeyEvent") &&
-        call_bool_delegate(focused, "OnKeyEvent", {k, a, Value::flt(delta)}))
-        return true;
     if (key == kKeyLeftMouse) {
         Object* hit = control_at(page, P(controller, "MouseX").f, P(controller, "MouseY").f);
         if (action == kActionPress) {
@@ -417,6 +421,12 @@ bool GuiSystem::key_event(int key, int action, float delta) {
         }
         return true;
     }
+    // Other keys: the page's own handling, then the focused control's.
+    Value k = Value::byte(static_cast<std::uint8_t>(key)), a = Value::byte(static_cast<std::uint8_t>(action));
+    if (has_delegate(page, "OnKeyEvent") && call_bool_delegate(page, "OnKeyEvent", {k, a, Value::flt(delta)})) return true;
+    if (focused && focused != page && has_delegate(focused, "OnKeyEvent") &&
+        call_bool_delegate(focused, "OnKeyEvent", {k, a, Value::flt(delta)}))
+        return true;
     if (action != kActionPress) return action == kActionRelease;
     switch (key) {
         case kKeyEnter:

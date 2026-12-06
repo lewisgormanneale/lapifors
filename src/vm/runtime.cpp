@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <functional>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -570,6 +572,38 @@ struct Runtime::Impl {
         return o;
     }
 
+    // Objects a class's default properties define inline (a menu page's
+    // buttons, say) belong to each object made from the class: the new object
+    // gets its own copies, its references point at them, and their delegates
+    // that name the class's functions are bound to the new object.
+    Class* actor_class = nullptr;
+    bool looked_for_actor = false;
+    void instance_subobjects(Object* o, bool copy_templates) {
+        std::map<Object*, Object*> copies;
+        auto is_template = [&](const Object* t) {
+            return copy_templates && t && t != o && t->outer && t->outer->as_class && o->cls->is_a(t->outer->as_class);
+        };
+        std::function<Object*(Object*)> copy;
+        std::function<void(Value&)> fix = [&](Value& v) {
+            if (v.type == ValueType::Object && is_template(v.o)) v.o = copy(v.o);
+            if (v.type == ValueType::Delegate && v.i && (!v.o || (v.o->as_class && o->cls->is_a(v.o->as_class)))) {
+                // A default delegate names a function of the class (stored
+                // as bound to the class): bind it to the new object.
+                if (o->cls->find_function(static_cast<NameId>(v.i))) v.o = o;
+            }
+            for (Value& e : v.elems) fix(e);
+        };
+        copy = [&](Object* t) -> Object* {
+            if (auto it = copies.find(t); it != copies.end()) return it->second;
+            Object* c = new_object(t->cls, o, t->name, false);
+            c->props = t->props;
+            copies[t] = c;
+            for (Value& v : c->props) fix(v);
+            return c;
+        };
+        for (Value& v : o->props) fix(v);
+    }
+
     // An object referenced from script: a class, or an asset loaded lazily.
     // Classes that exist only inside the engine (Core.Class, Core.Function, ...).
     std::map<NameId, std::unique_ptr<Class>> intrinsics;
@@ -781,7 +815,15 @@ const Enum* Runtime::enum_for(const Object* o) const {
 
 Class* Runtime::intrinsic_class(std::string_view name) { return impl_->intrinsic_class(intern(name))->as_class; }
 
-Object* Runtime::new_object(Class* cls, Object* outer, NameId name) { return impl_->new_object(cls, outer, name); }
+Object* Runtime::new_object(Class* cls, Object* outer, NameId name) {
+    Object* o = impl_->new_object(cls, outer, name);
+    if (!impl_->looked_for_actor) {
+        impl_->looked_for_actor = true;
+        impl_->actor_class = find_class("Engine", "Actor");
+    }
+    if (cls) impl_->instance_subobjects(o, !(impl_->actor_class && cls->is_a(impl_->actor_class)));
+    return o;
+}
 
 Struct* Runtime::field(const unreal::Package& pkg, unreal::ObjectRef ref) { return impl_->field(pkg, ref); }
 
