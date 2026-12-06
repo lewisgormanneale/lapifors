@@ -39,6 +39,7 @@ int usage() {
                  "       lapifors vm <system folder> --boot MAP.unr [--seconds S] [--size WxH] [--mouse X,Y]\n"
                  "                                     [--click X,Y,SECONDS] [--key CODE,FROM,TO] [--screenshot FILE] [--list]\n"
                  "                                     [--dump CLASS] [--debug-console]\n"
+                 "                                     [--skip-cutscenes]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -231,11 +232,12 @@ int run_vm(std::span<char*> args) {
         // A key held from t0 to t1 (Unreal key code, e.g. 87 for W).
         struct Hold { int key; float t0, t1; bool down = false, done = false; };
         std::vector<Hold> holds;
-        bool debug_console = false;
+        bool debug_console = false, skip_cutscenes = false;
         for (std::size_t i = 3; i < args.size(); i += 2) {
             const std::string_view opt = args[i];
             if (opt == "--list") { list = true; --i; continue; }
             if (opt == "--debug-console") { debug_console = true; --i; continue; }
+            if (opt == "--skip-cutscenes") { skip_cutscenes = true; --i; continue; }
             if (i + 1 >= args.size()) return usage();
             if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
             else if (opt == "--screenshot") shot = args[i + 1];
@@ -261,6 +263,7 @@ int run_vm(std::span<char*> args) {
         try {
             vm::GameEngine engine(rt);
             if (debug_console) engine.enable_debug_console();
+            if (skip_cutscenes) engine.allow_any_cutscene_skip();
             std::string error;
             if (!engine.start(path_from_utf8(args[2]), error)) {
                 std::fprintf(stderr, "lapifors vm: %s\n", error.c_str());

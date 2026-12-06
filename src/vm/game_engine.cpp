@@ -499,6 +499,10 @@ void GameEngine::apply_held_axes() {
 void GameEngine::exec_player_command(std::string_view command) {
     auto [verb, rest] = split_word(command);
     if (verb.empty()) return;
+    if (skip_any_cutscene_ && iequals(verb, "BypassCutscene") && world_)
+        if (Class* cut = rt_.find_class("KWGame.KWCutScene"))
+            for (Object* a : world_->actors)
+                if (a && a->is_a(cut)) rt_.prop(a, "bNoBypass") = Value::boolean(false);
     Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
     for (Object* o : {controller, controller ? rt_.prop(controller, "PlayerInput").o : nullptr,
                       controller ? rt_.prop(controller, "Pawn").o : nullptr,
