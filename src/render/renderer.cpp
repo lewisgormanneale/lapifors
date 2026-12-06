@@ -34,6 +34,8 @@ struct Renderer::Impl {
         Uint32 index_count = 0;
     };
     std::vector<Mesh> meshes;
+    std::array<float, 3> eye{};
+    Renderer::Fog fog;
     struct Draw {
         MeshId mesh;
         TextureId texture;
@@ -95,7 +97,7 @@ struct Renderer::Impl {
 
     SDL_GPUShader* shader(bool vertex) {
         return vertex ? shader(true, shaders::world_vert_msl, shaders::world_vert_spirv, sizeof shaders::world_vert_spirv, 1, 0)
-                      : shader(false, shaders::world_frag_msl, shaders::world_frag_spirv, sizeof shaders::world_frag_spirv, 0, 1);
+                      : shader(false, shaders::world_frag_msl, shaders::world_frag_spirv, sizeof shaders::world_frag_spirv, 1, 1);
     }
 
     SDL_GPUShader* shader(bool vertex, const char* msl_src, const std::uint8_t* spirv, std::size_t spirv_size,
@@ -438,6 +440,11 @@ MeshId Renderer::add_mesh(std::span<const Vertex> vertices, std::span<const std:
 
 void Renderer::draw(MeshId mesh, TextureId texture, const Mat4& model) { impl_->queue.push_back({mesh, texture, model}); }
 
+void Renderer::set_fog(const std::array<float, 3>& eye, const Fog& fog) {
+    impl_->eye = eye;
+    impl_->fog = fog;
+}
+
 void Renderer::set_2d_size(float width, float height) {
     impl_->ui_width = std::max(1.0f, width);
     impl_->ui_height = std::max(1.0f, height);
@@ -511,12 +518,16 @@ bool Renderer::render_frame(const Mat4& view_projection, const std::array<float,
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &colour, 1, &depth);
     SDL_BindGPUGraphicsPipeline(pass, d.pipeline);
+    const float fog[8] = {d.fog.colour[0], d.fog.colour[1], d.fog.colour[2], 1,
+                          d.fog.start,     d.fog.end,       d.fog.enabled ? 1.0f : 0.0f, 0};
+    SDL_PushGPUFragmentUniformData(cmd, 0, fog, sizeof fog);
     for (const auto& draw : d.queue) {
         if (draw.mesh >= d.meshes.size()) continue;
         const auto& m = d.meshes[draw.mesh];
         struct {
             Mat4 view_projection, model;
-        } uniforms{view_projection, draw.model};
+            float eye[4];
+        } uniforms{view_projection, draw.model, {d.eye[0], d.eye[1], d.eye[2], 1}};
         SDL_PushGPUVertexUniformData(cmd, 0, &uniforms, sizeof uniforms);
         SDL_GPUBufferBinding vb{m.vertices, 0};
         SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);

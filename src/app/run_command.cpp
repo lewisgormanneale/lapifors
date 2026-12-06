@@ -245,6 +245,7 @@ public:
         const auto v = engine.view();
         if (!scene_ || !v.valid) return render::Mat4{};
         queue_scene(r_, *scene_, uploaded_);
+        set_scene_fog(r_, *scene_, v.location);
         const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
         // Unreal's field of view is horizontal.
         const float fov_y = 2.0f * std::atan(std::tan(v.fov * 3.14159265f / 360.0f) / aspect);

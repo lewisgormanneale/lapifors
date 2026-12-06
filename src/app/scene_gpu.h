@@ -22,6 +22,18 @@ inline UploadedScene upload_scene(render::Renderer& r, const scene::Scene& s) {
     return u;
 }
 
+// Fog as the zone the eye is in has it.
+inline void set_scene_fog(render::Renderer& r, const scene::Scene& s, const std::array<float, 3>& eye) {
+    render::Renderer::Fog fog;
+    if (const scene::ZoneFog* z = scene::fog_at(s, eye)) {
+        fog.enabled = true;
+        fog.colour = z->colour;
+        fog.start = z->start;
+        fog.end = z->end;
+    }
+    r.set_fog(eye, fog);
+}
+
 inline void queue_scene(render::Renderer& r, const scene::Scene& s, const UploadedScene& u) {
     // Opaque first, then everything with holes or transparency.
     for (int pass = 0; pass < 2; ++pass) {

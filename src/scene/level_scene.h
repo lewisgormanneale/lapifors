@@ -44,6 +44,20 @@ struct SceneStats {
     std::size_t skipped_actors = 0;
 };
 
+// A zone's distance fog (ZoneInfo.bDistanceFog and friends).
+struct ZoneFog {
+    bool enabled = false;
+    std::array<float, 3> colour{};  // 0..1
+    float start = 3000, end = 8000;
+};
+
+// What finding a point's zone needs from a BSP node.
+struct ZoneNode {
+    std::array<float, 4> plane{};  // dot(normal, p) = w
+    std::int32_t front = -1, back = -1;
+    std::array<std::uint8_t, 2> zone{};  // back, front
+};
+
 struct Scene {
     std::vector<SceneTexture> textures;
     std::vector<SceneMesh> meshes;
@@ -51,9 +65,17 @@ struct Scene {
     std::array<float, 6> bounds{};  // min xyz, max xyz of the BSP
     std::array<float, 3> start{};   // a player start, or the middle of the level
     float start_yaw = 0;            // radians
+    std::vector<ZoneNode> zone_tree;  // the BSP's nodes
+    std::vector<ZoneFog> zone_fog;    // by zone number
     SceneStats stats;
     std::vector<std::string> warnings;  // first few problems, for diagnostics
 };
+
+// The zone a point is in (0 when the BSP has none), as Unreal's PointRegion
+// finds it.
+int zone_at(const Scene& scene, const std::array<float, 3>& point);
+// The fog where a point is, or nullptr when that zone has none.
+const ZoneFog* fog_at(const Scene& scene, const std::array<float, 3>& point);
 
 // Loads the map at `path`. Packages it uses are looked up in the game data
 // folder that holds it.

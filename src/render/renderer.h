@@ -44,6 +44,14 @@ public:
     // layer is `width` x `height` units stretched over the whole frame.
     void set_2d_size(float width, float height);
     void draw_2d(std::span<const Vertex2D> triangles, TextureId texture, Blend blend);
+    // Linear distance fog for the world (Unreal zones' DistanceFog), measured
+    // from `eye`; off until set.
+    struct Fog {
+        bool enabled = false;
+        std::array<float, 3> colour{};  // 0..1
+        float start = 0, end = 0;
+    };
+    void set_fog(const std::array<float, 3>& eye, const Fog& fog);
     // Draws everything queued and presents it (or keeps it, offscreen).
     bool render_frame(const Mat4& view_projection, const std::array<float, 4>& clear_colour, std::string& error);
     // Offscreen only: the last frame as RGBA8 rows, top row first.

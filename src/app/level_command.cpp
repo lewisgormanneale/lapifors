@@ -156,6 +156,17 @@ int print_scene(const fs::path& path) {
     std::printf("meshes:    %zu static mesh actors, %zu triangles drawn\n", s->stats.static_mesh_actors,
                 s->stats.static_mesh_triangles);
     std::printf("terrain:   %zu (%zu triangles over all layers)\n", s->stats.terrains, s->stats.terrain_triangles);
+    for (const auto& m : s->meshes)
+        if (m.name.find(" layer ") != std::string::npos)
+        {
+            // How much of the terrain the layer covers: its mean vertex weight.
+            double weight = 0;
+            for (const auto& v : m.vertices) weight += v.colour[3];
+            if (!m.vertices.empty()) weight /= 255.0 * static_cast<double>(m.vertices.size());
+            std::printf("           %s: %s (covers %.0f%%)\n", m.name.c_str(),
+                        m.texture >= 0 ? s->textures[static_cast<std::size_t>(m.texture)].name.c_str() : "(no texture)",
+                        weight * 100);
+        }
     std::printf("textures:  %zu (%.1f megatexels)\n", s->textures.size(), static_cast<double>(texels) / 1e6);
     std::printf("draws:     %zu of %zu meshes\n", s->draws.size(), s->meshes.size());
     std::printf("start:     (%.0f, %.0f, %.0f) facing %.0f degrees\n", s->start[0], s->start[1], s->start[2],
