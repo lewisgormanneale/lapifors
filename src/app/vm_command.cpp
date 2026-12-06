@@ -38,7 +38,7 @@ int usage() {
                  "       lapifors vm <system folder> --call Package.Class.Function [ARG...]\n"
                  "       lapifors vm <system folder> --map MAP.unr [--seconds S] [--dump CLASS]\n"
                  "       lapifors vm <system folder> --boot MAP.unr [--seconds S] [--size WxH] [--mouse X,Y]\n"
-                 "                                     [--click X,Y,SECONDS] [--screenshot FILE] [--list]\n"
+                 "                                     [--click X,Y,SECONDS] [--key CODE,FROM,TO] [--screenshot FILE] [--list]\n"
                  "                                     [--dump CLASS]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
@@ -228,6 +228,9 @@ int run_vm(std::span<char*> args) {
         std::vector<std::pair<float, float>> mouse;
         struct Click { float x, y, t; };
         std::vector<Click> clicks;
+        // A key held from t0 to t1 (Unreal key code, e.g. 87 for W).
+        struct Hold { int key; float t0, t1; bool down = false, done = false; };
+        std::vector<Hold> holds;
         bool actors = false;
         for (std::size_t i = 3; i < args.size(); i += 2) {
             const std::string_view opt = args[i];
@@ -241,6 +244,10 @@ int run_vm(std::span<char*> args) {
             else if (opt == "--mouse") {
                 float x = 0, y = 0;
                 if (std::sscanf(args[i + 1], "%f,%f", &x, &y) == 2) mouse.emplace_back(x, y);
+            } else if (opt == "--key") {
+                Hold k{};
+                if (std::sscanf(args[i + 1], "%d,%f,%f", &k.key, &k.t0, &k.t1) == 3) holds.push_back(k);
+                else return usage();
             } else if (opt == "--click") {
                 Click c{};
                 if (std::sscanf(args[i + 1], "%f,%f,%f", &c.x, &c.y, &c.t) == 3) clicks.push_back(c);
@@ -280,6 +287,17 @@ int run_vm(std::span<char*> args) {
                                             rt.describe(under->props[static_cast<std::size_t>(p->slot)]).c_str());
                     engine.key_event(0x01, 1);
                     engine.key_event(0x01, 3);
+                }
+                for (auto& k : holds) {
+                    if (!k.down && !k.done && t >= k.t0) {
+                        engine.key_event(k.key, 1);
+                        k.down = true;
+                    }
+                    if (k.down && t >= k.t1) {
+                        engine.key_event(k.key, 3);
+                        k.down = false;
+                        k.done = true;
+                    }
                 }
                 engine.tick(dt);
                 if (engine.quit_requested()) break;

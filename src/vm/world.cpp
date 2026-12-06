@@ -146,6 +146,7 @@ bool World::destroy(Object* a) {
     rt.call(a, "Destroyed", {});
     prop(a, "bDeleteMe") = Value::boolean(true);
     anims.erase(a);
+    std::erase_if(channel_anims, [a](const auto& e) { return e.first.first == a; });
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
     actors.erase(std::remove(actors.begin(), actors.end(), a), actors.end());
@@ -174,12 +175,31 @@ const std::map<std::string, std::pair<float, float>>& World::sequences(Object* m
     return it->second;
 }
 
-bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop) {
+World::Anim* World::anim(Object* actor, int channel) {
+    if (channel == 0) {
+        auto it = anims.find(actor);
+        return it == anims.end() ? nullptr : &it->second;
+    }
+    auto it = channel_anims.find({actor, channel});
+    return it == channel_anims.end() ? nullptr : &it->second;
+}
+
+bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel) {
     const auto& seqs = sequences(prop(actor, "Mesh").o);
     auto it = seqs.find(to_lower(name_text(sequence)));
-    if (it == seqs.end()) return false;
+    Anim& a = channel == 0 ? anims[actor] : channel_anims[{actor, channel}];
+    if (it == seqs.end()) {
+        // A sequence Lapifors cannot find (it may live in an animation set
+        // linked at run time) plays as if it took no time, so scripts that
+        // wait for its end go on.
+        a.sequence = sequence;
+        a.frame = 0;
+        a.rate = 1e6f;
+        a.looping = false;
+        a.playing = !loop;
+        return true;
+    }
     const auto [frames, fps] = it->second;
-    Anim& a = anims[actor];
     if (loop && a.playing && a.looping && a.sequence == sequence) {
         // LoopAnim on the running loop only changes its speed.
     } else {
@@ -192,28 +212,36 @@ bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop
     return true;
 }
 
-float World::anim_time_left(Object* actor) const {
-    auto it = anims.find(actor);
-    if (it == anims.end() || !it->second.playing || it->second.looping || it->second.rate <= 0) return 0;
-    return (1 - it->second.frame) / it->second.rate;
+float World::anim_time_left(Object* actor, int channel) const {
+    const Anim* a = nullptr;
+    if (channel == 0) {
+        if (auto it = anims.find(actor); it != anims.end()) a = &it->second;
+    } else if (auto it = channel_anims.find({actor, channel}); it != channel_anims.end()) {
+        a = &it->second;
+    }
+    if (!a || !a->playing || a->looping || a->rate <= 0) return 0;
+    return (1 - a->frame) / a->rate;
 }
 
 void World::tick_anims(float dt) {
-    std::vector<Object*> ended;
-    for (auto& [actor, a] : anims) {
-        if (!a.playing) continue;
+    std::vector<std::pair<Object*, int>> ended;
+    const auto advance = [&](Object* actor, int channel, Anim& a) {
+        if (!a.playing) return;
         a.frame += a.rate * dt;
-        if (a.frame < 1) continue;
+        if (a.frame < 1) return;
         if (a.looping) {
             a.frame -= std::floor(a.frame);
         } else {
             a.frame = 1;
             a.playing = false;
-            ended.push_back(actor);
+            ended.emplace_back(actor, channel);
         }
-    }
-    for (Object* actor : ended)
-        if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "AnimEnd", {Value::integer(0)});
+    };
+    for (auto& [actor, a] : anims) advance(actor, 0, a);
+    for (auto& [key, a] : channel_anims) advance(key.first, key.second, a);
+    // AnimEnd names the channel that finished.
+    for (const auto& [actor, channel] : ended)
+        if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "AnimEnd", {Value::integer(channel)});
 }
 
 namespace {
@@ -537,12 +565,14 @@ void register_engine_natives(Runtime& rt) {
     A(PlayAnim) {
         USE;
         const float rate = (f.omitted & 2) ? 1.0f : a[1]->as_float();
-        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, false));
+        const int channel = (f.omitted & 8) ? 0 : a[3]->as_int();
+        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, false, channel));
     });
     A(LoopAnim) {
         USE;
         const float rate = (f.omitted & 2) ? 1.0f : a[1]->as_float();
-        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, true));
+        const int channel = (f.omitted & 8) ? 0 : a[3]->as_int();
+        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, true, channel));
     });
     A(GetAnimSequence) {
         USE;
@@ -555,7 +585,8 @@ void register_engine_natives(Runtime& rt) {
     A(FinishAnim) {
         USE;
         if (rt.world) {
-            const float left = W(rt).anim_time_left(self);
+            const int channel = (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int();
+            const float left = W(rt).anim_time_left(self, channel);
             if (left > 0) self->sleep_until = rt.time + left;
         }
     });
@@ -563,8 +594,9 @@ void register_engine_natives(Runtime& rt) {
     A(IsAnimating) {
         USE;
         if (!rt.world) return;
-        auto it = W(rt).anims.find(self);
-        r = Value::boolean(it != W(rt).anims.end() && it->second.playing);
+        const int channel = (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int();
+        const World::Anim* an = W(rt).anim(self, channel);
+        r = Value::boolean(an && an->playing);
     });
     A(HasAnim) {
         USE;
@@ -574,7 +606,9 @@ void register_engine_natives(Runtime& rt) {
     });
     A(StopAnimating) {
         USE;
-        if (rt.world) W(rt).anims.erase(self);
+        if (!rt.world) return;
+        W(rt).anims.erase(self);
+        std::erase_if(W(rt).channel_anims, [self](const auto& e) { return e.first.first == self; });
     });
     A(AnimBlendParams) { USE; });
     A(AnimBlendToAlpha) { USE; });
@@ -584,11 +618,11 @@ void register_engine_natives(Runtime& rt) {
         *a[2] = Value::flt(0);
         *a[3] = Value::flt(0);
         if (!rt.world) return;
-        auto it = W(rt).anims.find(self);
-        if (it == W(rt).anims.end()) return;
-        *a[1] = Value::name(it->second.sequence);
-        *a[2] = Value::flt(it->second.frame);
-        *a[3] = Value::flt(it->second.playing ? it->second.rate : 0);
+        const World::Anim* an = W(rt).anim(self, a[0]->as_int());
+        if (!an) return;
+        *a[1] = Value::name(an->sequence);
+        *a[2] = Value::flt(an->frame);
+        *a[3] = Value::flt(an->playing ? an->rate : 0);
     });
     A(AnimIsInGroup) { USE; r = Value::boolean(false); });
     A(EnableChannelNotify) { USE; });
