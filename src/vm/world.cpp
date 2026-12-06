@@ -840,7 +840,7 @@ void register_engine_natives(Runtime& rt) {
     });
     A(SetBoneRotation) { USE; });
     A(DetachFromBone) { USE; r = Value::boolean(true); });
-    // Sound effects and dialogue: played whole, without position (music comes later).
+    // Sound effects and dialogue: played whole, without position.
     A(PlaySound) {
         USE;
         if (rt.play_sound && a[0]->o) rt.play_sound(a[0]->o, (f.omitted & 4) ? 1.0f : std::clamp(a[2]->as_float(), 0.0f, 1.0f));
@@ -850,9 +850,23 @@ void register_engine_natives(Runtime& rt) {
         if (rt.play_sound && a[0]->o) rt.play_sound(a[0]->o, (f.omitted & 4) ? 1.0f : std::clamp(a[2]->as_float(), 0.0f, 1.0f));
     });
     A(StopSound) { USE; });
-    A(PlayMusic) { USE; r = Value::integer(0); });
-    A(StopMusic) { USE; });
-    A(StopAllMusic) { USE; });
+    // PlayMusic(Song, FadeInTime, optional bLoop, optional bStab). Without
+    // bLoop the song loops (level music is started that way); a stab plays
+    // over the current song instead of replacing it.
+    A(PlayMusic) {
+        USE;
+        const bool loop = (f.omitted & 4) ? true : a[2]->as_bool();
+        const bool stab = (f.omitted & 8) ? false : a[3]->as_bool();
+        r = Value::integer(rt.play_music ? rt.play_music(a[0]->s, std::max(0.0f, a[1]->as_float()), loop, stab) : 0);
+    });
+    A(StopMusic) {
+        USE;
+        if (rt.stop_music) rt.stop_music(a[0]->as_int(), std::max(0.0f, a[1]->as_float()));
+    });
+    A(StopAllMusic) {
+        USE;
+        if (rt.stop_all_music) rt.stop_all_music(std::max(0.0f, a[0]->as_float()));
+    });
     A(GetSoundDuration) {
         USE;
         const float d = rt.sound_duration && a[0]->o ? rt.sound_duration(a[0]->o) : 0.0f;
