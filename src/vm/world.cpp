@@ -45,6 +45,7 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
     auto lvl = unreal::read_level(*pkg, error);
     if (!lvl) return false;
     map_name = pkg->name_of_package();
+    rt.level_package = map_name;
     {
         std::string merr;
         model = unreal::read_model(*pkg, lvl->model, merr);
