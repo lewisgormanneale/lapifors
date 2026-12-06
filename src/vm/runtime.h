@@ -219,6 +219,11 @@ public:
     // play one at a volume, and how long one lasts in seconds (0: unknown).
     std::function<void(Object* sound, float volume)> play_sound;
     std::function<float(Object* sound)> sound_duration;
+    // Music (the game's Music folder, by song name): start one, giving a
+    // handle (0: none), and stop one or all, each fading over seconds.
+    std::function<int(const std::string& song, float fade_in, bool loop, bool stab)> play_music;
+    std::function<void(int handle, float fade_out)> stop_music;
+    std::function<void(float fade_out)> stop_all_music;
     std::string level_package;      // its map package's name, for actors' path names
     // An object as string(Object) gives it: its path, "Package.Name" (a
     // class: "Package.Class"; an actor: "MapName.ActorName").

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <sstream>
 
 #include "platform/paths.h"
@@ -40,6 +42,13 @@ GameEngine::GameEngine(Runtime& rt) : rt_(rt), canvas_(rt), gui_(rt, canvas_) {
     rt.sound_duration = [this](Object* sound) {
         const media::AudioClip* clip = sound_clip(sound);
         return clip ? static_cast<float>(clip->seconds()) : 0.0f;
+    };
+    rt.play_music = [this](const std::string& song, float fade_in, bool loop, bool stab) {
+        return play_music(song, fade_in, loop, stab);
+    };
+    rt.stop_music = [this](int handle, float fade_out) { stop_music(handle, fade_out); };
+    rt.stop_all_music = [this](float fade_out) {
+        while (!music_playing_.empty()) stop_music(music_playing_.begin()->first, fade_out);
     };
     // Movies are Bink files in the game's Movies folder, played through FFmpeg.
     using Args = std::vector<Value*>;
@@ -600,6 +609,50 @@ void register_engine_loop_natives(Runtime& rt) {
     reg("InteractionMaster", "Travel", [&rt](Frame&, Object*, Args& a, Value&) {
         if (rt.console_command) rt.console_command("open " + a[0]->s);
     });
+}
+
+// Songs are Ogg Vorbis files in the game's Music folder, named without
+// regard to case or extension.
+const media::AudioClip* GameEngine::song_clip(const std::string& name) {
+    std::string key = to_lower(trim(name));
+    if (ends_with_icase(key, ".ogg")) key.resize(key.size() - 4);
+    auto [it, fresh] = songs_.try_emplace(key);
+    if (!fresh || key.empty()) return it->second ? &*it->second : nullptr;
+    std::string error = "not found";
+    std::error_code ec;
+    for (const auto& dir : {maps_dir_.parent_path() / "Music", maps_dir_.parent_path() / "music"}) {
+        for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+            if (to_lower(path_to_utf8(e.path().filename())) != key + ".ogg") continue;
+            std::ifstream in(e.path(), std::ios::binary);
+            std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            it->second = media::decode_ogg(bytes, error);
+            break;
+        }
+        if (!ec) break;
+    }
+    if (!it->second && rt_.log) rt_.log("music " + key + ": " + error);
+    return it->second ? &*it->second : nullptr;
+}
+
+int GameEngine::play_music(const std::string& song, float fade_in, bool loop, bool stab) {
+    const media::AudioClip* clip = song_clip(song);
+    if (!clip) return 0;
+    // A new song takes over from the one playing; a stab plays over it.
+    if (!stab) {
+        std::vector<int> songs;
+        for (const auto& [h, is_stab] : music_playing_)
+            if (!is_stab) songs.push_back(h);
+        for (int h : songs) stop_music(h, fade_in);
+    }
+    const int handle = next_music_handle_++;
+    music_playing_[handle] = stab;
+    if (on_music_play) on_music_play(handle, *clip, fade_in, loop);
+    return handle;
+}
+
+void GameEngine::stop_music(int handle, float fade_out) {
+    if (!music_playing_.erase(handle)) return;
+    if (on_music_stop) on_music_stop(handle, fade_out);
 }
 
 const media::AudioClip* GameEngine::sound_clip(Object* sound) {

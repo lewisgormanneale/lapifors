@@ -9,6 +9,8 @@ Third-party code:
 
 - miniz 3.0.2 (MIT), https://github.com/richgel999/miniz
   Downloaded at build time by CMake; used for ZIP inflate, CRC-32 and PNG writing.
+- stb_vorbis 1.25 (public domain or MIT), https://github.com/nothings/stb
+  Downloaded at build time by CMake; used to decode the game's Ogg Vorbis music.
 - SDL 3.4.14 (zlib), https://github.com/libsdl-org/SDL
   Downloaded and built by CMake; used for windows, input and rendering.
 - FFmpeg 9.0.3 (LGPL 2.1 or later), https://ffmpeg.org

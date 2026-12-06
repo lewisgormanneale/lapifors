@@ -24,6 +24,9 @@ struct AudioClip {
 // Reads a RIFF WAVE file holding 8- or 16-bit PCM.
 std::optional<AudioClip> decode_wav(std::span<const std::uint8_t> file, std::string& error);
 
+// Decodes an Ogg Vorbis file (the game's music) to 16-bit PCM.
+std::optional<AudioClip> decode_ogg(std::span<const std::uint8_t> file, std::string& error);
+
 // Writes 16-bit PCM WAVE.
 std::vector<std::uint8_t> encode_wav(const AudioClip& clip);
 bool write_wav(const std::filesystem::path& path, const AudioClip& clip);

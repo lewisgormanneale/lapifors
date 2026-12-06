@@ -75,6 +75,10 @@ public:
     std::function<void(const media::AudioClip&)> on_movie_sound;
     // Called when the game plays a sound effect or line of dialogue.
     std::function<void(const media::AudioClip&, float volume)> on_sound;
+    // Music: start a song under a handle (fading in over seconds, looping or
+    // not), and fade one out and stop it.
+    std::function<void(int handle, const media::AudioClip&, float fade_in, bool loop)> on_music_play;
+    std::function<void(int handle, float fade_out)> on_music_stop;
 
 private:
     void create_viewport();
@@ -99,6 +103,14 @@ private:
     // Decoded game sounds, by Sound object (nullopt: could not be decoded).
     std::map<const Object*, std::optional<media::AudioClip>> sounds_;
     const media::AudioClip* sound_clip(Object* sound);
+    // Decoded songs by lower-case name, and the handles still playing
+    // (true: a stab, which plays over the song rather than replacing it).
+    std::map<std::string, std::optional<media::AudioClip>> songs_;
+    const media::AudioClip* song_clip(const std::string& name);
+    std::map<int, bool> music_playing_;
+    int next_music_handle_ = 1;
+    int play_music(const std::string& song, float fade_in, bool loop, bool stab);
+    void stop_music(int handle, float fade_out);
     // Key bindings ([Engine.Input] in the player's ini): what the original
     // engine's input system did with a key the interactions left alone.
     std::vector<int> held_keys_;

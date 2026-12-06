@@ -264,6 +264,14 @@ int run_vm(std::span<char*> args) {
             vm::GameEngine engine(rt);
             if (debug_console) engine.enable_debug_console();
             if (skip_cutscenes) engine.allow_any_cutscene_skip();
+            // No audio device here: report the music the game asks for.
+            engine.on_music_play = [&](int handle, const media::AudioClip& clip, float fade_in, bool loop) {
+                std::printf("music:     %d starts (%.1f s, %d Hz, fade in %.1f s%s) at %.1f s\n", handle, clip.seconds(),
+                            clip.sample_rate, fade_in, loop ? ", looping" : "", rt.time);
+            };
+            engine.on_music_stop = [&](int handle, float fade_out) {
+                std::printf("music:     %d stops (fade out %.1f s) at %.1f s\n", handle, fade_out, rt.time);
+            };
             std::string error;
             if (!engine.start(path_from_utf8(args[2]), error)) {
                 std::fprintf(stderr, "lapifors vm: %s\n", error.c_str());

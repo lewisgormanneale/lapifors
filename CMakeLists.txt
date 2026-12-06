@@ -34,6 +34,17 @@ add_library(lapifors_miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
 target_include_directories(lapifors_miniz SYSTEM PUBLIC ${miniz_SOURCE_DIR})
 target_compile_definitions(lapifors_miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES MINIZ_NO_TIME)
 
+# stb_vorbis (public domain / MIT): decodes the game's Ogg Vorbis music.
+FetchContent_Declare(stb_vorbis
+    URL https://raw.githubusercontent.com/nothings/stb/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_vorbis.c
+    URL_HASH SHA256=97a8febc738e6a29fafc8d8bc557c7f17ad3db7ba6544485f59395cc6008b764
+    DOWNLOAD_NO_EXTRACT ON)
+FetchContent_MakeAvailable(stb_vorbis)
+add_library(lapifors_stb_vorbis STATIC ${stb_vorbis_SOURCE_DIR}/stb_vorbis.c)
+set_source_files_properties(${stb_vorbis_SOURCE_DIR}/stb_vorbis.c PROPERTIES LANGUAGE C)
+target_compile_definitions(lapifors_stb_vorbis PRIVATE STB_VORBIS_NO_STDIO)
+target_include_directories(lapifors_stb_vorbis SYSTEM PUBLIC ${stb_vorbis_SOURCE_DIR})
+
 option(LAPIFORS_VIEWER "Build the windowed tools (needs SDL3, downloaded and built automatically)" ON)
 if(LAPIFORS_VIEWER)
     # SDL3 (zlib license): windows, input, rendering.
@@ -64,6 +75,7 @@ add_library(lapifors_core STATIC
     src/import/zip_reader.cpp
     src/import/importer.cpp
     src/media/bink.cpp
+    src/media/ogg.cpp
     src/media/wav.cpp
     src/platform/paths.cpp
     src/platform/png.cpp
@@ -97,7 +109,7 @@ add_library(lapifors_core STATIC
     src/vm/runtime.cpp
     src/vm/world.cpp)
 target_include_directories(lapifors_core PUBLIC src)
-target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_warnings)
+target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_stb_vorbis lapifors_warnings)
 if(LAPIFORS_HAVE_FFMPEG)
     target_compile_definitions(lapifors_core PRIVATE LAPIFORS_HAVE_FFMPEG)
     target_link_libraries(lapifors_core PUBLIC lapifors::ffmpeg)
