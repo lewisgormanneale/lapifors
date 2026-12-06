@@ -67,7 +67,8 @@ private:
     void tick_anims(float dt);
     void tick_physics(float dt);
     void update_touching();
-    std::set<std::pair<Object*, Object*>> touching_;  // (mover, other), both touched
+    std::set<std::pair<Object*, Object*>> touching_;
+    std::set<std::pair<Object*, Object*>> bumped_;  // pairs in blocking contact  // (mover, other), both touched
     void walk_or_fall(Object* a, float dt);
     void begin_play(Object* a);
     void assign_location(Object* a, const Value& v);
