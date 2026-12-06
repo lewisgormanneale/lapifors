@@ -46,12 +46,14 @@ struct World {
         float frame = 0, rate = 0;
         bool looping = false, playing = false;
     };
-    std::map<Object*, Anim> anims;
+    std::map<Object*, Anim> anims;  // channel 0
+    std::map<std::pair<Object*, int>, Anim> channel_anims;  // the other channels
     // Starts `sequence` on an actor (play_rate 1 is the sequence's own speed);
     // false when the actor's mesh has no such sequence.
-    bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop);
+    bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel = 0);
     // Seconds until a non-looping animation ends (0 when none plays).
-    float anim_time_left(Object* actor) const;
+    float anim_time_left(Object* actor, int channel = 0) const;
+    Anim* anim(Object* actor, int channel);
 
     // A property by name (cached per class); a dummy if the class has none.
     Value& prop(Object* o, std::string_view name);
