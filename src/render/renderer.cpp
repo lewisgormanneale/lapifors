@@ -438,6 +438,22 @@ MeshId Renderer::add_mesh(std::span<const Vertex> vertices, std::span<const std:
     return static_cast<MeshId>(d.meshes.size() - 1);
 }
 
+bool Renderer::update_mesh(MeshId mesh, std::span<const Vertex> vertices) {
+    auto& d = *impl_;
+    if (mesh >= d.meshes.size()) return false;
+    const Uint32 vsize = static_cast<Uint32>(vertices.size_bytes());
+    SDL_GPUTransferBuffer* tb = d.staging(vertices.data(), vsize);
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(d.device);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTransferBufferLocation src{tb, 0};
+    SDL_GPUBufferRegion dst{d.meshes[mesh].vertices, 0, vsize};
+    SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(d.device, tb);
+    return true;
+}
+
 void Renderer::draw(MeshId mesh, TextureId texture, const Mat4& model) { impl_->queue.push_back({mesh, texture, model}); }
 
 void Renderer::set_fog(const std::array<float, 3>& eye, const Fog& fog) {

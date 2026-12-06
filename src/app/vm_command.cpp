@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <map>
 #include <string>
 #include <string_view>
@@ -319,6 +320,30 @@ int run_vm(std::span<char*> args) {
                     std::printf("actor mesh %s (%zu actors): %zu triangles, %zu/%zu parts textured, size %.0f x %.0f x %.0f, z %.0f..%.0f\n",
                                 rt.describe(vm::Value::object(m)).c_str(), count, tris, textured, am->meshes.size(),
                                 b[3] - b[0], b[4] - b[1], b[5] - b[2], b[2], b[5]);
+                }
+                // Actors the game is animating: how far posing moves their
+                // vertices from the reference pose (0 would mean no effect).
+                for (const auto& [a, anim] : engine.world().anims) {
+                    vm::Object* m = rt.prop(a, "Mesh").o;
+                    if (!m || !m->source || !anim.sequence) continue;
+                    std::string error;
+                    auto model = scene::build_actor_model(rt.packages(), m->source, error);
+                    std::vector<std::vector<render::Vertex>> parts;
+                    if (!model || !scene::pose_actor_model(*model, vm::name_text(anim.sequence), anim.frame, parts)) {
+                        std::printf("posed %s: %s %.2f: cannot pose\n", rt.describe(vm::Value::object(a)).c_str(),
+                                    vm::name_text(anim.sequence).c_str(), anim.frame);
+                        continue;
+                    }
+                    float moved = 0;
+                    for (std::size_t p = 0; p < parts.size(); ++p)
+                        for (std::size_t v = 0; v < parts[p].size(); ++v) {
+                            const auto& ref = model->drawable.meshes[p].vertices[v].position;
+                            float d2 = 0;
+                            for (int k = 0; k < 3; ++k) d2 += (parts[p][v].position[k] - ref[k]) * (parts[p][v].position[k] - ref[k]);
+                            moved = std::max(moved, std::sqrt(d2));
+                        }
+                    std::printf("posed %s: %s at %.2f%s, vertices move up to %.0f units\n", rt.describe(vm::Value::object(a)).c_str(),
+                                vm::name_text(anim.sequence).c_str(), anim.frame, anim.looping ? " (loop)" : "", moved);
                 }
             }
             if (const auto v = engine.view(); v.valid)

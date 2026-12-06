@@ -37,6 +37,8 @@ public:
     // A white 1x1 texture, for untextured geometry.
     TextureId white_texture() const { return white_; }
     MeshId add_mesh(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices);
+    // Replaces a mesh's vertices (the same number of them), e.g. a posed skeletal mesh.
+    bool update_mesh(MeshId mesh, std::span<const Vertex> vertices);
 
     // Queues a draw for the next frame.
     void draw(MeshId mesh, TextureId texture, const Mat4& model);

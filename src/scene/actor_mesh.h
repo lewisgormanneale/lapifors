@@ -6,11 +6,13 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "render/types.h"
 #include "scene/level_scene.h"
 #include "unreal/package_set.h"
+#include "unreal/skeletal.h"
 
 namespace lapifors::scene {
 
@@ -23,5 +25,21 @@ struct ActorMesh {
 };
 
 std::optional<ActorMesh> build_actor_mesh(unreal::PackageSet& set, unreal::ObjectHandle mesh, std::string& error);
+
+// A skeletal mesh that can be posed: the drawable parts plus what posing
+// needs (the mesh, its default animation, and which wedge each part vertex is).
+struct ActorModel {
+    unreal::SkeletalMesh mesh;
+    std::optional<unreal::MeshAnimation> animation;
+    ActorMesh drawable;
+    std::vector<std::vector<std::uint16_t>> part_wedges;  // per part, per vertex
+};
+
+std::optional<ActorModel> build_actor_model(unreal::PackageSet& set, unreal::ObjectHandle mesh, std::string& error);
+
+// Each part's vertices with the mesh posed at `frame` (0..1 through the
+// sequence); false when the sequence is not in the mesh's animation.
+bool pose_actor_model(const ActorModel& model, std::string_view sequence, float frame,
+                      std::vector<std::vector<render::Vertex>>& parts);
 
 }  // namespace lapifors::scene

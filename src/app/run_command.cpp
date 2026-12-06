@@ -238,7 +238,8 @@ public:
     render::Mat4 queue(vm::GameEngine& engine, int width, int height) {
         if (engine.map_path() != loaded_) {
             loaded_ = engine.map_path();
-            actor_meshes_.clear();  // the old level's objects are gone
+            models_.clear();  // the old level's objects are gone
+            actors_.clear();
             std::string error;
             scene_ = scene::build_level_scene(loaded_, error);
             if (scene_) uploaded_ = upload_scene(r_, *scene_);
@@ -257,8 +258,8 @@ public:
     }
 
 private:
-    // Actors drawn with a skeletal mesh (DrawType DT_Mesh), in its reference
-    // pose until animation is in.
+    // Actors drawn with a skeletal mesh (DrawType DT_Mesh), posed by the
+    // animation the game plays on them (the reference pose otherwise).
     void queue_actors(vm::World& world) {
         vm::Runtime& rt = world.rt;
         constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
@@ -267,23 +268,37 @@ private:
             if (rt.prop(a, "DrawType").as_int() != 2) continue;
             vm::Object* mesh = rt.prop(a, "Mesh").o;
             if (!mesh || !mesh->source) continue;
-            auto it = actor_meshes_.find(mesh);
-            if (it == actor_meshes_.end()) {
+            auto mit = models_.find(mesh);
+            if (mit == models_.end()) {
                 std::string error;
-                UploadedActorMesh up;
-                if (auto am = scene::build_actor_mesh(rt.packages(), mesh->source, error)) {
-                    up.local = am->local;
-                    std::vector<render::TextureId> textures;
-                    for (const auto& t : am->textures) textures.push_back(r_.add_texture(t.image.rgba, t.image.width, t.image.height));
-                    for (const auto& m : am->meshes) {
-                        if (m.blend == unreal::BlendMode::Modulated) continue;
-                        up.parts.push_back({r_.add_mesh(m.vertices, m.indices),
-                                            m.texture >= 0 ? textures[static_cast<std::size_t>(m.texture)] : r_.white_texture()});
-                    }
-                }
-                it = actor_meshes_.emplace(mesh, std::move(up)).first;
+                auto model = scene::build_actor_model(rt.packages(), mesh->source, error);
+                mit = models_.emplace(mesh, model ? std::make_shared<scene::ActorModel>(std::move(*model)) : nullptr).first;
             }
-            if (it->second.parts.empty()) continue;
+            const auto& model = mit->second;
+            if (!model) continue;
+            // Each actor has its own copy on the GPU, since each is posed.
+            auto it = actors_.find(a);
+            if (it == actors_.end() || it->second.model != model) {
+                UploadedActor up;
+                up.model = model;
+                std::vector<render::TextureId> textures;
+                for (const auto& t : model->drawable.textures)
+                    textures.push_back(r_.add_texture(t.image.rgba, t.image.width, t.image.height));
+                for (const auto& m : model->drawable.meshes)
+                    up.parts.push_back({r_.add_mesh(m.vertices, m.indices),
+                                        m.texture >= 0 ? textures[static_cast<std::size_t>(m.texture)] : r_.white_texture(),
+                                        m.blend != unreal::BlendMode::Modulated});
+                it = actors_.insert_or_assign(a, std::move(up)).first;
+            }
+            UploadedActor& up = it->second;
+            if (auto anim = world.anims.find(a); anim != world.anims.end() && anim->second.sequence) {
+                const std::pair<vm::NameId, float> pose{anim->second.sequence, anim->second.frame};
+                if (pose != up.pose && scene::pose_actor_model(*model, vm::name_text(pose.first), pose.second, posed_)) {
+                    for (std::size_t p = 0; p < up.parts.size() && p < posed_.size(); ++p)
+                        r_.update_mesh(up.parts[p].mesh, posed_[p]);
+                    up.pose = pose;
+                }
+            }
             const auto vec = [&](const char* name) {
                 const vm::Value& v = rt.prop(a, name);
                 std::array<float, 3> out{};
@@ -297,16 +312,25 @@ private:
             std::array<float, 3> scale = vec("DrawScale3D");
             if (scale == std::array<float, 3>{0, 0, 0}) scale = {1, 1, 1};
             for (auto& c : scale) c *= draw_scale;
-            const render::Mat4 t = render::multiply(render::unreal_transform(vec("Location"), rotation, scale), it->second.local);
-            for (const auto& [mesh_id, tex] : it->second.parts) r_.draw(mesh_id, tex, t);
+            const render::Mat4 t = render::multiply(render::unreal_transform(vec("Location"), rotation, scale), model->drawable.local);
+            for (const auto& part : up.parts)
+                if (part.visible) r_.draw(part.mesh, part.texture, t);
         }
     }
 
-    struct UploadedActorMesh {
-        render::Mat4 local;
-        std::vector<std::pair<render::MeshId, render::TextureId>> parts;
+    struct UploadedActor {
+        std::shared_ptr<scene::ActorModel> model;
+        struct Part {
+            render::MeshId mesh;
+            render::TextureId texture;
+            bool visible;
+        };
+        std::vector<Part> parts;
+        std::pair<vm::NameId, float> pose{0, -1};
     };
-    std::map<vm::Object*, UploadedActorMesh> actor_meshes_;
+    std::map<vm::Object*, std::shared_ptr<scene::ActorModel>> models_;
+    std::map<vm::Object*, UploadedActor> actors_;
+    std::vector<std::vector<render::Vertex>> posed_;
 
     render::Renderer& r_;
     fs::path loaded_;
