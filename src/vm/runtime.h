@@ -215,6 +215,10 @@ public:
 
     double time = 0;  // game time in seconds, for latent functions
     struct World* world = nullptr;  // the level being played, for Engine natives
+    // Sound objects the game plays (set by the engine that owns the audio):
+    // play one at a volume, and how long one lasts in seconds (0: unknown).
+    std::function<void(Object* sound, float volume)> play_sound;
+    std::function<float(Object* sound)> sound_duration;
     std::string level_package;      // its map package's name, for actors' path names
     // An object as string(Object) gives it: its path, "Package.Name" (a
     // class: "Package.Class"; an actor: "MapName.ActorName").

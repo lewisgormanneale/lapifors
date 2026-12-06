@@ -840,14 +840,24 @@ void register_engine_natives(Runtime& rt) {
     });
     A(SetBoneRotation) { USE; });
     A(DetachFromBone) { USE; r = Value::boolean(true); });
-    // Sound: not wired to audio yet.
-    A(PlaySound) { USE; });
-    A(PlayOwnedSound) { USE; });
+    // Sound effects and dialogue: played whole, without position (music comes later).
+    A(PlaySound) {
+        USE;
+        if (rt.play_sound && a[0]->o) rt.play_sound(a[0]->o, (f.omitted & 4) ? 1.0f : std::clamp(a[2]->as_float(), 0.0f, 1.0f));
+    });
+    A(PlayOwnedSound) {
+        USE;
+        if (rt.play_sound && a[0]->o) rt.play_sound(a[0]->o, (f.omitted & 4) ? 1.0f : std::clamp(a[2]->as_float(), 0.0f, 1.0f));
+    });
     A(StopSound) { USE; });
     A(PlayMusic) { USE; r = Value::integer(0); });
     A(StopMusic) { USE; });
     A(StopAllMusic) { USE; });
-    A(GetSoundDuration) { USE; r = Value::flt(1.0f); });
+    A(GetSoundDuration) {
+        USE;
+        const float d = rt.sound_duration && a[0]->o ? rt.sound_duration(a[0]->o) : 0.0f;
+        r = Value::flt(d > 0 ? d : 1.0f);
+    });
     // World queries: zero-extent line traces against the level's BSP (actors
     // and extents are not collided with yet).
     A(Trace) {

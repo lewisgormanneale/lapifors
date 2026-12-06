@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "platform/paths.h"
+#include "unreal/sound.h"
 #include "platform/text.h"
 
 namespace lapifors::vm {
@@ -32,6 +33,14 @@ std::pair<std::string, std::string> split_word(std::string_view s) {
 GameEngine::GameEngine(Runtime& rt) : rt_(rt), canvas_(rt), gui_(rt, canvas_) {
     rt.canvas = &canvas_;
     rt.console_command = [this](std::string_view c) { return exec(c); };
+    rt.play_sound = [this](Object* sound, float volume) {
+        if (!on_sound) return;
+        if (const media::AudioClip* clip = sound_clip(sound)) on_sound(*clip, volume);
+    };
+    rt.sound_duration = [this](Object* sound) {
+        const media::AudioClip* clip = sound_clip(sound);
+        return clip ? static_cast<float>(clip->seconds()) : 0.0f;
+    };
     // Movies are Bink files in the game's Movies folder, played through FFmpeg.
     using Args = std::vector<Value*>;
     rt.register_native("Movie", "Play", [this](Frame&, Object* self, Args& a, Value&) {
@@ -587,6 +596,19 @@ void register_engine_loop_natives(Runtime& rt) {
     reg("InteractionMaster", "Travel", [&rt](Frame&, Object*, Args& a, Value&) {
         if (rt.console_command) rt.console_command("open " + a[0]->s);
     });
+}
+
+const media::AudioClip* GameEngine::sound_clip(Object* sound) {
+    auto [it, fresh] = sounds_.try_emplace(sound);
+    if (fresh && sound && sound->source) {
+        std::string error;
+        if (auto snd = unreal::read_sound(*sound->source.pkg, sound->source.ref, error)) {
+            if (snd->file_type == "wav") it->second = media::decode_wav(snd->data, error);
+            else if (snd->file_type == "bik") it->second = media::decode_bink_audio(snd->data, error);
+        }
+        if (!it->second && rt_.log) rt_.log("sound " + name_text(sound->name) + ": " + error);
+    }
+    return it->second ? &*it->second : nullptr;
 }
 
 }  // namespace lapifors::vm
