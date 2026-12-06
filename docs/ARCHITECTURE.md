@@ -242,6 +242,11 @@ Lapifors never runs or redistributes the original executable or DLLs.
   destroying, timers, location/rotation/owner/base/physics/collision setters,
   controller and pawn lists, the actor iterators, and stubs for animation, sound
   and traces until those systems exist.
+- `src/vm/decompile`: prints bytecode as UnrealScript-like text, each statement
+  with its offset so jumps can be followed. Only Core and Engine carry their
+  source; everything else (GUI, kwGame, HGame) is read this way.
+- Engine-only classes that scripts cast to (Engine.Viewport, Engine.Client) are
+  made up as subclasses of their script parent (Player, Object).
 - Status: all 1,669 linked US classes link with their defaults (3 struct defaults
   still log a problem). `lapifors vm <system> --map HP_Preamble.unr --seconds 10`
   starts the game and its cutscene factory (66 actors), with 4 natives still

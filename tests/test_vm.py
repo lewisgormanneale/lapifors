@@ -39,6 +39,18 @@ class VmTests(unittest.TestCase):
         self.assertIn("result:    hi", r.stdout)
         self.assertIn("bad array remove", r.stdout)
 
+    def test_decompile(self):
+        r = self.run_vm("--decompile", "Fake.Greeter")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("class Greeter", r.stdout)
+        self.assertIn("Hello()", r.stdout)
+        self.assertIn('return "hi"', r.stdout)
+        whole = self.run_vm("--decompile", "Fake")
+        self.assertEqual(whole.returncode, 0, whole.stdout + whole.stderr)
+        self.assertEqual(whole.stdout.strip(), r.stdout.strip())
+        missing = self.run_vm("--decompile", "Fake.Greeter.Missing")
+        self.assertEqual(missing.returncode, 1)
+
     def test_unknown_function(self):
         r = self.run_vm("--call", "Fake.Greeter.Missing")
         self.assertEqual(r.returncode, 1)

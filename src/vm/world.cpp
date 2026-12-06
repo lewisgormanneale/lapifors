@@ -276,6 +276,12 @@ void register_engine_natives(Runtime& rt) {
     A(MakeNoise) { USE; });
     A(OnlyAffectPawns) { USE; });
     A(ConsoleCommand) { USE; r = Value::string(""); });
+    A(GetRenderBoundingSphere) {
+        USE;
+        if (!rt.world) return;
+        r = W(rt).prop(self, "Location");
+        if (r.elems.size() == 3) r.elems.push_back(Value::flt(W(rt).prop(self, "CollisionRadius").f));
+    });
     A(Sleep) { USE; self->sleep_until = rt.time + a[0]->f; });
     A(GetMapName) { USE; r = Value::string(rt.world ? W(rt).map_name : ""); });
     A(GetURLMap) { USE; r = Value::string(rt.world ? W(rt).map_name : ""); });
@@ -321,6 +327,12 @@ void register_engine_natives(Runtime& rt) {
             link = &W(rt).prop(link->o, "nextPawn");
         }
     });
+    reg("PlayerController", "ConsoleCommand", [](Frame&, Object*, Args&, Value& r) { r = Value::string(""); });
+    reg("Projector", "AttachProjector", [](Frame&, Object*, Args&, Value&) {});
+    reg("Projector", "DetachProjector", [](Frame&, Object*, Args&, Value&) {});
+    reg("Projector", "AbandonProjector", [](Frame&, Object*, Args&, Value&) {});
+    reg("Projector", "AttachActor", [](Frame&, Object*, Args&, Value&) {});
+    reg("Projector", "DetachActor", [](Frame&, Object*, Args&, Value&) {});
     reg("PlayerController", "SetViewTarget", [&rt](Frame&, Object* self, Args& a, Value&) {
         if (rt.world) W(rt).prop(self, "ViewTarget") = Value::object(a[0]->o);
     });

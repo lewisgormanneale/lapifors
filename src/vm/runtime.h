@@ -76,6 +76,7 @@ struct Function : Struct {
     std::uint32_t function_flags = 0;
     int native_index = 0;
     std::uint8_t operator_precedence = 0;
+    std::string friendly_name;      // operators: the symbol ("+", "==")
     std::vector<Property*> params;  // in order, excluding the return value
     Property* return_value = nullptr;
     Class* owner = nullptr;         // the class (or state's class) it was declared in
@@ -172,6 +173,9 @@ public:
     // Finds and links a class by name ("Engine.Actor" or just "Actor" once loaded).
     Class* find_class(std::string_view package, std::string_view name);
     Class* find_class(std::string_view qualified);
+
+    // A class that exists only inside the engine (Core.Class, Engine.Viewport...).
+    Class* intrinsic_class(std::string_view name);
 
     // Creates an object of `cls` with its defaults.
     Object* new_object(Class* cls, Object* outer = nullptr, NameId name = 0);
