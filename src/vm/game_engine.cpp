@@ -375,7 +375,9 @@ std::string GameEngine::key_binding(int key) {
     return rt_.config("User").get("Engine.Input", name).value_or("");
 }
 
-std::vector<std::string> GameEngine::expand_aliases(std::string_view commands, int depth) {
+// An alias's own name inside its command list is a command, not the alias
+// again ("Jump" = "Jump | Axis aUp ..." runs the Jump command once).
+std::vector<std::string> GameEngine::expand_aliases(std::string_view commands, std::vector<std::string> open) {
     std::vector<std::string> out;
     std::size_t start = 0;
     while (start <= commands.size()) {
@@ -387,7 +389,8 @@ std::vector<std::string> GameEngine::expand_aliases(std::string_view commands, i
         // An alias: Aliases[i]=(Command="...",Alias=Name).
         std::string expansion;
         bool found = false;
-        if (depth < 4 && part.find(' ') == std::string::npos) {
+        const bool expanding = std::any_of(open.begin(), open.end(), [&](const std::string& n) { return iequals(n, part); });
+        if (!expanding && open.size() < 8 && part.find(' ') == std::string::npos) {
             for (const std::string& line : rt_.config("User").get_all("Engine.Input", "Aliases")) {
                 if (found) break;
                 const std::string* entry = &line;
@@ -404,7 +407,9 @@ std::vector<std::string> GameEngine::expand_aliases(std::string_view commands, i
             }
         }
         if (found) {
-            for (auto& sub : expand_aliases(expansion, depth + 1)) out.push_back(std::move(sub));
+            std::vector<std::string> inner = open;
+            inner.push_back(part);
+            for (auto& sub : expand_aliases(expansion, std::move(inner))) out.push_back(std::move(sub));
         } else {
             out.push_back(part);
         }
