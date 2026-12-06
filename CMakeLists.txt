@@ -69,7 +69,6 @@ add_library(lapifors_core STATIC
     src/platform/png.cpp
     src/render/math.cpp
     src/scene/level_scene.cpp
-    src/scene/actor_mesh.cpp
     src/unreal/archive.cpp
     src/unreal/font.cpp
     src/unreal/ini.cpp
