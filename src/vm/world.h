@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "unreal/model.h"
+#include "unreal/tri_collision.h"
 
 #include "vm/runtime.h"
 
@@ -27,6 +28,9 @@ struct World {
     Class* actor_class = nullptr;
     Object* world_info = nullptr;  // Level.WorldInfo, kept across levels
     std::optional<unreal::Model> model;  // the level's BSP, for collision
+    unreal::TriangleCollision mesh_collision;  // its static meshes and terrain
+    // The first hit of a segment against the BSP and the mesh collision.
+    std::optional<unreal::BspHit> trace(const unreal::Vec3& start, const unreal::Vec3& end) const;
     bool begun_play = false;       // spawning runs begin-play events only after this
 
 
@@ -72,6 +76,7 @@ private:
     std::set<std::pair<Object*, Object*>> touching_;
     std::set<std::pair<Object*, Object*>> bumped_;  // pairs in blocking contact  // (mover, other), both touched
     void walk_or_fall(Object* a, float dt);
+    void build_mesh_collision(const unreal::Package& pkg, const std::vector<unreal::ObjectRef>& refs);
     void begin_play(Object* a);
     void assign_location(Object* a, const Value& v);
 };

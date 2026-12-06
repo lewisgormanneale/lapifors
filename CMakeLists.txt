@@ -75,6 +75,7 @@ add_library(lapifors_core STATIC
     src/unreal/material.cpp
     src/unreal/model.cpp
     src/unreal/bsp_trace.cpp
+    src/unreal/tri_collision.cpp
     src/unreal/package.cpp
     src/unreal/package_set.cpp
     src/unreal/properties.cpp

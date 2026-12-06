@@ -1,0 +1,39 @@
+#pragma once
+
+// Line traces against loose triangles: the collision of a level's static
+// meshes and terrain, which the BSP does not hold. Triangles are two-sided.
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "unreal/bsp_trace.h"
+
+namespace lapifors::unreal {
+
+class TriangleCollision {
+public:
+    void add(const Vec3& a, const Vec3& b, const Vec3& c);
+    // Sorts the triangles into a grid; call once after adding them.
+    void build(float cell_size = 512);
+    std::size_t size() const { return tris_.size(); }
+
+    // The first triangle the segment meets, if any; the normal faces back
+    // along the segment.
+    std::optional<BspHit> line_trace(const Vec3& start, const Vec3& end) const;
+
+private:
+    struct Tri {
+        Vec3 a, b, c;
+    };
+    std::vector<Tri> tris_;
+    float cell_ = 512;
+    float min_x_ = 0, min_y_ = 0;
+    int nx_ = 0, ny_ = 0;
+    std::vector<std::vector<std::uint32_t>> cells_;
+    mutable std::vector<std::uint32_t> seen_;  // per triangle: the trace that last tested it
+    mutable std::uint32_t stamp_ = 0;
+};
+
+}  // namespace lapifors::unreal
