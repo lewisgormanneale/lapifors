@@ -209,91 +209,34 @@ int unreal_key(SDL_Keycode k) {
 constexpr int kPress = 1, kRelease = 3;
 constexpr int kLeftMouse = 0x01, kRightMouse = 0x02, kMiddleMouse = 0x04, kWheelUp = 0xEC, kWheelDown = 0xED;
 
-// Plays movie soundtracks, sound effects and music on the default output.
+// Plays the engine's mixer on the default output device: SDL asks for more
+// samples on its audio thread and the mixer renders them.
 class SoundOut {
 public:
+    explicit SoundOut(media::Mixer& mixer) : mixer_(mixer) {
+        if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return;
+        const SDL_AudioSpec spec{SDL_AUDIO_F32, 2, media::Mixer::kRate};
+        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &SoundOut::feed, this);
+        if (stream_) SDL_ResumeAudioStreamDevice(stream_);
+    }
     ~SoundOut() {
-        for (auto* s : streams_) SDL_DestroyAudioStream(s);
-        for (auto& [h, m] : songs_) SDL_DestroyAudioStream(m.stream);
+        if (stream_) SDL_DestroyAudioStream(stream_);
     }
-    void play(const media::AudioClip& clip, float gain = 1.0f) {
-        if (!clip.channels || clip.samples.empty()) return;
-        if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return;
-        // Finished streams go first.
-        std::erase_if(streams_, [](SDL_AudioStream* s) {
-            if (SDL_GetAudioStreamQueued(s) > 0) return false;
-            SDL_DestroyAudioStream(s);
-            return true;
-        });
-        SDL_AudioSpec spec{SDL_AUDIO_S16, clip.channels, clip.sample_rate};
-        SDL_AudioStream* s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-        if (!s) return;
-        if (gain != 1.0f) SDL_SetAudioStreamGain(s, gain);
-        SDL_PutAudioStreamData(s, clip.samples.data(), static_cast<int>(clip.samples.size() * sizeof(std::int16_t)));
-        SDL_FlushAudioStream(s);
-        SDL_ResumeAudioStreamDevice(s);
-        streams_.push_back(s);
-    }
-
-    // Music plays on its own streams, which can loop and fade in and out.
-    // The clip must outlive the song (the engine keeps decoded songs).
-    void play_music(int handle, const media::AudioClip& clip, float fade_in, bool loop) {
-        if (!clip.channels || clip.samples.empty()) return;
-        if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return;
-        SDL_AudioSpec spec{SDL_AUDIO_S16, clip.channels, clip.sample_rate};
-        SDL_AudioStream* s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-        if (!s) return;
-        Song song{s, &clip, loop, fade_in > 0 ? 0.0f : 1.0f, 1.0f, fade_in > 0 ? 1.0f / fade_in : 0.0f};
-        SDL_SetAudioStreamGain(s, song.gain);
-        queue(song);
-        SDL_ResumeAudioStreamDevice(s);
-        songs_[handle] = song;
-    }
-    void stop_music(int handle, float fade_out) {
-        auto it = songs_.find(handle);
-        if (it == songs_.end()) return;
-        it->second.loop = false;
-        it->second.target = 0;
-        it->second.rate = fade_out > 0 ? 1.0f / fade_out : 0.0f;
-        if (fade_out <= 0) it->second.gain = 0;
-    }
-    // Once a frame: moves fades along, keeps looping songs queued, and
-    // closes songs that have ended or faded out.
-    void update(float dt) {
-        for (auto it = songs_.begin(); it != songs_.end();) {
-            Song& m = it->second;
-            if (m.gain != m.target) {
-                const float step = m.rate > 0 ? m.rate * dt : 1.0f;
-                m.gain = m.gain < m.target ? std::min(m.target, m.gain + step) : std::max(m.target, m.gain - step);
-                SDL_SetAudioStreamGain(m.stream, m.gain);
-            }
-            if (m.loop) {
-                const int second = m.clip->sample_rate * m.clip->channels * static_cast<int>(sizeof(std::int16_t));
-                if (SDL_GetAudioStreamQueued(m.stream) < second) queue(m);
-            }
-            const bool faded = m.target == 0 && m.gain <= 0;
-            if (faded || SDL_GetAudioStreamQueued(m.stream) <= 0) {
-                SDL_DestroyAudioStream(m.stream);
-                it = songs_.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
+    SoundOut(const SoundOut&) = delete;
+    SoundOut& operator=(const SoundOut&) = delete;
 
 private:
-    struct Song {
-        SDL_AudioStream* stream = nullptr;
-        const media::AudioClip* clip = nullptr;
-        bool loop = false;
-        float gain = 1, target = 1, rate = 0;  // rate: gain per second while fading
-    };
-    static void queue(const Song& m) {
-        SDL_PutAudioStreamData(m.stream, m.clip->samples.data(),
-                               static_cast<int>(m.clip->samples.size() * sizeof(std::int16_t)));
+    static void SDLCALL feed(void* self, SDL_AudioStream* stream, int additional, int) {
+        auto& out = *static_cast<SoundOut*>(self);
+        const std::size_t frames = static_cast<std::size_t>(std::max(additional, 0)) / (2 * sizeof(float));
+        if (frames == 0) return;
+        out.buffer_.resize(frames * 2);
+        out.mixer_.render(out.buffer_.data(), frames);
+        SDL_PutAudioStreamData(stream, out.buffer_.data(), static_cast<int>(frames * 2 * sizeof(float)));
     }
-    std::vector<SDL_AudioStream*> streams_;
-    std::map<int, Song> songs_;
+    media::Mixer& mixer_;
+    SDL_AudioStream* stream_ = nullptr;
+    std::vector<float> buffer_;
 };
 
 // The level's static geometry on the GPU, rebuilt when the game travels.
@@ -632,18 +575,12 @@ int run_run(std::span<char*> args) {
 
     int rc = 0;
     {
-        SoundOut sound;
         vm::GameEngine engine(rt);
         if (debug_console) engine.enable_debug_console();
         if (skip_cutscenes) engine.allow_any_cutscene_skip();
-        if (!headless) {
-            engine.on_movie_sound = [&](const media::AudioClip& clip) { sound.play(clip); };
-            engine.on_sound = [&](const media::AudioClip& clip, float volume) { sound.play(clip, volume); };
-            engine.on_music_play = [&](int handle, const media::AudioClip& clip, float fade_in, bool loop) {
-                sound.play_music(handle, clip, fade_in, loop);
-            };
-            engine.on_music_stop = [&](int handle, float fade_out) { sound.stop_music(handle, fade_out); };
-        }
+        // After the engine, so that it stops before the mixer goes.
+        std::optional<SoundOut> sound;
+        if (!headless) sound.emplace(engine.mixer());
         if (!engine.start(map, error)) {
             std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
             rc = 1;
@@ -714,7 +651,6 @@ int run_run(std::span<char*> args) {
                     const float dt = std::clamp(static_cast<float>(now - last) / 1e9f, 0.0f, 0.1f);
                     last = now;
                     engine.tick(dt);
-                    sound.update(dt);
                     int pw = width, ph = height;
                     SDL_GetWindowSizeInPixels(window, &pw, &ph);
                     const render::Mat4 vp = level.queue(engine, pw, ph);

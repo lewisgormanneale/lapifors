@@ -17,11 +17,13 @@
 #include <vector>
 
 #include "media/audio.h"
+#include "media/mixer.h"
 #include "media/movie.h"
 #include "unreal/material.h"
 #include "vm/canvas.h"
 #include "vm/gui.h"
 #include "vm/runtime.h"
+#include "vm/sound_system.h"
 #include "vm/world.h"
 
 namespace lapifors::vm {
@@ -81,12 +83,12 @@ public:
     Object* player() const { return player_; }
     bool quit_requested() const { return quit_; }
     bool fullscreen = false;
-    // Called when a movie starts, with its soundtrack (for the audio device).
-    std::function<void(const media::AudioClip&)> on_movie_sound;
-    // Called when the game plays a sound effect or line of dialogue.
-    std::function<void(const media::AudioClip&, float volume)> on_sound;
-    // Music: start a song under a handle (fading in over seconds, looping or
-    // not), and fade one out and stop it.
+    // Everything the game plays is mixed here; the audio device (if any)
+    // pulls samples from it on its own thread.
+    media::Mixer& mixer() { return mixer_; }
+    SoundSystem& sound() { return sound_; }
+    // Observers of the music the game starts and stops (it plays through the
+    // mixer either way).
     std::function<void(int handle, const media::AudioClip&, float fade_in, bool loop)> on_music_play;
     std::function<void(int handle, float fade_out)> on_music_stop;
 
@@ -98,6 +100,8 @@ private:
     void travel(const std::string& url);
 
     Runtime& rt_;
+    media::Mixer mixer_;
+    SoundSystem sound_;
     std::unique_ptr<World> world_;
     bool skip_any_cutscene_ = false;
     CanvasSystem canvas_;
@@ -111,13 +115,17 @@ private:
     Object* player_ = nullptr;
     std::string pending_travel_;
     // Decoded game sounds, by Sound object (nullopt: could not be decoded).
-    std::map<const Object*, std::optional<media::AudioClip>> sounds_;
-    const media::AudioClip* sound_clip(Object* sound);
+    std::map<const Object*, media::Mixer::Clip> sounds_;
+    media::Mixer::Clip sound_clip(Object* sound);
     // Decoded songs by lower-case name, and the handles still playing
     // (true: a stab, which plays over the song rather than replacing it).
-    std::map<std::string, std::optional<media::AudioClip>> songs_;
-    const media::AudioClip* song_clip(const std::string& name);
-    std::map<int, bool> music_playing_;
+    std::map<std::string, media::Mixer::Clip> songs_;
+    media::Mixer::Clip song_clip(const std::string& name);
+    struct Song {
+        bool stab = false;
+        int voice = 0;  // the mixer's
+    };
+    std::map<int, Song> music_playing_;
     int next_music_handle_ = 1;
     int play_music(const std::string& song, float fade_in, bool loop, bool stab);
     void stop_music(int handle, float fade_out);
@@ -139,7 +147,17 @@ private:
         bool paused = false;
         unreal::RgbaImage image;                // the frame on show, for drawing
         std::uint64_t image_serial = ~0ull;
+        // The soundtrack's voice, which stops with the movie.
+        media::Mixer* mixer = nullptr;
+        int voice = 0;
+        PlayingMovie() = default;
+        PlayingMovie(const PlayingMovie&) = delete;
+        PlayingMovie& operator=(const PlayingMovie&) = delete;
+        ~PlayingMovie() {
+            if (mixer && voice) mixer->stop(voice, 0.05f);
+        }
     };
+    void play_movie_sound(PlayingMovie& m);
     PlayingMovie* playing(Object* movie_object);
     void draw_movie(Object* hud, DrawList& out);
     std::filesystem::path find_movie(const std::string& name) const;

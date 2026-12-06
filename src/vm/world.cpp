@@ -709,6 +709,21 @@ float dist2(const Value& a, const Value& b) {
     return s;
 }
 
+SoundRequest sound_request(Runtime& rt, Frame& f, Object* self, Args& a, bool owned) {
+    SoundRequest q;
+    q.actor = self;
+    q.sound = a[0]->o;
+    auto given = [&](int i) { return static_cast<std::size_t>(i) < a.size() && !(f.omitted & (std::uint64_t{1} << i)); };
+    q.slot = given(1) ? a[1]->as_int() : 1;
+    q.volume = given(2) ? a[2]->as_float() : rt.prop(self, "TransientSoundVolume").as_float();
+    q.no_override = given(3) && a[3]->as_bool();
+    q.radius = given(4) ? a[4]->as_float() : rt.prop(self, "TransientSoundRadius").as_float();
+    q.pitch = given(5) ? a[5]->as_float() : rt.prop(self, "TransientSoundPitch").as_float();
+    q.attenuate = given(6) ? a[6]->as_bool() : !owned;
+    q.no3d = given(7) && a[7]->as_bool();
+    return q;
+}
+
 Class* class_arg(const Value* v) { return v && v->o ? v->o->as_class : nullptr; }
 
 }  // namespace
@@ -869,16 +884,22 @@ void register_engine_natives(Runtime& rt) {
     });
     A(SetBoneRotation) { USE; });
     A(DetachFromBone) { USE; r = Value::boolean(true); });
-    // Sound effects and dialogue: played whole, without position.
+    // PlaySound(Sound, Slot, Volume, bNoOverride, Radius, Pitch, Attenuate,
+    // No3D): arguments left out take the actor's TransientSound* defaults
+    // (SLOT_Misc for the slot); PlayOwnedSound does not attenuate unless asked.
     A(PlaySound) {
         USE;
-        if (rt.play_sound && a[0]->o) rt.play_sound(a[0]->o, (f.omitted & 4) ? 1.0f : std::clamp(a[2]->as_float(), 0.0f, 1.0f));
+        if (rt.play_sound && a[0]->o) rt.play_sound(sound_request(rt, f, self, a, false));
     });
     A(PlayOwnedSound) {
         USE;
-        if (rt.play_sound && a[0]->o) rt.play_sound(a[0]->o, (f.omitted & 4) ? 1.0f : std::clamp(a[2]->as_float(), 0.0f, 1.0f));
+        if (rt.play_sound && a[0]->o) rt.play_sound(sound_request(rt, f, self, a, true));
     });
-    A(StopSound) { USE; });
+    // KW: StopSound(optional Sound) stops the actor's sounds (that one, or all).
+    A(StopSound) {
+        USE;
+        if (rt.stop_sound) rt.stop_sound(self, a.empty() || (f.omitted & 1) ? nullptr : a[0]->o);
+    });
     // PlayMusic(Song, FadeInTime, optional bLoop, optional bStab). Without
     // bLoop the song loops (level music is started that way); a stab plays
     // over the current song instead of replacing it.
