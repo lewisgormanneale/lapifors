@@ -29,6 +29,10 @@ struct Terrain {
     int width = 0, height = 0;           // heightmap size in vertices
     std::vector<std::uint16_t> heights;  // width * height, row by row
     std::vector<TerrainLayer> layers;
+    // The deco layers' density maps (where grass or rocks are scattered).
+    // A texture layer painted with one of these is the editor's guide for
+    // that painting, not part of the ground.
+    std::vector<ObjectRef> deco_density_maps;
     std::vector<std::uint32_t> quad_visibility;  // one bit per quad, set = drawn; empty = all drawn
     std::vector<std::uint32_t> edge_turn;        // one bit per quad, set = other diagonal
 
