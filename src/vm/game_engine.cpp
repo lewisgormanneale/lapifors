@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <sstream>
 
@@ -215,6 +216,16 @@ void GameEngine::tick(float dt) {
         pending_travel_.clear();
         travel(url);
     }
+    // Input axes are made afresh each frame from the keys held down.
+    if (Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr) {
+        for (Object* o : {controller, rt_.prop(controller, "PlayerInput").o}) {
+            if (!o || !o->cls) continue;
+            for (Property* p : o->cls->properties)
+                if ((p->flags & kInput) && p->kind == PropKind::Float && static_cast<std::size_t>(p->slot) < o->props.size())
+                    o->props[static_cast<std::size_t>(p->slot)] = Value::flt(0);
+        }
+        apply_held_axes();
+    }
     if (world_) world_->tick(dt);
     view_ = world_ ? compute_view() : View{};
     // A server travel the game asked for (LevelInfo.NextURL) happens once its
@@ -328,17 +339,174 @@ void GameEngine::draw(int width, int height, DrawList& out) {
 }
 
 void GameEngine::key_event(int key, int action, float delta) {
+    // A key let go is always forgotten, wherever its press went.
+    if (action == 3) held_keys_.erase(std::remove(held_keys_.begin(), held_keys_.end(), key), held_keys_.end());
     if (gui_.key_event(key, action, delta)) return;
+    if (std::getenv("LAPIFORS_INPUT_LOG")) std::fprintf(stderr, "input: key %d action %d past menus\n", key, action);
     if (!master_ || !viewport_) return;
-    Function* fn = rt_.find_function(master_, intern("Process_KeyEvent"));
-    if (!fn) return;
-    for (const char* list : {"LocalInteractions", "GlobalInteractions"}) {
-        Object* holder = std::string_view(list) == "LocalInteractions" ? viewport_ : master_;
-        if (rt_.call(master_, fn, {rt_.prop(holder, list), Value::byte(static_cast<std::uint8_t>(key)),
-                                   Value::byte(static_cast<std::uint8_t>(action)), Value::flt(delta)})
-                .as_bool())
-            return;
+    if (Function* fn = rt_.find_function(master_, intern("Process_KeyEvent"))) {
+        for (const char* list : {"LocalInteractions", "GlobalInteractions"}) {
+            Object* holder = std::string_view(list) == "LocalInteractions" ? viewport_ : master_;
+            if (rt_.call(master_, fn, {rt_.prop(holder, list), Value::byte(static_cast<std::uint8_t>(key)),
+                                       Value::byte(static_cast<std::uint8_t>(action)), Value::flt(delta)})
+                    .as_bool())
+                return;
+        }
     }
+    bound_key(key, action);
+}
+
+// ---- Key bindings ----
+//
+// The player's ini binds key names to commands ("W=MoveForward"), and
+// Aliases[] name command lists. Of a command list, "Button X" holds the
+// controller's input byte X at 1 while the key is down, "Toggle X" flips it,
+// "Axis X Speed=S" adds S to the input float X every frame the key is held,
+// "OnRelease C" runs C when the key comes up, and anything else is a console
+// command run when the key goes down.
+
+std::string GameEngine::key_binding(int key) {
+    static const Enum* keys = nullptr;
+    if (!keys)
+        if (Object* e = rt_.load_object("Engine.EInputKey", nullptr)) keys = rt_.enum_for(e);
+    if (!keys || key < 0 || static_cast<std::size_t>(key) >= keys->values.size()) return "";
+    std::string name = name_text(keys->values[static_cast<std::size_t>(key)]);
+    if (name.size() > 3 && iequals(std::string_view(name).substr(0, 3), "IK_")) name = name.substr(3);
+    return rt_.config("User").get("Engine.Input", name).value_or("");
+}
+
+std::vector<std::string> GameEngine::expand_aliases(std::string_view commands, int depth) {
+    std::vector<std::string> out;
+    std::size_t start = 0;
+    while (start <= commands.size()) {
+        std::size_t bar = commands.find('|', start);
+        if (bar == std::string_view::npos) bar = commands.size();
+        const std::string part = trim(commands.substr(start, bar - start));
+        start = bar + 1;
+        if (part.empty()) continue;
+        // An alias: Aliases[i]=(Command="...",Alias=Name).
+        std::string expansion;
+        bool found = false;
+        if (depth < 4 && part.find(' ') == std::string::npos) {
+            for (const std::string& line : rt_.config("User").get_all("Engine.Input", "Aliases")) {
+                if (found) break;
+                const std::string* entry = &line;
+                const auto a = entry->find("Alias=");
+                const auto c = entry->find("Command=\"");
+                if (a == std::string::npos || c == std::string::npos) continue;
+                std::string alias = entry->substr(a + 6);
+                alias = alias.substr(0, alias.find_first_of(",)"));
+                if (!iequals(trim(alias), part)) continue;
+                const auto end = entry->find('"', c + 9);
+                if (end == std::string::npos) continue;
+                expansion = entry->substr(c + 9, end - (c + 9));
+                found = true;
+            }
+        }
+        if (found) {
+            for (auto& sub : expand_aliases(expansion, depth + 1)) out.push_back(std::move(sub));
+        } else {
+            out.push_back(part);
+        }
+    }
+    return out;
+}
+
+namespace {
+
+// The controller's input property, or its PlayerInput's.
+Value* input_property(Runtime& rt, Object* controller, std::string_view name) {
+    for (Object* o : {controller, controller ? rt.prop(controller, "PlayerInput").o : nullptr}) {
+        if (!o || !o->cls) continue;
+        if (Property* p = o->cls->find_property(intern(name)))
+            if (static_cast<std::size_t>(p->slot) < o->props.size()) return &o->props[static_cast<std::size_t>(p->slot)];
+    }
+    return nullptr;
+}
+
+void set_button(Value& v, bool on) {
+    if (v.type == ValueType::Bool) v = Value::boolean(on);
+    else v = Value::byte(on ? 1 : 0);
+}
+
+}  // namespace
+
+void GameEngine::bound_key(int key, int action) {
+    if (action != 1 && action != 3) return;  // press and release
+    Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
+    if (!controller) return;
+    const std::string binding = key_binding(key);
+    if (std::getenv("LAPIFORS_INPUT_LOG"))
+        std::fprintf(stderr, "input: key %d action %d -> '%s'\n", key, action, binding.c_str());
+    if (binding.empty()) return;
+    if (action == 1 && std::find(held_keys_.begin(), held_keys_.end(), key) == held_keys_.end())
+        held_keys_.push_back(key);
+    for (const std::string& command : expand_aliases(binding)) {
+        auto [verb, rest] = split_word(command);
+        if (iequals(verb, "Axis")) continue;  // while held, in apply_held_axes
+        if (iequals(verb, "Button")) {
+            if (Value* v = input_property(rt_, controller, split_word(rest).first)) set_button(*v, action == 1);
+        } else if (iequals(verb, "Toggle")) {
+            if (action == 1)
+                if (Value* v = input_property(rt_, controller, split_word(rest).first)) set_button(*v, !v->as_bool());
+        } else if (iequals(verb, "OnRelease")) {
+            if (action == 3) exec_player_command(rest);
+        } else if (action == 1) {
+            exec_player_command(command);
+        }
+    }
+}
+
+void GameEngine::apply_held_axes() {
+    Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
+    if (!controller) return;
+    for (int key : held_keys_) {
+        for (const std::string& command : expand_aliases(key_binding(key))) {
+            auto [verb, rest] = split_word(command);
+            if (!iequals(verb, "Axis")) continue;
+            auto [axis, options] = split_word(rest);
+            float speed = 1, invert = 1;
+            std::istringstream words(options);
+            for (std::string w; words >> w;) {
+                if (w.size() > 6 && iequals(std::string_view(w).substr(0, 6), "Speed=")) speed = std::strtof(w.c_str() + 6, nullptr);
+                else if (w.size() > 7 && iequals(std::string_view(w).substr(0, 7), "Invert=")) invert = std::strtof(w.c_str() + 7, nullptr);
+            }
+            Value* v = input_property(rt_, controller, axis);
+            if (v) *v = Value::flt(v->as_float() + speed * invert);
+            if (std::getenv("LAPIFORS_INPUT_LOG"))
+                std::fprintf(stderr, "input: %s %s = %g\n", rt_.describe(Value::object(controller)).c_str(),
+                             axis.c_str(), v ? v->as_float() : -1.0);
+        }
+    }
+}
+
+// A command from a key: the player controller's exec functions first, then
+// its pawn's and HUD's, then the engine's own commands.
+void GameEngine::exec_player_command(std::string_view command) {
+    auto [verb, rest] = split_word(command);
+    if (verb.empty()) return;
+    Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
+    for (Object* o : {controller, controller ? rt_.prop(controller, "PlayerInput").o : nullptr,
+                      controller ? rt_.prop(controller, "Pawn").o : nullptr,
+                      controller ? rt_.prop(controller, "myHUD").o : nullptr}) {
+        if (!o) continue;
+        Function* fn = rt_.find_function(o, intern(verb));
+        if (!fn || !(fn->function_flags & kFuncExec)) continue;
+        std::vector<Value> args;
+        std::istringstream words(rest);
+        for (Property* p : fn->properties) {
+            if (!(p->flags & kParm) || (p->flags & kReturnParm)) continue;
+            Value v;
+            std::string word;
+            if (p->kind == PropKind::String) std::getline(words >> std::ws, word);
+            else words >> word;
+            if (!word.empty()) rt_.import_text(*p, word, v);
+            args.push_back(v);
+        }
+        rt_.call(o, fn, std::move(args));
+        return;
+    }
+    exec(command);
 }
 
 void GameEngine::key_type(int key, const std::string& unicode) {

@@ -36,10 +36,11 @@ enum class PropKind : std::uint8_t {
 
 // Property flags (CPF_*) that the VM uses.
 constexpr std::uint32_t kParm = 0x80, kOutParm = 0x100, kReturnParm = 0x400, kOptionalParm = 0x10,
-                        kCoerceParm = 0x800, kSkipParm = 0x200, kConfig = 0x4000, kLocalized = 0x8000;
+                        kCoerceParm = 0x800, kSkipParm = 0x200, kConfig = 0x4000, kLocalized = 0x8000,
+                        kInput = 0x4;
 // Function flags (FUNC_*).
 constexpr std::uint32_t kFuncFinal = 0x1, kFuncIterator = 0x4, kFuncLatent = 0x8, kFuncSingular = 0x20,
-                        kFuncNative = 0x400, kFuncEvent = 0x800, kFuncOperator = 0x1000, kFuncStatic = 0x2000,
+                        kFuncExec = 0x200, kFuncNative = 0x400, kFuncEvent = 0x800, kFuncOperator = 0x1000, kFuncStatic = 0x2000,
                         kFuncDelegate = 0x100000;
 
 struct Property {
