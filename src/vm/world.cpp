@@ -5,6 +5,7 @@
 #include <map>
 
 #include "platform/text.h"
+#include "unreal/bsp_trace.h"
 #include "unreal/model.h"
 #include "unreal/skeletal.h"
 
@@ -39,6 +40,10 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
     auto lvl = unreal::read_level(*pkg, error);
     if (!lvl) return false;
     map_name = pkg->name_of_package();
+    {
+        std::string merr;
+        model = unreal::read_model(*pkg, lvl->model, merr);
+    }
     for (auto ref : lvl->actors) {
         if (ref <= 0) continue;
         Object* a = rt.object_for(*pkg, ref);
@@ -141,6 +146,7 @@ bool World::destroy(Object* a) {
     rt.call(a, "Destroyed", {});
     prop(a, "bDeleteMe") = Value::boolean(true);
     anims.erase(a);
+    std::erase_if(channel_anims, [a](const auto& e) { return e.first.first == a; });
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
     actors.erase(std::remove(actors.begin(), actors.end(), a), actors.end());
@@ -169,12 +175,31 @@ const std::map<std::string, std::pair<float, float>>& World::sequences(Object* m
     return it->second;
 }
 
-bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop) {
+World::Anim* World::anim(Object* actor, int channel) {
+    if (channel == 0) {
+        auto it = anims.find(actor);
+        return it == anims.end() ? nullptr : &it->second;
+    }
+    auto it = channel_anims.find({actor, channel});
+    return it == channel_anims.end() ? nullptr : &it->second;
+}
+
+bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel) {
     const auto& seqs = sequences(prop(actor, "Mesh").o);
     auto it = seqs.find(to_lower(name_text(sequence)));
-    if (it == seqs.end()) return false;
+    Anim& a = channel == 0 ? anims[actor] : channel_anims[{actor, channel}];
+    if (it == seqs.end()) {
+        // A sequence Lapifors cannot find (it may live in an animation set
+        // linked at run time) plays as if it took no time, so scripts that
+        // wait for its end go on.
+        a.sequence = sequence;
+        a.frame = 0;
+        a.rate = 1e6f;
+        a.looping = false;
+        a.playing = !loop;
+        return true;
+    }
     const auto [frames, fps] = it->second;
-    Anim& a = anims[actor];
     if (loop && a.playing && a.looping && a.sequence == sequence) {
         // LoopAnim on the running loop only changes its speed.
     } else {
@@ -187,28 +212,221 @@ bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop
     return true;
 }
 
-float World::anim_time_left(Object* actor) const {
-    auto it = anims.find(actor);
-    if (it == anims.end() || !it->second.playing || it->second.looping || it->second.rate <= 0) return 0;
-    return (1 - it->second.frame) / it->second.rate;
+float World::anim_time_left(Object* actor, int channel) const {
+    const Anim* a = nullptr;
+    if (channel == 0) {
+        if (auto it = anims.find(actor); it != anims.end()) a = &it->second;
+    } else if (auto it = channel_anims.find({actor, channel}); it != channel_anims.end()) {
+        a = &it->second;
+    }
+    if (!a || !a->playing || a->looping || a->rate <= 0) return 0;
+    return (1 - a->frame) / a->rate;
 }
 
 void World::tick_anims(float dt) {
-    std::vector<Object*> ended;
-    for (auto& [actor, a] : anims) {
-        if (!a.playing) continue;
+    std::vector<std::pair<Object*, int>> ended;
+    const auto advance = [&](Object* actor, int channel, Anim& a) {
+        if (!a.playing) return;
         a.frame += a.rate * dt;
-        if (a.frame < 1) continue;
+        if (a.frame < 1) return;
         if (a.looping) {
             a.frame -= std::floor(a.frame);
         } else {
             a.frame = 1;
             a.playing = false;
-            ended.push_back(actor);
+            ended.emplace_back(actor, channel);
+        }
+    };
+    for (auto& [actor, a] : anims) advance(actor, 0, a);
+    for (auto& [key, a] : channel_anims) advance(key.first, key.second, a);
+    // AnimEnd names the channel that finished. A pawn's goes to its
+    // controller, which passes it on (cutscene controllers wait on it there).
+    for (const auto& [actor, channel] : ended) {
+        if (prop(actor, "bDeleteMe").as_bool()) continue;
+        Object* controller = prop(actor, "Controller").o;
+        if (controller && !prop(controller, "bDeleteMe").as_bool())
+            rt.call(controller, "AnimEnd", {Value::integer(channel)});
+        else
+            rt.call(actor, "AnimEnd", {Value::integer(channel)});
+    }
+}
+
+namespace {
+
+constexpr std::uint8_t kPhysWalking = 1, kPhysFalling = 2;
+constexpr float kDefaultGravity = -950.0f;  // PhysicsVolume's default Gravity.Z
+constexpr float kMaxStepHeight = 35.0f;     // as Unreal's walking code
+constexpr float kMinFloorZ = 0.7f;          // steeper than this is a wall
+
+unreal::Vec3 vec_of(const Value& v) {
+    unreal::Vec3 out{};
+    for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
+    return out;
+}
+
+void set_vec(Value& v, const unreal::Vec3& x) {
+    if (v.elems.size() < 3) return;
+    for (std::size_t i = 0; i < 3; ++i) v.elems[i] = Value::flt(x[i]);
+}
+
+}  // namespace
+
+// Walking and falling against the level's BSP, for actors that collide with
+// the world: a simplified version of Unreal's physWalking and physFalling
+// (the actor is a point at the middle of its collision cylinder; traces
+// from it find floors and walls).
+void World::walk_or_fall(Object* a, float dt) {
+    const std::uint8_t physics = static_cast<std::uint8_t>(prop(a, "Physics").as_int());
+    const float height = std::max(1.0f, prop(a, "CollisionHeight").as_float());
+    const float radius = std::max(1.0f, prop(a, "CollisionRadius").as_float());
+    unreal::Vec3 loc = vec_of(prop(a, "Location"));
+    unreal::Vec3 vel = vec_of(prop(a, "Velocity"));
+    if (physics == kPhysWalking) {
+        // Acceleration (set by the controller) drives horizontal velocity.
+        const unreal::Vec3 acc = vec_of(prop(a, "Acceleration"));
+        const float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1]);
+        const float ground_speed = prop(a, "GroundSpeed").as_float();
+        if (acc_len > 0.01f) {
+            const float accel_rate = std::max(1.0f, prop(a, "AccelRate").as_float());
+            const float speed = ground_speed * std::min(1.0f, acc_len / accel_rate);
+            vel[0] = acc[0] / acc_len * speed;
+            vel[1] = acc[1] / acc_len * speed;
+        } else {
+            const float keep = std::max(0.0f, 1.0f - 8.0f * dt);
+            vel[0] *= keep;
+            vel[1] *= keep;
+        }
+        vel[2] = 0;
+    } else {
+        vel[2] += kDefaultGravity * dt;
+    }
+    // Move, stopping short of walls and sliding along them.
+    unreal::Vec3 target{loc[0] + vel[0] * dt, loc[1] + vel[1] * dt, loc[2] + vel[2] * dt};
+    if (physics == kPhysWalking) target[2] = loc[2];
+    const unreal::Vec3 dir{target[0] - loc[0], target[1] - loc[1], 0};
+    const float dir_len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]);
+    if (dir_len > 0.001f) {
+        const unreal::Vec3 probe{target[0] + dir[0] / dir_len * radius, target[1] + dir[1] / dir_len * radius, loc[2]};
+        if (auto wall = unreal::bsp_line_trace(*model, {loc[0], loc[1], loc[2]}, probe); wall && wall->time > 0) {
+            // Remove the part of the move into the wall.
+            const auto& n = wall->normal;
+            const float into = (target[0] - loc[0]) * n[0] + (target[1] - loc[1]) * n[1];
+            if (into < 0) {
+                target[0] -= n[0] * into;
+                target[1] -= n[1] * into;
+            }
+            const float vin = vel[0] * n[0] + vel[1] * n[1];
+            if (vin < 0) {
+                vel[0] -= n[0] * vin;
+                vel[1] -= n[1] * vin;
+            }
+            if (auto again = unreal::bsp_line_trace(*model, {loc[0], loc[1], loc[2]}, {target[0], target[1], loc[2]}); again)
+                target = {loc[0], loc[1], target[2]};
         }
     }
-    for (Object* actor : ended)
-        if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "AnimEnd", {Value::integer(0)});
+    // Blocking actors: a cylinder that would overlap one is pushed back out
+    // sideways, and both get Bump (once per contact, not every tick).
+    if (prop(a, "bBlockActors").as_bool()) {
+        for (Object* o : actors) {
+            if (o == a || prop(o, "bDeleteMe").as_bool()) continue;
+            if (!prop(o, "bCollideActors").as_bool() || !prop(o, "bBlockActors").as_bool()) continue;
+            const unreal::Vec3 ol = vec_of(prop(o, "Location"));
+            const float r = radius + prop(o, "CollisionRadius").as_float();
+            const float h = height + prop(o, "CollisionHeight").as_float();
+            if (std::fabs(target[2] - ol[2]) >= h) continue;
+            const float dx = target[0] - ol[0], dy = target[1] - ol[1];
+            const float d2 = dx * dx + dy * dy;
+            if (d2 >= r * r) continue;
+            // Already overlapping before the move: let it walk out.
+            const float bx = loc[0] - ol[0], by = loc[1] - ol[1];
+            if (bx * bx + by * by < r * r && d2 >= bx * bx + by * by) continue;
+            const float d = std::sqrt(d2);
+            const float nx = d > 0.001f ? dx / d : 1.0f, ny = d > 0.001f ? dy / d : 0.0f;
+            target[0] = ol[0] + nx * r;
+            target[1] = ol[1] + ny * r;
+            const float vin = vel[0] * nx + vel[1] * ny;
+            if (vin < 0) {
+                vel[0] -= nx * vin;
+                vel[1] -= ny * vin;
+            }
+            if (bumped_.insert(a < o ? std::make_pair(a, o) : std::make_pair(o, a)).second) {
+                rt.call(a, "Bump", {Value::object(o)});
+                rt.call(o, "Bump", {Value::object(a)});
+            }
+        }
+    }
+    // Floors: look below the cylinder's bottom (a step's height further when walking).
+    const float reach = physics == kPhysWalking ? kMaxStepHeight : 0.0f;
+    const unreal::Vec3 top{target[0], target[1], std::max(target[2], loc[2])};
+    const unreal::Vec3 bottom{target[0], target[1], target[2] - height - reach};
+    auto floor = unreal::bsp_line_trace(*model, top, bottom);
+    if (floor && floor->time > 0 && floor->normal[2] >= kMinFloorZ) {
+        target[2] = floor->location[2] + height;
+        if (physics == kPhysFalling) {
+            vel[2] = 0;
+            prop(a, "Physics") = Value::byte(kPhysWalking);
+            Value normal = prop(a, "Location");
+            set_vec(normal, floor->normal);
+            rt.call(a, "Landed", {normal});
+        }
+    } else if (physics == kPhysWalking) {
+        prop(a, "Physics") = Value::byte(kPhysFalling);
+        rt.call(a, "Falling", {});
+    }
+    set_vec(prop(a, "Location"), target);
+    set_vec(prop(a, "Velocity"), vel);
+}
+
+// Touch and UnTouch: moving actors against everything that collides with
+// actors, as overlapping collision cylinders (Unreal's Touching list).
+void World::update_touching() {
+    std::set<std::pair<Object*, Object*>> now;
+    std::vector<Object*> colliders;
+    for (Object* a : actors)
+        if (!prop(a, "bDeleteMe").as_bool() && prop(a, "bCollideActors").as_bool()) colliders.push_back(a);
+    for (Object* m : colliders) {
+        if (prop(m, "Physics").as_int() == 0 || prop(m, "bStatic").as_bool()) continue;
+        const unreal::Vec3 ml = vec_of(prop(m, "Location"));
+        const float mr = prop(m, "CollisionRadius").as_float(), mh = prop(m, "CollisionHeight").as_float();
+        for (Object* o : colliders) {
+            if (o == m) continue;
+            const unreal::Vec3 ol = vec_of(prop(o, "Location"));
+            const float r = mr + prop(o, "CollisionRadius").as_float();
+            const float h = mh + prop(o, "CollisionHeight").as_float();
+            const float dx = ml[0] - ol[0], dy = ml[1] - ol[1];
+            if (dx * dx + dy * dy > r * r || std::fabs(ml[2] - ol[2]) > h) continue;
+            // One record per pair, whichever moved.
+            now.insert(m < o ? std::make_pair(m, o) : std::make_pair(o, m));
+        }
+    }
+    for (const auto& pair : now)
+        if (!touching_.count(pair)) {
+            rt.call(pair.first, "Touch", {Value::object(pair.second)});
+            rt.call(pair.second, "Touch", {Value::object(pair.first)});
+        }
+    for (const auto& pair : touching_)
+        if (!now.count(pair)) {
+            if (!prop(pair.first, "bDeleteMe").as_bool()) rt.call(pair.first, "UnTouch", {Value::object(pair.second)});
+            if (!prop(pair.second, "bDeleteMe").as_bool()) rt.call(pair.second, "UnTouch", {Value::object(pair.first)});
+        }
+    touching_ = std::move(now);
+}
+
+void World::tick_physics(float dt) {
+    if (!model || dt <= 0) return;
+    for (Object* a : std::vector<Object*>(actors)) {
+        if (prop(a, "bDeleteMe").as_bool() || !prop(a, "bCollideWorld").as_bool()) continue;
+        const int physics = prop(a, "Physics").as_int();
+        if (physics == kPhysWalking || physics == kPhysFalling) walk_or_fall(a, dt);
+    }
+    update_touching();
+    // Pairs that have moved apart can bump again.
+    std::erase_if(bumped_, [&](const std::pair<Object*, Object*>& p) {
+        if (prop(p.first, "bDeleteMe").as_bool() || prop(p.second, "bDeleteMe").as_bool()) return true;
+        const unreal::Vec3 a = vec_of(prop(p.first, "Location")), b = vec_of(prop(p.second, "Location"));
+        const float r = prop(p.first, "CollisionRadius").as_float() + prop(p.second, "CollisionRadius").as_float() + 1.0f;
+        return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) > r * r;
+    });
 }
 
 void World::tick(float dt) {
@@ -253,6 +471,7 @@ void World::tick(float dt) {
         }
         rt.run_state_code(a);
     }
+    tick_physics(dt);
 }
 
 // ---- Natives ----
@@ -353,12 +572,14 @@ void register_engine_natives(Runtime& rt) {
     A(PlayAnim) {
         USE;
         const float rate = (f.omitted & 2) ? 1.0f : a[1]->as_float();
-        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, false));
+        const int channel = (f.omitted & 8) ? 0 : a[3]->as_int();
+        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, false, channel));
     });
     A(LoopAnim) {
         USE;
         const float rate = (f.omitted & 2) ? 1.0f : a[1]->as_float();
-        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, true));
+        const int channel = (f.omitted & 8) ? 0 : a[3]->as_int();
+        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, true, channel));
     });
     A(GetAnimSequence) {
         USE;
@@ -371,7 +592,8 @@ void register_engine_natives(Runtime& rt) {
     A(FinishAnim) {
         USE;
         if (rt.world) {
-            const float left = W(rt).anim_time_left(self);
+            const int channel = (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int();
+            const float left = W(rt).anim_time_left(self, channel);
             if (left > 0) self->sleep_until = rt.time + left;
         }
     });
@@ -379,8 +601,9 @@ void register_engine_natives(Runtime& rt) {
     A(IsAnimating) {
         USE;
         if (!rt.world) return;
-        auto it = W(rt).anims.find(self);
-        r = Value::boolean(it != W(rt).anims.end() && it->second.playing);
+        const int channel = (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int();
+        const World::Anim* an = W(rt).anim(self, channel);
+        r = Value::boolean(an && an->playing);
     });
     A(HasAnim) {
         USE;
@@ -390,7 +613,9 @@ void register_engine_natives(Runtime& rt) {
     });
     A(StopAnimating) {
         USE;
-        if (rt.world) W(rt).anims.erase(self);
+        if (!rt.world) return;
+        W(rt).anims.erase(self);
+        std::erase_if(W(rt).channel_anims, [self](const auto& e) { return e.first.first == self; });
     });
     A(AnimBlendParams) { USE; });
     A(AnimBlendToAlpha) { USE; });
@@ -400,11 +625,11 @@ void register_engine_natives(Runtime& rt) {
         *a[2] = Value::flt(0);
         *a[3] = Value::flt(0);
         if (!rt.world) return;
-        auto it = W(rt).anims.find(self);
-        if (it == W(rt).anims.end()) return;
-        *a[1] = Value::name(it->second.sequence);
-        *a[2] = Value::flt(it->second.frame);
-        *a[3] = Value::flt(it->second.playing ? it->second.rate : 0);
+        const World::Anim* an = W(rt).anim(self, a[0]->as_int());
+        if (!an) return;
+        *a[1] = Value::name(an->sequence);
+        *a[2] = Value::flt(an->frame);
+        *a[3] = Value::flt(an->playing ? an->rate : 0);
     });
     A(AnimIsInGroup) { USE; r = Value::boolean(false); });
     A(EnableChannelNotify) { USE; });
@@ -412,6 +637,19 @@ void register_engine_natives(Runtime& rt) {
     A(SetAnimFrame) { USE; });
     A(LockRootMotion) { USE; });
     A(AttachToBone) { USE; r = Value::boolean(true); });
+    // Bone queries for scripts: no skeleton is posed here, so a bone is at
+    // the actor's own place and turns are ignored.
+    A(GetBoneCoords) {
+        USE;
+        // Coords: Origin, XAxis, YAxis, ZAxis.
+        if (!rt.world || r.elems.size() < 4) return;
+        r.elems[0] = W(rt).prop(self, "Location");
+        const float axes[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        for (std::size_t i = 0; i < 3; ++i)
+            if (r.elems[i + 1].elems.size() >= 3)
+                for (std::size_t k = 0; k < 3; ++k) r.elems[i + 1].elems[k] = Value::flt(axes[i][k]);
+    });
+    A(SetBoneRotation) { USE; });
     A(DetachFromBone) { USE; r = Value::boolean(true); });
     // Sound: not wired to audio yet.
     A(PlaySound) { USE; });
@@ -421,13 +659,37 @@ void register_engine_natives(Runtime& rt) {
     A(StopMusic) { USE; });
     A(StopAllMusic) { USE; });
     A(GetSoundDuration) { USE; r = Value::flt(1.0f); });
-    // World queries: no collision yet.
+    // World queries: zero-extent line traces against the level's BSP (actors
+    // and extents are not collided with yet).
     A(Trace) {
         USE;
-        *a[0] = a[2]->type == ValueType::None ? *a[0] : *a[2];  // HitLocation = End
+        // Trace(out HitLocation, out HitNormal, End, optional Start, ...)
+        const Value& end = *a[2];
+        const Value start = (f.omitted & 8) ? W(rt).prop(self, "Location") : *a[3];
         r = Value::object(nullptr);
+        *a[0] = end;
+        if (!rt.world || !W(rt).model || start.elems.size() < 3 || end.elems.size() < 3) return;
+        const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
+        const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
+        if (auto hit = unreal::bsp_line_trace(*W(rt).model, s3, e3)) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                a[0]->elems[k] = Value::flt(hit->location[k]);
+                if (a[1]->elems.size() >= 3) a[1]->elems[k] = Value::flt(hit->normal[k]);
+            }
+            r = Value::object(W(rt).level);  // the world is hit as the LevelInfo
+        }
     });
-    A(FastTrace) { USE; r = Value::boolean(true); });
+    A(FastTrace) {
+        USE;
+        // FastTrace(End, optional Start): true when nothing is in the way.
+        const Value& end = *a[0];
+        const Value start = (f.omitted & 2) ? W(rt).prop(self, "Location") : *a[1];
+        r = Value::boolean(true);
+        if (!rt.world || !W(rt).model || start.elems.size() < 3 || end.elems.size() < 3) return;
+        const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
+        const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
+        r = Value::boolean(!unreal::bsp_line_trace(*W(rt).model, s3, e3));
+    });
     A(PlayerCanSeeMe) { USE; r = Value::boolean(true); });
     A(MakeNoise) { USE; });
     A(OnlyAffectPawns) { USE; });

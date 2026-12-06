@@ -5,8 +5,12 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
+
+#include "unreal/model.h"
 
 #include "vm/runtime.h"
 
@@ -22,6 +26,7 @@ struct World {
     std::string map_name;         // e.g. "HP_Preamble"
     Class* actor_class = nullptr;
     Object* world_info = nullptr;  // Level.WorldInfo, kept across levels
+    std::optional<unreal::Model> model;  // the level's BSP, for collision
     bool begun_play = false;       // spawning runs begin-play events only after this
 
 
@@ -41,12 +46,14 @@ struct World {
         float frame = 0, rate = 0;
         bool looping = false, playing = false;
     };
-    std::map<Object*, Anim> anims;
+    std::map<Object*, Anim> anims;  // channel 0
+    std::map<std::pair<Object*, int>, Anim> channel_anims;  // the other channels
     // Starts `sequence` on an actor (play_rate 1 is the sequence's own speed);
     // false when the actor's mesh has no such sequence.
-    bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop);
+    bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel = 0);
     // Seconds until a non-looping animation ends (0 when none plays).
-    float anim_time_left(Object* actor) const;
+    float anim_time_left(Object* actor, int channel = 0) const;
+    Anim* anim(Object* actor, int channel);
 
     // A property by name (cached per class); a dummy if the class has none.
     Value& prop(Object* o, std::string_view name);
@@ -60,6 +67,11 @@ private:
     std::map<Object*, std::map<std::string, std::pair<float, float>>> sequences_;
     const std::map<std::string, std::pair<float, float>>& sequences(Object* mesh);
     void tick_anims(float dt);
+    void tick_physics(float dt);
+    void update_touching();
+    std::set<std::pair<Object*, Object*>> touching_;
+    std::set<std::pair<Object*, Object*>> bumped_;  // pairs in blocking contact  // (mover, other), both touched
+    void walk_or_fall(Object* a, float dt);
     void begin_play(Object* a);
     void assign_location(Object* a, const Value& v);
 };
