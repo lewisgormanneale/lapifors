@@ -6,6 +6,7 @@
 
 #include "platform/text.h"
 #include "unreal/model.h"
+#include "unreal/skeletal.h"
 
 namespace lapifors::vm {
 
@@ -139,15 +140,81 @@ bool World::destroy(Object* a) {
     if (prop(a, "bNoDelete").as_bool() || prop(a, "bStatic").as_bool()) return false;
     rt.call(a, "Destroyed", {});
     prop(a, "bDeleteMe") = Value::boolean(true);
+    anims.erase(a);
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
     actors.erase(std::remove(actors.begin(), actors.end(), a), actors.end());
     return true;
 }
 
+const std::map<std::string, std::pair<float, float>>& World::sequences(Object* mesh) {
+    auto [it, added] = sequences_.emplace(mesh, std::map<std::string, std::pair<float, float>>{});
+    if (!added || !mesh || !mesh->source) return it->second;
+    const unreal::Package& pkg = *mesh->source.pkg;
+    std::string error;
+    auto m = unreal::read_skeletal_mesh(pkg, mesh->source.ref, error);
+    if (!m || !m->animation) return it->second;
+    // The default animation is usually beside the mesh; an import is looked
+    // up by name in the same package first, then through the package set.
+    unreal::ObjectHandle anim{&pkg, m->animation};
+    if (m->animation < 0) {
+        const unreal::ObjectRef local = pkg.find_export(pkg.object_name(m->animation), "MeshAnimation");
+        anim = local > 0 ? unreal::ObjectHandle{&pkg, local} : rt.packages().resolve(pkg, m->animation);
+    }
+    if (!anim) return it->second;
+    auto a = unreal::read_mesh_animation(*anim.pkg, anim.ref, error);
+    if (!a) return it->second;
+    for (const auto& seq : a->sequences)
+        it->second[to_lower(seq.name)] = {static_cast<float>(seq.num_frames), seq.rate};
+    return it->second;
+}
+
+bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop) {
+    const auto& seqs = sequences(prop(actor, "Mesh").o);
+    auto it = seqs.find(to_lower(name_text(sequence)));
+    if (it == seqs.end()) return false;
+    const auto [frames, fps] = it->second;
+    Anim& a = anims[actor];
+    if (loop && a.playing && a.looping && a.sequence == sequence) {
+        // LoopAnim on the running loop only changes its speed.
+    } else {
+        a.frame = 0;
+    }
+    a.sequence = sequence;
+    a.rate = frames > 0 ? (play_rate > 0 ? play_rate : 1.0f) * fps / frames : 0;
+    a.looping = loop;
+    a.playing = true;
+    return true;
+}
+
+float World::anim_time_left(Object* actor) const {
+    auto it = anims.find(actor);
+    if (it == anims.end() || !it->second.playing || it->second.looping || it->second.rate <= 0) return 0;
+    return (1 - it->second.frame) / it->second.rate;
+}
+
+void World::tick_anims(float dt) {
+    std::vector<Object*> ended;
+    for (auto& [actor, a] : anims) {
+        if (!a.playing) continue;
+        a.frame += a.rate * dt;
+        if (a.frame < 1) continue;
+        if (a.looping) {
+            a.frame -= std::floor(a.frame);
+        } else {
+            a.frame = 1;
+            a.playing = false;
+            ended.push_back(actor);
+        }
+    }
+    for (Object* actor : ended)
+        if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "AnimEnd", {Value::integer(0)});
+}
+
 void World::tick(float dt) {
     rt.time += dt;
     if (level) prop(level, "TimeSeconds") = Value::flt(static_cast<float>(rt.time));
+    tick_anims(dt);
     std::vector<Object*> now = actors;
     ticked_ = !ticked_;
     if (!player_controller_class_) player_controller_class_ = rt.find_class("Engine", "PlayerController");
@@ -282,25 +349,63 @@ void register_engine_natives(Runtime& rt) {
     A(SetStaticMesh) { USE; if (rt.world) W(rt).prop(self, "StaticMesh") = Value::object(a[0]->o); });
     A(LinkMesh) { USE; if (rt.world) W(rt).prop(self, "Mesh") = Value::object(a[0]->o); });
     A(SetOpacity) { USE; });
-    // Animation: no animation system yet; scripts see animations as instantly done.
-    // The sequence an actor last started is remembered for GetAnimSequence.
-    static std::map<Object*, NameId> anim_sequence;
-    A(PlayAnim) { USE; anim_sequence[self] = a[0]->i; r = Value::boolean(true); });
-    A(LoopAnim) { USE; anim_sequence[self] = a[0]->i; r = Value::boolean(true); });
+    // Animation: one channel per actor, timed from the mesh's sequences.
+    A(PlayAnim) {
+        USE;
+        const float rate = (f.omitted & 2) ? 1.0f : a[1]->as_float();
+        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, false));
+    });
+    A(LoopAnim) {
+        USE;
+        const float rate = (f.omitted & 2) ? 1.0f : a[1]->as_float();
+        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, true));
+    });
     A(GetAnimSequence) {
         USE;
-        auto it = anim_sequence.find(self);
-        r = Value::name(it == anim_sequence.end() ? 0 : it->second);
+        if (!rt.world) return;
+        auto it = W(rt).anims.find(self);
+        r = Value::name(it == W(rt).anims.end() ? 0 : it->second.sequence);
     });
     A(TweenAnim) { USE; r = Value::boolean(true); });
-    A(FinishAnim) { USE; });
+    // Latent: the state code waits until the animation ends.
+    A(FinishAnim) {
+        USE;
+        if (rt.world) {
+            const float left = W(rt).anim_time_left(self);
+            if (left > 0) self->sleep_until = rt.time + left;
+        }
+    });
     A(FinishInterpolation) { USE; });
-    A(IsAnimating) { USE; r = Value::boolean(false); });
-    A(HasAnim) { USE; r = Value::boolean(true); });
-    A(StopAnimating) { USE; });
+    A(IsAnimating) {
+        USE;
+        if (!rt.world) return;
+        auto it = W(rt).anims.find(self);
+        r = Value::boolean(it != W(rt).anims.end() && it->second.playing);
+    });
+    A(HasAnim) {
+        USE;
+        if (!rt.world) return;
+        // An actor with no readable animation set is taken to have it.
+        r = Value::boolean(true);
+    });
+    A(StopAnimating) {
+        USE;
+        if (rt.world) W(rt).anims.erase(self);
+    });
     A(AnimBlendParams) { USE; });
     A(AnimBlendToAlpha) { USE; });
-    A(GetAnimParams) { USE; *a[1] = Value::name(0); *a[2] = Value::flt(0); *a[3] = Value::flt(0); });
+    A(GetAnimParams) {
+        USE;
+        *a[1] = Value::name(0);
+        *a[2] = Value::flt(0);
+        *a[3] = Value::flt(0);
+        if (!rt.world) return;
+        auto it = W(rt).anims.find(self);
+        if (it == W(rt).anims.end()) return;
+        *a[1] = Value::name(it->second.sequence);
+        *a[2] = Value::flt(it->second.frame);
+        *a[3] = Value::flt(it->second.playing ? it->second.rate : 0);
+    });
     A(AnimIsInGroup) { USE; r = Value::boolean(false); });
     A(EnableChannelNotify) { USE; });
     A(FreezeAnimAt) { USE; });
@@ -448,6 +553,8 @@ void register_engine_natives(Runtime& rt) {
         return actors_of(a, [&](Object* x) { return W(rt).prop(x, "Base").o == self; });
     });
     iter("Actor", "TouchingActors", [](Frame&, Object*, Args&) { return std::vector<std::vector<Value>>{}; });
+    // No collision yet: traces hit nothing.
+    iter("Actor", "TraceActors", [](Frame&, Object*, Args&) { return std::vector<std::vector<Value>>{}; });
     for (const char* name : {"RadiusActors", "VisibleActors", "VisibleCollidingActors", "CollidingActors"}) {
         iter("Actor", name, [actors_of, &rt](Frame& f, Object* self, Args& a) {
             const float radius = a[2]->f;
