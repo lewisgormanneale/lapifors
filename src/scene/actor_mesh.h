@@ -20,9 +20,26 @@ struct ActorMesh {
     // One mesh per material, textures indexed into `textures`.
     std::vector<SceneMesh> meshes;
     std::vector<SceneTexture> textures;
+    // Per part: the mesh's texture slot (an actor's Skins[slot] replaces it)
+    // and the material's poly flags (masked, translucent...).
+    std::vector<std::size_t> slots;
+    std::vector<std::uint32_t> poly_flags;
+    // Per texture slot: the mesh's own material (empty when it has none).
+    std::vector<unreal::ObjectHandle> slot_materials;
     // Mesh space to actor space: the mesh's own scale, origin and rotation.
     render::Mat4 local;
 };
+
+// A material decoded for drawing on a skeletal mesh: its texture, and how it
+// blends once the mesh material's poly flags are applied. Opaque textures get
+// full alpha, so the renderer's alpha test keeps every texel.
+struct ActorMaterial {
+    std::string name;
+    unreal::RgbaImage image;
+    unreal::BlendMode blend = unreal::BlendMode::Opaque;
+};
+std::optional<ActorMaterial> load_actor_material(unreal::PackageSet& set, unreal::ObjectHandle material,
+                                                 std::uint32_t poly_flags, std::string& error);
 
 std::optional<ActorMesh> build_actor_mesh(unreal::PackageSet& set, unreal::ObjectHandle mesh, std::string& error);
 

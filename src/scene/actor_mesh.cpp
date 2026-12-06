@@ -14,6 +14,9 @@ using namespace unreal;
 
 namespace {
 
+// UE2's PolyFlags on a mesh material.
+constexpr std::uint32_t kPfMasked = 0x2, kPfTranslucent = 0x4, kPfModulated = 0x40;
+
 std::optional<ActorMesh> build(PackageSet& set, ObjectHandle handle, const SkeletalMesh* mesh,
                                std::vector<std::vector<std::uint16_t>>* part_wedges, std::string& error) {
     const std::vector<Vec3> points = skin(*mesh, reference_pose(*mesh));
@@ -27,25 +30,35 @@ std::optional<ActorMesh> build(PackageSet& set, ObjectHandle handle, const Skele
         mesh->scale);
     const render::Mat4 shift = render::unreal_transform({-mesh->origin[0], -mesh->origin[1], -mesh->origin[2]}, {0, 0, 0}, {1, 1, 1});
     out.local = render::multiply(rs, shift);
+    // The mesh's own material for each texture slot. Slots past these (or
+    // empty ones) are for the actor's Skins to fill.
+    std::size_t slots = mesh->textures.size();
+    for (const auto& mm : mesh->materials) slots = std::max(slots, static_cast<std::size_t>(std::max(0, mm.texture)) + 1);
+    out.slot_materials.resize(slots);
+    for (std::size_t i = 0; i < mesh->textures.size(); ++i)
+        if (mesh->textures[i]) out.slot_materials[i] = set.resolve(*handle.pkg, mesh->textures[i]);
     std::map<std::size_t, std::size_t> by_material;
     for (const auto& t : mesh->triangles) {
         auto [it, added] = by_material.emplace(t.material, out.meshes.size());
         if (added) {
             SceneMesh m;
             m.name = mesh->name + " material " + std::to_string(t.material);
+            std::size_t slot = 0;
+            std::uint32_t flags = 0;
             if (t.material < mesh->materials.size()) {
-                const std::int32_t tex = mesh->materials[t.material].texture;
-                if (tex >= 0 && static_cast<std::size_t>(tex) < mesh->textures.size() && mesh->textures[static_cast<std::size_t>(tex)]) {
-                    std::string merr;
-                    if (auto r = resolve_material(set, *handle.pkg, mesh->textures[static_cast<std::size_t>(tex)], merr)) {
-                        if (auto img = load_texture(set, r->texture, merr)) {
-                            m.blend = r->blend;
-                            out.textures.push_back({r->texture.pkg->object_path(r->texture.ref), std::move(*img)});
-                            m.texture = static_cast<int>(out.textures.size() - 1);
-                        }
-                    }
+                slot = static_cast<std::size_t>(std::max(0, mesh->materials[t.material].texture));
+                flags = mesh->materials[t.material].poly_flags;
+            }
+            if (slot < out.slot_materials.size() && out.slot_materials[slot]) {
+                std::string merr;
+                if (auto mat = load_actor_material(set, out.slot_materials[slot], flags, merr)) {
+                    m.blend = mat->blend;
+                    out.textures.push_back({std::move(mat->name), std::move(mat->image)});
+                    m.texture = static_cast<int>(out.textures.size() - 1);
                 }
             }
+            out.slots.push_back(slot);
+            out.poly_flags.push_back(flags);
             out.meshes.push_back(std::move(m));
             if (part_wedges) part_wedges->emplace_back();
         }
@@ -73,6 +86,30 @@ std::optional<ActorMesh> build(PackageSet& set, ObjectHandle handle, const Skele
 }
 
 }  // namespace
+
+std::optional<ActorMaterial> load_actor_material(PackageSet& set, ObjectHandle material, std::uint32_t poly_flags,
+                                                 std::string& error) {
+    if (!material) {
+        error = "no material";
+        return std::nullopt;
+    }
+    auto r = resolve_material(set, *material.pkg, material.ref, error);
+    if (!r) return std::nullopt;
+    auto img = load_texture(set, r->texture, error);
+    if (!img) return std::nullopt;
+    ActorMaterial out;
+    out.name = r->texture.pkg->object_path(r->texture.ref);
+    out.blend = r->blend;
+    if (out.blend == BlendMode::Opaque) {
+        if (poly_flags & kPfModulated) out.blend = BlendMode::Modulated;
+        else if (poly_flags & kPfTranslucent) out.blend = BlendMode::Translucent;
+        else if (poly_flags & kPfMasked) out.blend = BlendMode::Masked;
+    }
+    if (out.blend == BlendMode::Opaque || out.blend == BlendMode::Modulated)
+        for (std::size_t i = 3; i < img->rgba.size(); i += 4) img->rgba[i] = 255;
+    out.image = std::move(*img);
+    return out;
+}
 
 std::optional<ActorMesh> build_actor_mesh(PackageSet& set, ObjectHandle handle, std::string& error) {
     if (!handle) {

@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <cmath>
 #include <map>
+#include <optional>
+#include <tuple>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,7 +24,11 @@
 #include "vm/gui.h"
 #include "vm/raster.h"
 #include "vm/natives.h"
+#include "app/actor_draw.h"
+#include "render/types.h"
 #include "scene/actor_mesh.h"
+#include "scene/level_scene.h"
+#include "scene/soft_raster.h"
 #include "vm/runtime.h"
 #include "vm/world.h"
 
@@ -40,7 +46,8 @@ int usage() {
                  "       lapifors vm <system folder> --boot MAP.unr [--seconds S] [--size WxH] [--mouse X,Y]\n"
                  "                                     [--click X,Y,SECONDS] [--key CODE,FROM,TO] [--screenshot FILE] [--list]\n"
                  "                                     [--dump CLASS] [--debug-console]\n"
-                 "                                     [--skip-cutscenes]\n"
+                 "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
+                 "                                     [--look-at ACTOR[,DISTANCE]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -53,7 +60,11 @@ int usage() {
                  "implemented yet. --dump prints the actors of a class afterwards.\n"
                  "--boot runs the game as the engine would (player, console, menus) and can\n"
                  "save the frame's 2D layer, drawn on the CPU, as a PNG; --list prints what\n"
-                 "the frame draws.\n"
+                 "the frame draws. --world-shot saves the 3D world and its characters as\n"
+                 "the player sees them, drawn on the CPU (no GPU needed); --actors lists\n"
+                 "the skeletal meshes and the material each of their parts draws with.\n"
+                 "--look-at (repeatable) also saves FILE-ACTOR.png, from in front of that actor.\n"
+                 "LAPIFORS_REFERENCE_POSE=1 draws world shots' meshes unposed.\n"
                  "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
                  "(load_object logs object loading).\n"
                  "--decompile prints a class, function or state's compiled script as text.\n");
@@ -103,6 +114,98 @@ void dump_object(vm::Runtime& rt, const vm::Object* o, int depth) {
         }
     }
     for (const vm::Object* x : inner) dump_object(rt, x, depth + 1);
+}
+
+
+// The 3D view as `lapifors run` draws it (level, then skeletal-mesh actors
+// with their Skins), rasterized on the CPU, for checking without a GPU.
+bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string& file, int w, int h,
+                     const std::string& look_at, float distance, std::string& error) {
+    auto v = engine.view();
+    if (!look_at.empty()) {
+        // A camera in front of the named actor, facing it, `distance` away.
+        vm::Object* target = nullptr;
+        for (vm::Object* a : engine.world().actors)
+            if (iequals(vm::name_text(a->name), look_at)) target = a;
+        if (!target) {
+            error = "no actor named " + look_at;
+            return false;
+        }
+        const vm::Value& loc = rt.prop(target, "Location");
+        const vm::Value& rot = rt.prop(target, "Rotation");
+        if (loc.elems.size() < 3 || rot.elems.size() < 3) {
+            error = look_at + " has no location";
+            return false;
+        }
+        const float yaw = static_cast<float>(rot.elems[1].as_int()) * 3.14159265f / 32768.0f;
+        const float lift = distance * 0.3f;
+        v.valid = true;
+        v.location = {loc.elems[0].as_float() + std::cos(yaw) * distance, loc.elems[1].as_float() + std::sin(yaw) * distance,
+                      loc.elems[2].as_float() + lift};
+        v.rotation = {-std::atan2(lift - 20.0f, distance), yaw + 3.14159265f, 0};
+        v.fov = 60;
+    }
+    if (!v.valid) {
+        error = "the game has no view yet";
+        return false;
+    }
+    auto level = scene::build_level_scene(engine.map_path(), error);
+    if (!level) return false;
+    const float aspect = static_cast<float>(w) / static_cast<float>(h);
+    const float fov_y = 2.0f * std::atan(std::tan(v.fov * 3.14159265f / 360.0f) / aspect);
+    const render::Mat4 vp = render::multiply(render::perspective(fov_y, aspect, 4.0f, 65536.0f),
+                                             render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
+    scene::SoftRaster raster(w, h, {0, 0, 0});
+    for (int pass = 0; pass < 2; ++pass)
+        for (const auto& d : level->draws) {
+            const auto& m = level->meshes[d.mesh];
+            if (m.blend == unreal::BlendMode::Modulated) continue;
+            if ((m.blend == unreal::BlendMode::Opaque) != (pass == 0)) continue;
+            raster.draw(m.vertices, m.indices, m.texture >= 0 ? &level->textures[static_cast<std::size_t>(m.texture)].image : nullptr,
+                        render::multiply(vp, d.transform));
+        }
+    std::map<vm::Object*, std::optional<scene::ActorModel>> models;
+    std::map<std::tuple<const unreal::Package*, unreal::ObjectRef, std::uint32_t>, std::optional<scene::ActorMaterial>> materials;
+    std::vector<std::vector<render::Vertex>> posed;
+    std::size_t drawn = 0;
+    for (vm::Object* a : engine.world().actors) {
+        if (rt.prop(a, "bDeleteMe").as_bool() || rt.prop(a, "bHidden").as_bool()) continue;
+        if (rt.prop(a, "DrawType").as_int() != 2) continue;
+        vm::Object* mesh = rt.prop(a, "Mesh").o;
+        if (!mesh || !mesh->source) continue;
+        auto mit = models.find(mesh);
+        if (mit == models.end()) {
+            std::string merr;
+            mit = models.emplace(mesh, scene::build_actor_model(rt.packages(), mesh->source, merr)).first;
+        }
+        if (!mit->second) continue;
+        const scene::ActorModel& model = *mit->second;
+        bool is_posed = false;
+        static const bool reference_pose = std::getenv("LAPIFORS_REFERENCE_POSE") != nullptr;
+        if (auto anim = engine.world().anims.find(a); !reference_pose && anim != engine.world().anims.end() && anim->second.sequence)
+            is_posed = scene::pose_actor_model(model, vm::name_text(anim->second.sequence), anim->second.frame, posed);
+        const render::Mat4 mvp = render::multiply(vp, actor_mesh_transform(rt, a, model.drawable));
+        for (std::size_t p = 0; p < model.drawable.meshes.size(); ++p) {
+            const unreal::ObjectHandle source = actor_part_material(rt, a, model.drawable, p);
+            const std::uint32_t flags = model.drawable.poly_flags[p];
+            auto key = std::make_tuple(source.pkg, source.ref, flags);
+            auto it = materials.find(key);
+            if (it == materials.end()) {
+                std::string merr;
+                it = materials.emplace(key, source ? scene::load_actor_material(rt.packages(), source, flags, merr) : std::nullopt).first;
+            }
+            if (it->second && it->second->blend == unreal::BlendMode::Modulated) continue;
+            const auto& verts = is_posed && p < posed.size() ? posed[p] : model.drawable.meshes[p].vertices;
+            raster.draw(verts, model.drawable.meshes[p].indices, it->second ? &it->second->image : nullptr, mvp);
+        }
+        ++drawn;
+    }
+    std::printf("world shot: %zu skeletal-mesh actors drawn\n", drawn);
+    if (!write_png(path_from_utf8(file), raster.rgba(), w, h)) {
+        error = "cannot write " + file;
+        return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -234,6 +337,8 @@ int run_vm(std::span<char*> args) {
         struct Hold { int key; float t0, t1; bool down = false, done = false; };
         std::vector<Hold> holds;
         bool actors = false;
+        std::string world_shot;
+        std::vector<std::pair<std::string, float>> look_ats;  // actor, distance
         bool debug_console = false, skip_cutscenes = false;
         for (std::size_t i = 3; i < args.size(); i += 2) {
             const std::string_view opt = args[i];
@@ -244,6 +349,16 @@ int run_vm(std::span<char*> args) {
             if (i + 1 >= args.size()) return usage();
             if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
             else if (opt == "--screenshot") shot = args[i + 1];
+            else if (opt == "--world-shot") world_shot = args[i + 1];
+            else if (opt == "--look-at") {
+                std::string name = args[i + 1];
+                float distance = 150;
+                if (auto comma = name.find(','); comma != std::string::npos) {
+                    distance = static_cast<float>(std::atof(name.c_str() + comma + 1));
+                    name.resize(comma);
+                }
+                look_ats.emplace_back(name, distance);
+            }
             else if (opt == "--dump") dump = args[i + 1];
             else if (opt == "--size" && std::sscanf(args[i + 1], "%dx%d", &w, &h) == 2) {}
             else if (opt == "--mouse") {
@@ -354,6 +469,31 @@ int run_vm(std::span<char*> args) {
                                 rt.describe(vm::Value::object(m)).c_str(), count, tris, textured, am->meshes.size(),
                                 b[3] - b[0], b[4] - b[1], b[5] - b[2], b[2], b[5]);
                 }
+                // Each actor's parts: the material each draws with, and
+                // whether it comes from the actor's Skins or the mesh.
+                for (vm::Object* a : engine.world().actors) {
+                    if (rt.prop(a, "bDeleteMe").as_bool() || rt.prop(a, "DrawType").as_int() != 2) continue;
+                    vm::Object* m = rt.prop(a, "Mesh").o;
+                    if (!m || !m->source) continue;
+                    std::string error;
+                    auto am = scene::build_actor_mesh(rt.packages(), m->source, error);
+                    if (!am) continue;
+                    std::printf("actor %s%s:\n", rt.describe(vm::Value::object(a)).c_str(), rt.prop(a, "bHidden").as_bool() ? " (hidden)" : "");
+                    for (std::size_t p = 0; p < am->meshes.size(); ++p) {
+                        const unreal::ObjectHandle src = actor_part_material(rt, a, *am, p);
+                        const bool from_skin = src && (am->slots[p] >= am->slot_materials.size() ||
+                                                       src.pkg != am->slot_materials[am->slots[p]].pkg ||
+                                                       src.ref != am->slot_materials[am->slots[p]].ref);
+                        std::string merr;
+                        auto mat = src ? scene::load_actor_material(rt.packages(), src, am->poly_flags[p], merr) : std::nullopt;
+                        std::printf("  part %zu: slot %zu flags 0x%x, %zu tris: %s%s%s\n", p, am->slots[p], am->poly_flags[p],
+                                    am->meshes[p].indices.size() / 3, src ? src.pkg->object_path(src.ref).c_str() : "(no material)",
+                                    from_skin ? " (Skins)" : "",
+                                    mat ? (" -> " + mat->name + " " + std::to_string(mat->image.width) + "x" + std::to_string(mat->image.height) +
+                                           " blend " + std::to_string(static_cast<int>(mat->blend))).c_str()
+                                        : (src ? (" FAILED: " + merr).c_str() : ""));
+                    }
+                }
                 // Actors the game is animating: how far posing moves their
                 // vertices from the reference pose (0 would mean no effect).
                 for (const auto& [a, anim] : engine.world().anims) {
@@ -391,6 +531,21 @@ int run_vm(std::span<char*> args) {
                     std::printf("  %-40s %6.1f %6.1f %6.1f %6.1f  uv %g,%g %gx%g  rgba %d,%d,%d,%d style %d\n",
                                 rt.describe(vm::Value::object(it.material)).c_str(), it.x, it.y, it.w, it.h, it.u, it.v, it.ul,
                                 it.vl, it.color[0], it.color[1], it.color[2], it.color[3], it.style);
+            if (!world_shot.empty()) {
+                std::string error;
+                if (!save_world_shot(rt, engine, world_shot, w, h, "", 0, error)) {
+                    std::fprintf(stderr, "lapifors vm: world shot: %s\n", error.c_str());
+                    return 1;
+                }
+                // One more picture per --look-at, named FILE-ACTOR.png.
+                for (const auto& [name, distance] : look_ats) {
+                    std::string file = world_shot;
+                    if (file.size() > 4 && iequals(std::string_view(file).substr(file.size() - 4), ".png")) file.resize(file.size() - 4);
+                    file += "-" + name + ".png";
+                    if (!save_world_shot(rt, engine, file, w, h, name, distance, error))
+                        std::fprintf(stderr, "lapifors vm: world shot of %s: %s\n", name.c_str(), error.c_str());
+                }
+            }
             if (!shot.empty()) {
                 vm::SoftwareCanvas soft(rt);
                 if (!write_png(path_from_utf8(shot), soft.draw(frame), w, h)) {
