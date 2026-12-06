@@ -23,6 +23,7 @@
 #include "platform/png.h"
 #include "platform/text.h"
 #include "render/renderer.h"
+#include "scene/actor_mesh.h"
 #include "scene/level_scene.h"
 #include "unreal/material.h"
 #include "vm/canvas.h"
@@ -237,6 +238,7 @@ public:
     render::Mat4 queue(vm::GameEngine& engine, int width, int height) {
         if (engine.map_path() != loaded_) {
             loaded_ = engine.map_path();
+            actor_meshes_.clear();  // the old level's objects are gone
             std::string error;
             scene_ = scene::build_level_scene(loaded_, error);
             if (scene_) uploaded_ = upload_scene(r_, *scene_);
@@ -245,6 +247,7 @@ public:
         const auto v = engine.view();
         if (!scene_ || !v.valid) return render::Mat4{};
         queue_scene(r_, *scene_, uploaded_);
+        queue_actors(engine.world());
         set_scene_fog(r_, *scene_, v.location);
         const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
         // Unreal's field of view is horizontal.
@@ -254,6 +257,57 @@ public:
     }
 
 private:
+    // Actors drawn with a skeletal mesh (DrawType DT_Mesh), in its reference
+    // pose until animation is in.
+    void queue_actors(vm::World& world) {
+        vm::Runtime& rt = world.rt;
+        constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
+        for (vm::Object* a : world.actors) {
+            if (rt.prop(a, "bDeleteMe").as_bool() || rt.prop(a, "bHidden").as_bool()) continue;
+            if (rt.prop(a, "DrawType").as_int() != 2) continue;
+            vm::Object* mesh = rt.prop(a, "Mesh").o;
+            if (!mesh || !mesh->source) continue;
+            auto it = actor_meshes_.find(mesh);
+            if (it == actor_meshes_.end()) {
+                std::string error;
+                UploadedActorMesh up;
+                if (auto am = scene::build_actor_mesh(rt.packages(), mesh->source, error)) {
+                    up.local = am->local;
+                    std::vector<render::TextureId> textures;
+                    for (const auto& t : am->textures) textures.push_back(r_.add_texture(t.image.rgba, t.image.width, t.image.height));
+                    for (const auto& m : am->meshes) {
+                        if (m.blend == unreal::BlendMode::Modulated) continue;
+                        up.parts.push_back({r_.add_mesh(m.vertices, m.indices),
+                                            m.texture >= 0 ? textures[static_cast<std::size_t>(m.texture)] : r_.white_texture()});
+                    }
+                }
+                it = actor_meshes_.emplace(mesh, std::move(up)).first;
+            }
+            if (it->second.parts.empty()) continue;
+            const auto vec = [&](const char* name) {
+                const vm::Value& v = rt.prop(a, name);
+                std::array<float, 3> out{};
+                for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
+                return out;
+            };
+            const vm::Value& rot = rt.prop(a, "Rotation");
+            std::array<float, 3> rotation{};
+            for (std::size_t i = 0; i < 3 && i < rot.elems.size(); ++i) rotation[i] = static_cast<float>(rot.elems[i].as_int()) * kRotToRad;
+            const float draw_scale = rt.prop(a, "DrawScale").as_float();
+            std::array<float, 3> scale = vec("DrawScale3D");
+            if (scale == std::array<float, 3>{0, 0, 0}) scale = {1, 1, 1};
+            for (auto& c : scale) c *= draw_scale;
+            const render::Mat4 t = render::multiply(render::unreal_transform(vec("Location"), rotation, scale), it->second.local);
+            for (const auto& [mesh_id, tex] : it->second.parts) r_.draw(mesh_id, tex, t);
+        }
+    }
+
+    struct UploadedActorMesh {
+        render::Mat4 local;
+        std::vector<std::pair<render::MeshId, render::TextureId>> parts;
+    };
+    std::map<vm::Object*, UploadedActorMesh> actor_meshes_;
+
     render::Renderer& r_;
     fs::path loaded_;
     std::optional<scene::Scene> scene_;
