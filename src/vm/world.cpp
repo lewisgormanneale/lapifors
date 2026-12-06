@@ -239,9 +239,16 @@ void World::tick_anims(float dt) {
     };
     for (auto& [actor, a] : anims) advance(actor, 0, a);
     for (auto& [key, a] : channel_anims) advance(key.first, key.second, a);
-    // AnimEnd names the channel that finished.
-    for (const auto& [actor, channel] : ended)
-        if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "AnimEnd", {Value::integer(channel)});
+    // AnimEnd names the channel that finished. A pawn's goes to its
+    // controller, which passes it on (cutscene controllers wait on it there).
+    for (const auto& [actor, channel] : ended) {
+        if (prop(actor, "bDeleteMe").as_bool()) continue;
+        Object* controller = prop(actor, "Controller").o;
+        if (controller && !prop(controller, "bDeleteMe").as_bool())
+            rt.call(controller, "AnimEnd", {Value::integer(channel)});
+        else
+            rt.call(actor, "AnimEnd", {Value::integer(channel)});
+    }
 }
 
 namespace {
@@ -630,6 +637,19 @@ void register_engine_natives(Runtime& rt) {
     A(SetAnimFrame) { USE; });
     A(LockRootMotion) { USE; });
     A(AttachToBone) { USE; r = Value::boolean(true); });
+    // Bone queries for scripts: no skeleton is posed here, so a bone is at
+    // the actor's own place and turns are ignored.
+    A(GetBoneCoords) {
+        USE;
+        // Coords: Origin, XAxis, YAxis, ZAxis.
+        if (!rt.world || r.elems.size() < 4) return;
+        r.elems[0] = W(rt).prop(self, "Location");
+        const float axes[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        for (std::size_t i = 0; i < 3; ++i)
+            if (r.elems[i + 1].elems.size() >= 3)
+                for (std::size_t k = 0; k < 3; ++k) r.elems[i + 1].elems[k] = Value::flt(axes[i][k]);
+    });
+    A(SetBoneRotation) { USE; });
     A(DetachFromBone) { USE; r = Value::boolean(true); });
     // Sound: not wired to audio yet.
     A(PlaySound) { USE; });

@@ -23,6 +23,9 @@ namespace lapifors::vm {
 
 struct Class;
 struct Function;
+// UE2 state flag for the class's default (auto) state.
+inline constexpr std::uint32_t kStateAuto = 0x2;
+
 struct State;
 struct ScriptStructType;
 struct Enum;
@@ -89,7 +92,7 @@ struct Function : Struct {
 struct State : Struct {
     std::unordered_map<NameId, Function*> functions;  // own functions only
     std::uint64_t ignore_mask = 0;
-    std::uint32_t state_flags = 0;
+    std::uint32_t state_flags = 0;  // UE2: 0x1 editable, 0x2 auto, 0x4 simulated
     std::uint16_t label_table_offset = 0xFFFF;
     Class* owner = nullptr;
     std::vector<NameId> ignores;  // names of ignored functions
