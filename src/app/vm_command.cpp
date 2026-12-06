@@ -47,7 +47,7 @@ int usage() {
                  "                                     [--click X,Y,SECONDS] [--key CODE,FROM,TO] [--screenshot FILE] [--list]\n"
                  "                                     [--dump CLASS] [--debug-console]\n"
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
-                 "                                     [--look-at ACTOR[,DISTANCE]]\n"
+                 "                                     [--look-at ACTOR[,DISTANCE]] [--sounds]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -67,6 +67,8 @@ int usage() {
                  "LAPIFORS_REFERENCE_POSE=1 draws world shots' meshes unposed.\n"
                  "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
                  "(load_object logs object loading).\n"
+                 "--sounds prints, each second, the sounds playing: distance, radius and the\n"
+                 "gain in each ear, as heard from the camera.\n"
                  "--decompile prints a class, function or state's compiled script as text.\n");
     return 1;
 }
@@ -339,13 +341,14 @@ int run_vm(std::span<char*> args) {
         bool actors = false;
         std::string world_shot;
         std::vector<std::pair<std::string, float>> look_ats;  // actor, distance
-        bool debug_console = false, skip_cutscenes = false;
+        bool debug_console = false, skip_cutscenes = false, sounds = false;
         for (std::size_t i = 3; i < args.size(); i += 2) {
             const std::string_view opt = args[i];
             if (opt == "--list") { list = true; --i; continue; }
             if (opt == "--actors") { actors = true; --i; continue; }
             if (opt == "--debug-console") { debug_console = true; --i; continue; }
             if (opt == "--skip-cutscenes") { skip_cutscenes = true; --i; continue; }
+            if (opt == "--sounds") { sounds = true; --i; continue; }
             if (i + 1 >= args.size()) return usage();
             if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
             else if (opt == "--screenshot") shot = args[i + 1];
@@ -430,6 +433,20 @@ int run_vm(std::span<char*> args) {
                     }
                 }
                 engine.tick(dt);
+                if (sounds) {
+                    // Each second: what is playing, how far away and how loud
+                    // in each ear (no audio device here; the mixer still runs).
+                    std::vector<float> scratch_audio(static_cast<std::size_t>(media::Mixer::kRate / 30) * 2);
+                    engine.mixer().render(scratch_audio.data(), scratch_audio.size() / 2);
+                    if (std::floor(t + dt) != std::floor(t)) {
+                        const auto st = engine.sound().stats();
+                        const auto v = engine.view();
+                        std::printf("sounds:    t=%.0f s: %d effects, %d ambient, %d music; listener %.0f,%.0f,%.0f yaw %.0f\n",
+                                    t + dt, st.effects, st.ambients, st.music, v.location[0], v.location[1], v.location[2],
+                                    v.rotation[1] * 57.2958f);
+                        std::fputs(engine.sound().describe().c_str(), stdout);
+                    }
+                }
                 if (engine.quit_requested()) break;
             }
             for (auto [x, y] : mouse) engine.mouse_move(x, y);

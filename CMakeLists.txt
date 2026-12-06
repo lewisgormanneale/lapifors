@@ -75,6 +75,7 @@ add_library(lapifors_core STATIC
     src/import/zip_reader.cpp
     src/import/importer.cpp
     src/media/bink.cpp
+    src/media/mixer.cpp
     src/media/ogg.cpp
     src/media/wav.cpp
     src/platform/paths.cpp
@@ -109,6 +110,7 @@ add_library(lapifors_core STATIC
     src/vm/raster.cpp
     src/vm/natives_core.cpp
     src/vm/runtime.cpp
+    src/vm/sound_system.cpp
     src/vm/world.cpp)
 target_include_directories(lapifors_core PUBLIC src)
 target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_stb_vorbis lapifors_warnings)

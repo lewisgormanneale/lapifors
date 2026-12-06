@@ -61,3 +61,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME vm
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_vm.py $<TARGET_FILE:lapifors>)
 endif()
+
+add_executable(test_audio_mix test_audio_mix.cpp)
+target_link_libraries(test_audio_mix PRIVATE lapifors_core lapifors_warnings)
+add_test(NAME audio_mix COMMAND test_audio_mix)
