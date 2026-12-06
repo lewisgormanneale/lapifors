@@ -263,6 +263,19 @@ struct Runtime::Impl {
                 break;
             case PropKind::Struct:
                 p->struct_type = dynamic_cast<ScriptStructType*>(field(pkg, sp->inner));
+                // A struct of a class that is still linking (a function of
+                // Object with a local Rotator, linked before the Rotator struct
+                // itself) is linked here, ahead of its turn.
+                if (!p->struct_type)
+                    if (ObjectHandle h = rt.packages_.resolve(pkg, sp->inner);
+                        h && h.ref > 0 && h.pkg->export_class(h.pkg->exports()[static_cast<std::size_t>(h.ref - 1)]) == "Struct") {
+                        std::string serr;
+                        if (auto st = unreal::read_script_struct(*h.pkg, h.ref, serr)) {
+                            link_struct(*h.pkg, h.ref, *st);
+                            if (auto it = fields.find(h); it != fields.end())
+                                p->struct_type = dynamic_cast<ScriptStructType*>(it->second.get());
+                        }
+                    }
                 break;
             case PropKind::Array:
                 if (sp->inner) p->inner = make_property(pkg, sp->inner);
