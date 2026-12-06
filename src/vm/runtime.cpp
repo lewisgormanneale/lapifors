@@ -176,14 +176,32 @@ struct Runtime::Impl {
         auto it = localization.find(key);
         if (it == localization.end()) {
             std::optional<unreal::IniFile> f;
-            std::error_code ec;
-            for (const auto& e : std::filesystem::directory_iterator(system_dir, ec)) {
-                const std::string file = to_lower(e.path().filename().string());
-                if (file == key + "." + to_lower(rt.language)) {
-                    f = unreal::IniFile::load(e.path());
+            // "Cutscenes\\0010Intro" names a file in a folder under System;
+            // each part is matched without regard to case.
+            std::filesystem::path dir = system_dir;
+            std::string name = key;
+            for (auto slash = name.find_first_of("\\/"); slash != std::string::npos; slash = name.find_first_of("\\/")) {
+                const std::string part = name.substr(0, slash);
+                name = name.substr(slash + 1);
+                std::error_code ec;
+                std::filesystem::path found;
+                for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+                    if (to_lower(e.path().filename().string()) == part) found = e.path();
+                if (found.empty()) {
+                    dir.clear();
                     break;
                 }
+                dir = found;
             }
+            std::error_code ec;
+            if (!dir.empty())
+                for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+                    const std::string file = to_lower(e.path().filename().string());
+                    if (file == name + "." + to_lower(rt.language)) {
+                        f = unreal::IniFile::load(e.path());
+                        break;
+                    }
+                }
             it = localization.emplace(key, std::move(f)).first;
         }
         return it->second ? &*it->second : nullptr;
@@ -630,12 +648,18 @@ struct Runtime::Impl {
             c->name = name;
             // Engine-only subclasses of script classes keep their parent's properties.
             static const std::map<std::string, std::pair<const char*, const char*>> parents = {
-                {"viewport", {"Engine", "Player"}}, {"client", {"Engine", "Object"}}};
+                {"viewport", {"Engine", "Player"}},  {"client", {"Engine", "Object"}},
+                {"primitive", {"Engine", "Object"}}, {"mesh", {"Engine", "Primitive"}},
+                {"lodmesh", {"Engine", "Mesh"}},     {"skeletalmesh", {"Engine", "LodMesh"}},
+                {"vertmesh", {"Engine", "LodMesh"}}, {"staticmesh", {"Engine", "Primitive"}},
+                {"meshanimation", {"Engine", "Object"}}};
             Class* super = nullptr;
             std::string package = "Core";
             if (auto it = parents.find(to_lower(name_text(name))); it != parents.end()) {
                 package = it->second.first;
                 super = rt.find_class(package, it->second.second);
+                // The parent may itself exist only inside the engine.
+                if (!super && !iequals(it->second.second, "Object")) super = intrinsic_class(intern(it->second.second))->as_class;
             }
             if (!super) super = find_loaded("core.object");
             c->path = package + "." + name_text(name);
@@ -861,11 +885,16 @@ Object* Runtime::load_object(std::string_view path, Class* cls) {
     if (log && trace.count(intern("load_object"))) log("load_object " + std::string(path) + (pkg ? ": package found" : ": no package"));
     if (!pkg) return nullptr;
     const bool want_class = cls && iequals(name_text(cls->name), "Class");
+    // "Package.Name" also finds an object kept in a group, as the original
+    // engine does (cutscenes ask for "SoundEffects.he_intro_wind", which is
+    // SoundEffects.CutScene.he_intro_wind); exact paths are tried first.
+    const bool any_group = inner.find('.') == std::string::npos;
+    for (int pass = 0; pass < (any_group ? 2 : 1); ++pass)
     for (std::size_t i = 0; i < pkg->exports().size(); ++i) {
         const auto ref = static_cast<unreal::ObjectRef>(i + 1);
         const bool is_class = pkg->exports()[i].class_ref == 0;
         if (want_class != is_class) continue;
-        if (!iequals(pkg->object_path(ref), inner)) continue;
+        if (!iequals(pass == 0 ? pkg->object_path(ref) : pkg->object_name(ref), inner)) continue;
         Object* o = impl_->object_for(*pkg, ref);
         if (log && trace.count(intern("load_object")))
             log("load_object " + std::string(path) + ": export " + std::to_string(ref) + " object " + describe(Value::object(o)) +

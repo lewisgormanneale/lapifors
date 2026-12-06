@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 #include "platform/text.h"
 #include "unreal/model.h"
@@ -282,8 +283,15 @@ void register_engine_natives(Runtime& rt) {
     A(LinkMesh) { USE; if (rt.world) W(rt).prop(self, "Mesh") = Value::object(a[0]->o); });
     A(SetOpacity) { USE; });
     // Animation: no animation system yet; scripts see animations as instantly done.
-    A(PlayAnim) { USE; r = Value::boolean(true); });
-    A(LoopAnim) { USE; r = Value::boolean(true); });
+    // The sequence an actor last started is remembered for GetAnimSequence.
+    static std::map<Object*, NameId> anim_sequence;
+    A(PlayAnim) { USE; anim_sequence[self] = a[0]->i; r = Value::boolean(true); });
+    A(LoopAnim) { USE; anim_sequence[self] = a[0]->i; r = Value::boolean(true); });
+    A(GetAnimSequence) {
+        USE;
+        auto it = anim_sequence.find(self);
+        r = Value::name(it == anim_sequence.end() ? 0 : it->second);
+    });
     A(TweenAnim) { USE; r = Value::boolean(true); });
     A(FinishAnim) { USE; });
     A(FinishInterpolation) { USE; });
@@ -374,6 +382,24 @@ void register_engine_natives(Runtime& rt) {
         r = Value::string(rt.console_command ? rt.console_command(a[0]->s) : "");
     });
     reg("Actor", "SetAnimTime", [](Frame&, Object*, Args&, Value&) {});
+    // Emitters have no particle system yet.
+    reg("ParticleEmitter", "Trigger", [](Frame&, Object*, Args&, Value&) {});
+    // A Matinee scene lasts as long as its actions together.
+    reg("SceneManager", "GetTotalSceneTime", [&rt](Frame&, Object* self, Args&, Value& r) {
+        float total = 0;
+        for (const Value& action : rt.prop(self, "Actions").elems) total += rt.prop(action.o, "Duration").as_float();
+        r = Value::flt(total);
+    });
+    // No navigation network yet: every goal is reached directly, at once.
+    reg("Controller", "actorReachable", [](Frame&, Object*, Args& a, Value& r) { r = Value::boolean(a[0]->o != nullptr); });
+    reg("Controller", "FindPathToward", [](Frame&, Object*, Args& a, Value& r) { r = Value::object(a[0]->o); });
+    reg("Controller", "WaitForLanding", [](Frame&, Object*, Args&, Value&) {});
+    reg("Controller", "MoveToward", [&rt](Frame&, Object* self, Args& a, Value&) {
+        Object* pawn = rt.prop(self, "Pawn").o;
+        if (!pawn || !a[0]->o) return;
+        rt.prop(pawn, "Location") = rt.prop(a[0]->o, "Location");
+        rt.prop(self, "Destination") = rt.prop(a[0]->o, "Location");
+    });
     reg("Controller", "FinishRotation", [](Frame&, Object*, Args&, Value&) {});
     reg("Projector", "AttachProjector", [](Frame&, Object*, Args&, Value&) {});
     reg("Projector", "DetachProjector", [](Frame&, Object*, Args&, Value&) {});
