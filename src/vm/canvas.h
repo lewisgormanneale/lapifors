@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "unreal/font.h"
+#include "unreal/material.h"
 #include "vm/runtime.h"
 
 namespace lapifors::vm {
@@ -25,6 +26,10 @@ enum DrawStyle : std::uint8_t {
 
 struct DrawItem {
     Object* material = nullptr;  // Texture or other material; nullptr fills with the colour
+    // Pixels made by the engine (a movie frame) instead of a material; valid
+    // until the next tick. u, v, ul, vl are in its pixels.
+    const unreal::RgbaImage* image = nullptr;
+    std::uint64_t image_version = 0;  // changes when the image's pixels do
     float x = 0, y = 0, w = 0, h = 0;      // screen pixels
     float u = 0, v = 0, ul = 0, vl = 0;    // texels of the material's base texture
     std::array<std::uint8_t, 4> color{255, 255, 255, 255};  // RGBA

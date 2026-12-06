@@ -26,9 +26,11 @@ std::vector<std::uint8_t> SoftwareCanvas::draw(const DrawList& list, Rgba clear)
     std::vector<std::uint8_t> px(static_cast<std::size_t>(W) * static_cast<std::size_t>(H) * 4);
     for (std::size_t i = 0; i < px.size(); i += 4) px[i] = clear.r, px[i + 1] = clear.g, px[i + 2] = clear.b, px[i + 3] = clear.a;
     for (const DrawItem& it : list.items) {
-        const unreal::RgbaImage* img = image(it.material);
+        const unreal::RgbaImage* img = it.image ? it.image : image(it.material);
         // Texture size in texels, as the scripts saw it (USize/VSize) vs the decoded mip.
-        auto [tw, th] = rt_.canvas ? rt_.canvas->texture_size(it.material) : std::array<float, 2>{0, 0};
+        auto [tw, th] = it.image ? std::array<float, 2>{static_cast<float>(img->width), static_cast<float>(img->height)}
+                        : rt_.canvas ? rt_.canvas->texture_size(it.material)
+                                     : std::array<float, 2>{0, 0};
         const int x0 = std::max(0, static_cast<int>(std::floor(it.x))), y0 = std::max(0, static_cast<int>(std::floor(it.y)));
         const int x1 = std::min(W, static_cast<int>(std::ceil(it.x + it.w))), y1 = std::min(H, static_cast<int>(std::ceil(it.y + it.h)));
         for (int y = y0; y < y1; ++y) {
