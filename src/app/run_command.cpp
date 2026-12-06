@@ -43,13 +43,14 @@ constexpr int kNoGpu = 3;  // exit code when no GPU can be used (tests skip on i
 int usage() {
     std::fprintf(stderr,
                  "usage: lapifors run <system folder> [--map MAP.unr] [--size WxH]\n"
-                 "                    [--seconds S --screenshot FILE]\n"
+                 "                    [--seconds S --screenshot FILE] [--debug-console]\n"
                  "       lapifors run --test FILE\n"
                  "\n"
                  "Runs the game in a window, starting from the game's first map (the intro\n"
                  "and main menu) or from --map. --size sets the game's resolution (default:\n"
                  "the game's windowed resolution). With --screenshot it runs S seconds\n"
-                 "without a window and saves the last frame.\n"
+                 "without a window and saves the last frame. --debug-console turns on the\n"
+                 "game's own developer console (Tab) in memory; no game file is changed.\n"
                  "--test draws a made-up 2D layer (every blend style, a movie-style image)\n"
                  "on the GPU without a window, checks it against the CPU drawing of the\n"
                  "same layer, and saves it.\n");
@@ -338,6 +339,13 @@ int run_run(std::span<char*> args) {
     std::string map_arg, shot;
     float seconds = 0;
     int width = 0, height = 0;
+    bool debug_console = false;
+    std::vector<char*> rest;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (std::string_view(args[i]) == "--debug-console") debug_console = true;
+        else rest.push_back(args[i]);
+    }
+    args = rest;
     for (std::size_t i = 1; i + 1 < args.size(); i += 2) {
         const std::string_view opt = args[i];
         if (opt == "--map") map_arg = args[i + 1];
@@ -407,6 +415,7 @@ int run_run(std::span<char*> args) {
     {
         SoundOut sound;
         vm::GameEngine engine(rt);
+        if (debug_console) engine.enable_debug_console();
         if (!headless) engine.on_movie_sound = [&](const media::AudioClip& clip) { sound.play(clip); };
         if (!engine.start(map, error)) {
             std::fprintf(stderr, "lapifors run: %s\n", error.c_str());

@@ -42,6 +42,9 @@ public:
 
     // A console command from a script or the player; returns its reply.
     std::string exec(std::string_view command);
+    // Turns on the game's own developer console and debug menu, which its
+    // scripts keep behind a built-in flag (in memory only; no file changes).
+    void enable_debug_console() { exec("set KWGame.KWVersion bDebugEnabled True"); }
 
     // Where the player sees from, as the game's PlayerCalcView says: Unreal
     // units, and pitch, yaw and roll in radians; fov is horizontal, in degrees.
