@@ -44,7 +44,7 @@ int usage() {
     std::fprintf(stderr,
                  "usage: lapifors run <system folder> [--map MAP.unr] [--size WxH]\n"
                  "                    [--seconds S --screenshot FILE] [--debug-console]\n"
-                 "                    [--skip-cutscenes]\n"
+                 "                    [--skip-cutscenes] [--show-collision]\n"
                  "       lapifors run --test FILE\n"
                  "\n"
                  "Runs the game in a window, starting from the game's first map (the intro\n"
@@ -54,6 +54,8 @@ int usage() {
                  "game's own developer console (Tab) in memory; no game file is changed.\n"
                  "--skip-cutscenes lets the game's skip key (Enter) skip every cutscene,\n"
                  "including ones the game makes unskippable, such as the train intro.\n"
+                 "--show-collision draws characters and triggers as plain cylinders (their\n"
+                 "collision shapes): green the player, orange others, blue rings triggers.\n"
                  "--test draws a made-up 2D layer (every blend style, a movie-style image)\n"
                  "on the GPU without a window, checks it against the CPU drawing of the\n"
                  "same layer, and saves it.\n");
@@ -316,7 +318,71 @@ public:
                                 render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
     }
 
+    // Draws characters and triggers as plain collision cylinders (a testing
+    // aid: green for the player, orange for other characters, blue rings for
+    // triggers). Each has a nose pointing the way it faces.
+    void queue_debug_shapes(vm::GameEngine& engine) {
+        if (!have_cylinders_) {
+            have_cylinders_ = true;
+            const std::array<std::array<std::uint8_t, 4>, 3> colours{{{60, 220, 90, 255}, {240, 150, 40, 255}, {70, 150, 255, 255}}};
+            for (std::size_t i = 0; i < 3; ++i) cylinders_[i] = cylinder_mesh(colours[i], i < 2);
+        }
+        for (const auto& d : engine.debug_shapes()) {
+            const auto kind = static_cast<std::size_t>(d.kind);
+            if (d.kind == vm::GameEngine::DebugShape::Trigger) {
+                // Rings at the bottom and top of the trigger's cylinder.
+                for (float z : {-d.height, d.height}) {
+                    const std::array<float, 3> at{d.location[0], d.location[1], d.location[2] + z};
+                    r_.draw(cylinders_[kind], r_.white_texture(), render::unreal_transform(at, {0, d.yaw, 0}, {d.radius, d.radius, 1.5f}));
+                }
+            } else {
+                r_.draw(cylinders_[kind], r_.white_texture(),
+                        render::unreal_transform(d.location, {0, d.yaw, 0}, {d.radius, d.radius, d.height}));
+            }
+        }
+    }
+
 private:
+    // A cylinder of radius 1 from z -1 to 1, drawn from both sides, with
+    // shading baked into its colour and (for characters) a nose along +X.
+    render::MeshId cylinder_mesh(std::array<std::uint8_t, 4> c, bool nose) {
+        std::vector<render::Vertex> v;
+        std::vector<std::uint32_t> idx;
+        auto vert = [&](float x, float y, float z, float shade) {
+            render::Vertex p{};
+            p.position[0] = x, p.position[1] = y, p.position[2] = z;
+            for (int i = 0; i < 3; ++i) p.colour[i] = static_cast<std::uint8_t>(c[static_cast<std::size_t>(i)] * shade);
+            p.colour[3] = 255;
+            v.push_back(p);
+            return static_cast<std::uint32_t>(v.size() - 1);
+        };
+        auto tri = [&](std::uint32_t a, std::uint32_t b, std::uint32_t d) { idx.insert(idx.end(), {a, b, d, a, d, b}); };
+        constexpr int kSides = 20;
+        for (int i = 0; i < kSides; ++i) {
+            const float a0 = 6.2831853f * i / kSides, a1 = 6.2831853f * (i + 1) / kSides;
+            const float shade = 0.55f + 0.45f * (0.5f + 0.5f * std::cos((a0 + a1) / 2 - 0.8f));
+            const auto b0 = vert(std::cos(a0), std::sin(a0), -1, shade), b1 = vert(std::cos(a1), std::sin(a1), -1, shade);
+            const auto t0 = vert(std::cos(a0), std::sin(a0), 1, shade), t1 = vert(std::cos(a1), std::sin(a1), 1, shade);
+            tri(b0, b1, t1);
+            tri(b0, t1, t0);
+            const auto ct = vert(0, 0, 1, 1.0f), cb = vert(0, 0, -1, 0.4f);
+            tri(ct, vert(std::cos(a0), std::sin(a0), 1, 1.0f), vert(std::cos(a1), std::sin(a1), 1, 1.0f));
+            tri(cb, vert(std::cos(a1), std::sin(a1), -1, 0.4f), vert(std::cos(a0), std::sin(a0), -1, 0.4f));
+        }
+        if (nose) {
+            const auto tip = vert(1.6f, 0, 0.6f, 1.0f);
+            const auto l = vert(0.9f, 0.35f, 0.6f, 0.8f), rr = vert(0.9f, -0.35f, 0.6f, 0.8f);
+            const auto up = vert(0.9f, 0, 0.85f, 1.0f), dn = vert(0.9f, 0, 0.35f, 0.6f);
+            tri(tip, l, up);
+            tri(tip, up, rr);
+            tri(tip, rr, dn);
+            tri(tip, dn, l);
+        }
+        return r_.add_mesh(v, idx);
+    }
+
+    std::array<render::MeshId, 3> cylinders_{};
+    bool have_cylinders_ = false;
     render::Renderer& r_;
     fs::path loaded_;
     std::optional<scene::Scene> scene_;
@@ -401,11 +467,12 @@ int run_run(std::span<char*> args) {
     std::string map_arg, shot;
     float seconds = 0;
     int width = 0, height = 0;
-    bool debug_console = false, skip_cutscenes = false;
+    bool debug_console = false, skip_cutscenes = false, show_collision = false;
     std::vector<char*> rest;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (std::string_view(args[i]) == "--debug-console") debug_console = true;
         else if (std::string_view(args[i]) == "--skip-cutscenes") skip_cutscenes = true;
+        else if (std::string_view(args[i]) == "--show-collision") show_collision = true;
         else rest.push_back(args[i]);
     }
     args = rest;
@@ -473,7 +540,9 @@ int run_run(std::span<char*> args) {
     }
     if (window) {
         SDL_HideCursor();  // the game draws its own
-        SDL_StartTextInput(window);
+        // Text input stays off: on macOS it opens the accents popup when a
+        // key is held. Typed characters come from key presses instead.
+        SDL_StopTextInput(window);
     }
 
     int rc = 0;
@@ -502,6 +571,7 @@ int run_run(std::span<char*> args) {
                 const float dt = 1.0f / 30;
                 for (float t = 0; t < seconds && !engine.quit_requested(); t += dt) engine.tick(dt);
                 const render::Mat4 vp = level.queue(engine, width, height);
+                if (show_collision) level.queue_debug_shapes(engine);
                 engine.draw(width, height, frame);
                 draw2d.draw(frame);
                 int w = 0, h = 0;
@@ -539,14 +609,17 @@ int run_run(std::span<char*> args) {
                                 break;
                             }
                             case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
-                                if (ev.key.repeat) break;
-                                if (const int key = unreal_key(ev.key.key))
-                                    engine.key_event(key, ev.type == SDL_EVENT_KEY_DOWN ? kPress : kRelease);
-                                break;
-                            }
-                            case SDL_EVENT_TEXT_INPUT: {
-                                const std::string text = ev.text.text ? ev.text.text : "";
-                                if (!text.empty()) engine.key_type(static_cast<unsigned char>(text[0]), text);
+                                const bool down = ev.type == SDL_EVENT_KEY_DOWN;
+                                if (!ev.key.repeat)
+                                    if (const int key = unreal_key(ev.key.key)) engine.key_event(key, down ? kPress : kRelease);
+                                // The character the key types (shift applied), repeating while held.
+                                if (down && !(ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+                                    const SDL_Keycode typed = SDL_GetKeyFromScancode(ev.key.scancode, ev.key.mod, false);
+                                    if (typed >= 0x20 && typed < 0x7F) {
+                                        const char c = static_cast<char>(typed);
+                                        engine.key_type(static_cast<unsigned char>(c), std::string(1, c));
+                                    }
+                                }
                                 break;
                             }
                             default: break;
@@ -560,6 +633,7 @@ int run_run(std::span<char*> args) {
                     int pw = width, ph = height;
                     SDL_GetWindowSizeInPixels(window, &pw, &ph);
                     const render::Mat4 vp = level.queue(engine, pw, ph);
+                    if (show_collision) level.queue_debug_shapes(engine);
                     engine.draw(width, height, frame);
                     draw2d.draw(frame);
                     if (!renderer->render_frame(vp, black, error)) {

@@ -60,6 +60,16 @@ public:
         std::array<float, 3> rotation{};
         float fov = 90;
     };
+    // A testing aid: where the level's characters and triggers are, as their
+    // collision cylinders (what the game moves and collides; nothing of how
+    // they look).
+    struct DebugShape {
+        enum Kind { Player, Pawn, Trigger } kind = Pawn;
+        std::array<float, 3> location{};
+        float yaw = 0;  // radians
+        float radius = 0, height = 0;  // CollisionRadius, CollisionHeight (half)
+    };
+    std::vector<DebugShape> debug_shapes();
     // The view as of the last tick: the game works it out once a frame (it
     // compares bTicked to see whether it already did).
     View view() const { return view_; }

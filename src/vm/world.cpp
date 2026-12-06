@@ -979,6 +979,7 @@ void register_engine_natives(Runtime& rt) {
         if (!pawn || !a[0]->o) return;
         rt.prop(pawn, "Location") = rt.prop(a[0]->o, "Location");
         rt.prop(self, "Destination") = rt.prop(a[0]->o, "Location");
+        rt.prop(self, "bMoveToSuccess") = Value::boolean(true);  // KW's: the goal was reached
     });
     reg("Controller", "FinishRotation", [](Frame&, Object*, Args&, Value&) {});
     reg("Projector", "AttachProjector", [](Frame&, Object*, Args&, Value&) {});
@@ -1027,9 +1028,38 @@ void register_engine_natives(Runtime& rt) {
     iter("Actor", "BasedActors", [actors_of, &rt](Frame&, Object* self, Args& a) {
         return actors_of(a, [&](Object* x) { return W(rt).prop(x, "Base").o == self; });
     });
-    iter("Actor", "TouchingActors", [](Frame&, Object*, Args&) { return std::vector<std::vector<Value>>{}; });
-    // No collision yet: traces hit nothing.
-    iter("Actor", "TraceActors", [](Frame&, Object*, Args&) { return std::vector<std::vector<Value>>{}; });
+    iter("Actor", "TouchingActors", [actors_of, &rt](Frame&, Object* self, Args& a) {
+        return actors_of(a, [&](Object* x) {
+            return W(rt).touching(self, x);
+        });
+    });
+    // TraceActors(BaseClass, out Actor, out HitLoc, out HitNorm, End, optional
+    // Start, optional Extent): the level's geometry (BSP, meshes, terrain) as
+    // the LevelInfo, where the line first meets it. Actors are not hit yet.
+    // The game's camera uses this to stay out of walls.
+    iter("Actor", "TraceActors", [&rt](Frame& f, Object* self, Args& a) {
+        std::vector<std::vector<Value>> out;
+        if (!rt.world || !W(rt).level || a.size() < 5) return out;
+        const Value& end = *a[4];
+        const Value start = (f.omitted & 32) || a.size() < 6 ? W(rt).prop(self, "Location") : *a[5];
+        if (start.elems.size() < 3 || end.elems.size() < 3) return out;
+        Class* base = class_arg(a[0]);
+        if (base && !W(rt).level->is_a(base)) return out;
+        const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
+        const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
+        auto hit = W(rt).trace(s3, e3);
+        if (!hit) return out;
+        std::vector<Value> step(a.size());
+        step[1] = Value::object(W(rt).level);
+        step[2] = end;
+        step[3] = end;
+        for (std::size_t k = 0; k < 3; ++k) {
+            step[2].elems[k] = Value::flt(hit->location[k]);
+            step[3].elems[k] = Value::flt(hit->normal[k]);
+        }
+        out.push_back(std::move(step));
+        return out;
+    });
     for (const char* name : {"RadiusActors", "VisibleActors", "VisibleCollidingActors", "CollidingActors"}) {
         iter("Actor", name, [actors_of, &rt](Frame& f, Object* self, Args& a) {
             const float radius = a[2]->f;

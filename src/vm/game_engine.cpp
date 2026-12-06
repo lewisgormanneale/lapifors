@@ -210,6 +210,34 @@ GameEngine::View GameEngine::compute_view() {
     return v;
 }
 
+std::vector<GameEngine::DebugShape> GameEngine::debug_shapes() {
+    std::vector<DebugShape> out;
+    if (!world_) return out;
+    Class* pawn_class = rt_.find_class("Engine.Pawn");
+    Class* trigger_class = rt_.find_class("Engine.Triggers");
+    Object* hero = player_ ? rt_.prop(player_, "Pawn").o : nullptr;
+    for (Object* a : world_->actors) {
+        if (!a) continue;
+        DebugShape d;
+        if (a == hero) d.kind = DebugShape::Player;
+        else if (pawn_class && a->is_a(pawn_class)) d.kind = DebugShape::Pawn;
+        else if (trigger_class && a->is_a(trigger_class)) d.kind = DebugShape::Trigger;
+        else continue;
+        if (d.kind == DebugShape::Trigger && !rt_.prop(a, "bCollideActors").as_bool()) continue;
+        const Value& l = rt_.prop(a, "Location");
+        const Value& r = rt_.prop(a, "Rotation");
+        if (l.elems.size() < 3) continue;
+        for (std::size_t i = 0; i < 3; ++i) d.location[i] = l.elems[i].as_float();
+        if (r.elems.size() >= 2)
+            d.yaw = static_cast<float>(static_cast<std::int16_t>(r.elems[1].as_int() & 0xFFFF)) * (3.14159265358979f / 32768.0f);
+        d.radius = rt_.prop(a, "CollisionRadius").as_float();
+        d.height = rt_.prop(a, "CollisionHeight").as_float();
+        if (d.radius <= 0 || d.height <= 0) continue;
+        out.push_back(d);
+    }
+    return out;
+}
+
 void GameEngine::travel(const std::string& url) {
     std::string map = url.substr(0, url.find('?'));
     if (map.empty()) return;
