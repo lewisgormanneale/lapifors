@@ -92,7 +92,16 @@ public:
             }
             case 0x01: {  // InstanceVariable
                 Property* p = prop(f, e);
-                if (!ctx || static_cast<std::size_t>(p->slot) >= ctx->props.size()) return &(dummy_ = Value());
+                if (!ctx || static_cast<std::size_t>(p->slot) >= ctx->props.size()) {
+                    // Class objects carry no property slots, but scripts still read
+                    // Core.Object's Name and Outer on them (PickupClass.Name, say).
+                    if (ctx && ctx->as_class) {
+                        static const NameId kName = intern("Name"), kOuter = intern("Outer");
+                        if (p->name == kName) return &(dummy_ = Value::name(ctx->name));
+                        if (p->name == kOuter) return &(dummy_ = Value::object(ctx->outer));
+                    }
+                    return &(dummy_ = Value());
+                }
                 return &ctx->props[static_cast<std::size_t>(p->slot)];
             }
             case 0x02: {  // DefaultVariable
