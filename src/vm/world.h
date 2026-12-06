@@ -31,6 +31,8 @@ struct World {
     unreal::TriangleCollision mesh_collision;  // its static meshes and terrain
     // The first hit of a segment against the BSP and the mesh collision.
     std::optional<unreal::BspHit> trace(const unreal::Vec3& start, const unreal::Vec3& end) const;
+    // Whether two actors' collision cylinders overlap (as of the last tick).
+    bool touching(Object* a, Object* b) const { return touching_.count(a < b ? std::make_pair(a, b) : std::make_pair(b, a)) > 0; }
     bool begun_play = false;       // spawning runs begin-play events only after this
 
 
@@ -74,6 +76,8 @@ private:
     void tick_anims(float dt);
     void tick_physics(float dt);
     void update_touching();
+    bool controlled_by_player(Object* pawn);
+    bool collides_as_cylinder(Object* o);
     std::set<std::pair<Object*, Object*>> touching_;
     std::set<std::pair<Object*, Object*>> bumped_;  // pairs in blocking contact  // (mover, other), both touched
     void walk_or_fall(Object* a, float dt);

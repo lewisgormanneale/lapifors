@@ -264,6 +264,12 @@ public:
         if (indices.empty()) return;
         for (std::size_t li = 0; li < t->layers.size(); ++li) {
             const auto& layer = t->layers[li];
+            if (li > 0 && layer.alpha_map &&
+                std::find(t->deco_density_maps.begin(), t->deco_density_maps.end(), layer.alpha_map) !=
+                    t->deco_density_maps.end()) {
+                ++scene_.stats.terrain_guide_layers;
+                continue;  // the editor's guide for scattering decorations
+            }
             // Layer weights from its alpha map, stretched over the heightmap.
             std::optional<RgbaImage> alpha;
             if (li > 0 && layer.alpha_map) {

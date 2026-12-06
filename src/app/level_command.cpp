@@ -160,6 +160,8 @@ int print_scene(const fs::path& path) {
     std::printf("meshes:    %zu static mesh actors, %zu triangles drawn\n", s->stats.static_mesh_actors,
                 s->stats.static_mesh_triangles);
     std::printf("terrain:   %zu (%zu triangles over all layers)\n", s->stats.terrains, s->stats.terrain_triangles);
+    if (s->stats.terrain_guide_layers)
+        std::printf("           %zu layer(s) left out: deco painting guides\n", s->stats.terrain_guide_layers);
     for (const auto& m : s->meshes)
         if (m.name.find(" layer ") != std::string::npos)
         {

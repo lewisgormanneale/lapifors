@@ -40,6 +40,7 @@ struct SceneStats {
     std::size_t static_mesh_triangles = 0;  // summed over every actor
     std::size_t terrains = 0;
     std::size_t terrain_triangles = 0;  // summed over layers
+    std::size_t terrain_guide_layers = 0;  // deco painting guides left out
     std::size_t missing_materials = 0;
     std::size_t skipped_actors = 0;
 };
