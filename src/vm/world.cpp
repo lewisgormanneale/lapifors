@@ -75,6 +75,11 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
         prop(level, "PawnList") = Value::object(nullptr);
     }
     for (Object* a : actors) prop(a, "Level") = Value::object(level);
+    if (Class* volume = rt.find_class("Engine", "Volume"))
+        if (Object* dpv = default_physics_volume())
+            for (Object* a : actors)
+                if (!a->is_a(volume) && a->cls->find_property(intern("PhysicsVolume")) && !prop(a, "PhysicsVolume").o)
+                    prop(a, "PhysicsVolume") = Value::object(dpv);
     build_mesh_collision(*pkg, lvl->actors);
     // The persistent world info (game states and such), shared by all levels.
     if (level) {
@@ -119,6 +124,19 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
     return true;
 }
 
+// The level's DefaultPhysicsVolume: one saved in the map, or one made for it.
+Object* World::default_physics_volume() {
+    Class* dpv = rt.find_class("Engine", "DefaultPhysicsVolume");
+    if (!dpv) return nullptr;
+    for (Object* a : actors)
+        if (a->is_a(dpv) && !prop(a, "bDeleteMe").as_bool()) return a;
+    Object* v = rt.new_object(dpv, level, intern("DefaultPhysicsVolume0"));
+    actors.push_back(v);
+    prop(v, "Level") = Value::object(level);
+    if (begun_play) begin_play(v);
+    return v;
+}
+
 Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* location, const Value* rotation, Object* spawner) {
     if (!cls || (actor_class && !cls->is_a(actor_class))) return nullptr;
     if (cls->class_flags & 0x1) return nullptr;  // abstract
@@ -132,6 +150,10 @@ Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* locatio
     if (rotation) prop(a, "Rotation") = *rotation;
     else if (spawner) prop(a, "Rotation") = prop(spawner, "Rotation");
     if (spawner && prop(spawner, "Instigator").o) prop(a, "Instigator") = prop(spawner, "Instigator");
+    // Every actor is in a physics volume from the start (the level's default
+    // one; volumes placed in the map are not looked up yet).
+    if (a->cls->find_property(intern("PhysicsVolume")) && !prop(a, "PhysicsVolume").o && !cls->is_a(rt.find_class("Engine", "Volume")))
+        if (Object* v = default_physics_volume()) prop(a, "PhysicsVolume") = Value::object(v);
     // Engine-made parts of some actors: a HUD's movie player.
     if (Property* movie = cls->find_property(intern("Movie")); movie && movie->kind == PropKind::Object && !prop(a, "Movie").o)
         if (Class* mc = rt.find_class("Engine", "Movie")) prop(a, "Movie") = Value::object(rt.new_object(mc, a, intern("Movie")));

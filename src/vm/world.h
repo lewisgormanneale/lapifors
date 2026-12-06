@@ -41,6 +41,7 @@ struct World {
     void tick(float dt);
 
     Object* spawn(Class* cls, Object* owner, NameId tag, const Value* location, const Value* rotation, Object* spawner);
+    Object* default_physics_volume();
     bool destroy(Object* actor);
 
     // An actor's main animation channel: which sequence plays and how far it
