@@ -8,12 +8,15 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "media/audio.h"
 #include "media/movie.h"
 #include "unreal/material.h"
 #include "vm/canvas.h"
@@ -67,6 +70,8 @@ public:
     bool fullscreen = false;
     // Called when a movie starts, with its soundtrack (for the audio device).
     std::function<void(const media::AudioClip&)> on_movie_sound;
+    // Called when the game plays a sound effect or line of dialogue.
+    std::function<void(const media::AudioClip&, float volume)> on_sound;
 
 private:
     void create_viewport();
@@ -87,6 +92,9 @@ private:
     Object* canvas_object_ = nullptr;
     Object* player_ = nullptr;
     std::string pending_travel_;
+    // Decoded game sounds, by Sound object (nullopt: could not be decoded).
+    std::map<const Object*, std::optional<media::AudioClip>> sounds_;
+    const media::AudioClip* sound_clip(Object* sound);
     // Key bindings ([Engine.Input] in the player's ini): what the original
     // engine's input system did with a key the interactions left alone.
     std::vector<int> held_keys_;

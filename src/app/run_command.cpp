@@ -207,7 +207,7 @@ public:
     ~SoundOut() {
         for (auto* s : streams_) SDL_DestroyAudioStream(s);
     }
-    void play(const media::AudioClip& clip) {
+    void play(const media::AudioClip& clip, float gain = 1.0f) {
         if (!clip.channels || clip.samples.empty()) return;
         if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return;
         // Finished streams go first.
@@ -219,6 +219,7 @@ public:
         SDL_AudioSpec spec{SDL_AUDIO_S16, clip.channels, clip.sample_rate};
         SDL_AudioStream* s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
         if (!s) return;
+        if (gain != 1.0f) SDL_SetAudioStreamGain(s, gain);
         SDL_PutAudioStreamData(s, clip.samples.data(), static_cast<int>(clip.samples.size() * sizeof(std::int16_t)));
         SDL_FlushAudioStream(s);
         SDL_ResumeAudioStreamDevice(s);
@@ -416,7 +417,10 @@ int run_run(std::span<char*> args) {
         SoundOut sound;
         vm::GameEngine engine(rt);
         if (debug_console) engine.enable_debug_console();
-        if (!headless) engine.on_movie_sound = [&](const media::AudioClip& clip) { sound.play(clip); };
+        if (!headless) {
+            engine.on_movie_sound = [&](const media::AudioClip& clip) { sound.play(clip); };
+            engine.on_sound = [&](const media::AudioClip& clip, float volume) { sound.play(clip, volume); };
+        }
         if (!engine.start(map, error)) {
             std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
             rc = 1;
