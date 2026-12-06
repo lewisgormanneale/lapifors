@@ -568,8 +568,21 @@ struct Runtime::Impl {
                 for (const Property* p : cls->properties)
                     for (int i = 0; i < p->array_dim; ++i) o->props[static_cast<std::size_t>(p->slot + i)] = p->default_value();
             }
+            set_intrinsic_properties(o);
         }
         return o;
+    }
+
+    // Core.Object's own variables (Class, Name, Outer) mirror the object.
+    void set_intrinsic_properties(Object* o) {
+        static const NameId kClass = intern("Class"), kName = intern("Name"), kOuter = intern("Outer");
+        auto set = [&](NameId n, Value v) {
+            if (Property* p = o->cls->find_property(n); p && static_cast<std::size_t>(p->slot) < o->props.size())
+                o->props[static_cast<std::size_t>(p->slot)] = std::move(v);
+        };
+        if (o->cls->class_object) set(kClass, Value::object(o->cls->class_object));
+        set(kName, Value::name(o->name));
+        set(kOuter, Value::object(o->outer));
     }
 
     // Objects a class's default properties define inline (a menu page's
@@ -578,7 +591,7 @@ struct Runtime::Impl {
     // that name the class's functions are bound to the new object.
     Class* actor_class = nullptr;
     bool looked_for_actor = false;
-    void instance_subobjects(Object* o, bool copy_templates) {
+    void instance_subobjects(Object* o, bool copy_templates, int depth = 0) {
         std::map<Object*, Object*> copies;
         auto is_template = [&](const Object* t) {
             return copy_templates && t && t != o && t->outer && t->outer->as_class && o->cls->is_a(t->outer->as_class);
@@ -597,8 +610,11 @@ struct Runtime::Impl {
             if (auto it = copies.find(t); it != copies.end()) return it->second;
             Object* c = new_object(t->cls, o, t->name, false);
             c->props = t->props;
+            set_intrinsic_properties(c);
             copies[t] = c;
             for (Value& v : c->props) fix(v);
+            // The copy's own class may define subobjects too (a combo box's list).
+            if (depth < 8) instance_subobjects(c, true, depth + 1);
             return c;
         };
         for (Value& v : o->props) fix(v);
@@ -667,6 +683,7 @@ struct Runtime::Impl {
             objects[h] = o;  // before its properties, which may refer back to it
             if (c) apply_object_properties(*h.pkg, h.ref, *c, *o);
             if (e.outer) o->outer = object_for(*h.pkg, e.outer);
+            if (c) set_intrinsic_properties(o);
             return o;
         }
         objects[h] = o;

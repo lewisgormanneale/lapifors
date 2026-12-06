@@ -37,6 +37,7 @@ int usage() {
                  "       lapifors vm <system folder> --map MAP.unr [--seconds S] [--dump CLASS]\n"
                  "       lapifors vm <system folder> --boot MAP.unr [--seconds S] [--size WxH] [--mouse X,Y]\n"
                  "                                     [--click X,Y,SECONDS] [--screenshot FILE] [--list]\n"
+                 "                                     [--dump CLASS]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -220,7 +221,7 @@ int run_vm(std::span<char*> args) {
         // The whole engine: map, player, console and menus, drawn on the CPU.
         float seconds = 0;
         int w = 640, h = 480;
-        std::string shot;
+        std::string shot, dump;
         bool list = false;
         std::vector<std::pair<float, float>> mouse;
         struct Click { float x, y, t; };
@@ -231,6 +232,7 @@ int run_vm(std::span<char*> args) {
             if (i + 1 >= args.size()) return usage();
             if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
             else if (opt == "--screenshot") shot = args[i + 1];
+            else if (opt == "--dump") dump = args[i + 1];
             else if (opt == "--size" && std::sscanf(args[i + 1], "%dx%d", &w, &h) == 2) {}
             else if (opt == "--mouse") {
                 float x = 0, y = 0;
@@ -280,6 +282,13 @@ int run_vm(std::span<char*> args) {
             }
             for (auto [x, y] : mouse) engine.mouse_move(x, y);
             engine.draw(w, h, frame);
+            if (!dump.empty())
+                for (vm::Object* a : engine.world().actors)
+                    if (a->cls && iequals(vm::name_text(a->cls->name), dump)) dump_object(rt, a, 0);
+            if (const auto v = engine.view(); v.valid)
+                std::printf("view:      at %.0f %.0f %.0f, pitch %.1f yaw %.1f roll %.1f degrees, fov %.0f\n", v.location[0],
+                            v.location[1], v.location[2], v.rotation[0] * 57.2958f, v.rotation[1] * 57.2958f,
+                            v.rotation[2] * 57.2958f, v.fov);
             vm::Object* page = engine.gui().controller ? rt.prop(engine.gui().controller, "ActivePage").o : nullptr;
             std::printf("ran:       %.1f seconds; map %s; menu %s; %zu things drawn\n", rt.time,
                         engine.world().map_name.c_str(), page ? page->cls->path.c_str() : "none", frame.items.size());

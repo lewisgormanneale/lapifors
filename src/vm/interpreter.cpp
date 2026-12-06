@@ -714,6 +714,28 @@ Value Runtime::call(Object* self, Function* fn, std::vector<Value> args) {
     return in.invoke(callee, fn);
 }
 
+Value Runtime::call_out(Object* self, std::string_view function, std::vector<Value>& args) {
+    Function* fn = find_function(self, intern(function));
+    if (!fn) return Value();
+    Interpreter in(*this);
+    Frame callee(*this);
+    callee.self = self;
+    callee.node = fn;
+    callee.locals.resize(static_cast<std::size_t>(fn->num_slots));
+    for (const Property* p : fn->properties)
+        for (int i = 0; i < p->array_dim; ++i) callee.locals[static_cast<std::size_t>(p->slot + i)] = p->default_value();
+    for (std::size_t i = 0; i < fn->params.size(); ++i) {
+        if (i < args.size())
+            assign(callee.locals[static_cast<std::size_t>(fn->params[i]->slot)], args[i]);
+        else if (i < 64)
+            callee.omitted |= std::uint64_t{1} << i;
+    }
+    Value r = in.invoke(callee, fn);
+    for (std::size_t i = 0; i < fn->params.size() && i < args.size(); ++i)
+        if (fn->params[i]->flags & kOutParm) args[i] = callee.locals[static_cast<std::size_t>(fn->params[i]->slot)];
+    return r;
+}
+
 Value Runtime::call(Object* self, std::string_view function, std::vector<Value> args) {
     return call(self, find_function(self, intern(function)), std::move(args));
 }

@@ -24,6 +24,7 @@ struct World {
     Object* world_info = nullptr;  // Level.WorldInfo, kept across levels
     bool begun_play = false;       // spawning runs begin-play events only after this
 
+
     // Loads a map's actors from its package and starts play (BeginPlay events).
     // `options` is the URL's options ("?Name=Harry?GameState=..."), for InitGame.
     bool load_map(const std::filesystem::path& map, std::string& error, const std::string& options = "");
@@ -38,6 +39,8 @@ struct World {
     Property* find_prop(Class* c, NameId name);
 
 private:
+    bool ticked_ = false;
+    Class* player_controller_class_ = nullptr;
     std::map<std::pair<Class*, NameId>, Property*> prop_cache_;
     void begin_play(Object* a);
     void assign_location(Object* a, const Value& v);

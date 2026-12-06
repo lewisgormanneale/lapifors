@@ -18,10 +18,12 @@
 
 #include <SDL3/SDL.h>
 
+#include "app/scene_gpu.h"
 #include "platform/paths.h"
 #include "platform/png.h"
 #include "platform/text.h"
 #include "render/renderer.h"
+#include "scene/level_scene.h"
 #include "unreal/material.h"
 #include "vm/canvas.h"
 #include "vm/game_engine.h"
@@ -226,6 +228,37 @@ private:
     std::vector<SDL_AudioStream*> streams_;
 };
 
+// The level's static geometry on the GPU, rebuilt when the game travels.
+class LevelView {
+public:
+    explicit LevelView(render::Renderer& r) : r_(r) {}
+
+    // Queues the level as the player sees it; returns its view-projection.
+    render::Mat4 queue(vm::GameEngine& engine, int width, int height) {
+        if (engine.map_path() != loaded_) {
+            loaded_ = engine.map_path();
+            std::string error;
+            scene_ = scene::build_level_scene(loaded_, error);
+            if (scene_) uploaded_ = upload_scene(r_, *scene_);
+            else std::fprintf(stderr, "lapifors run: cannot draw %s: %s\n", path_to_utf8(loaded_).c_str(), error.c_str());
+        }
+        const auto v = engine.view();
+        if (!scene_ || !v.valid) return render::Mat4{};
+        queue_scene(r_, *scene_, uploaded_);
+        const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+        // Unreal's field of view is horizontal.
+        const float fov_y = 2.0f * std::atan(std::tan(v.fov * 3.14159265f / 360.0f) / aspect);
+        return render::multiply(render::perspective(fov_y, aspect, 4.0f, 65536.0f),
+                                render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
+    }
+
+private:
+    render::Renderer& r_;
+    fs::path loaded_;
+    std::optional<scene::Scene> scene_;
+    UploadedScene uploaded_;
+};
+
 fs::path find_in(const fs::path& dir, const std::string& name) {
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(dir, ec))
@@ -379,16 +412,18 @@ int run_run(std::span<char*> args) {
             rc = 1;
         } else {
             DrawListRenderer draw2d(rt, *renderer);
+            LevelView level(*renderer);
             vm::DrawList frame;
             const std::array<float, 4> black{0, 0, 0, 1};
             if (headless) {
                 const float dt = 1.0f / 30;
                 for (float t = 0; t < seconds && !engine.quit_requested(); t += dt) engine.tick(dt);
+                const render::Mat4 vp = level.queue(engine, width, height);
                 engine.draw(width, height, frame);
                 draw2d.draw(frame);
                 int w = 0, h = 0;
                 std::vector<std::uint8_t> px;
-                if (renderer->render_frame(render::Mat4{}, black, error)) px = renderer->read_pixels(w, h, error);
+                if (renderer->render_frame(vp, black, error)) px = renderer->read_pixels(w, h, error);
                 if (px.empty() || !write_png(path_from_utf8(shot), px, w, h)) {
                     std::fprintf(stderr, "lapifors run: cannot save %s: %s\n", shot.c_str(), error.c_str());
                     rc = 1;
@@ -438,9 +473,12 @@ int run_run(std::span<char*> args) {
                     const float dt = std::clamp(static_cast<float>(now - last) / 1e9f, 0.0f, 0.1f);
                     last = now;
                     engine.tick(dt);
+                    int pw = width, ph = height;
+                    SDL_GetWindowSizeInPixels(window, &pw, &ph);
+                    const render::Mat4 vp = level.queue(engine, pw, ph);
                     engine.draw(width, height, frame);
                     draw2d.draw(frame);
-                    if (!renderer->render_frame(render::Mat4{}, black, error)) {
+                    if (!renderer->render_frame(vp, black, error)) {
                         std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
                         rc = 1;
                         break;

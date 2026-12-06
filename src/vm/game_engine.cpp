@@ -91,10 +91,13 @@ GameEngine::~GameEngine() {
 
 bool GameEngine::start(const std::filesystem::path& map, std::string& error, const std::string& options) {
     maps_dir_ = map.parent_path();
+    map_path_ = map;
     // The old level goes first: its movies, then its actors.
     movies_.clear();
+    Object* world_info = world_ ? world_->world_info : nullptr;  // the game's state carries over
     world_.reset();
     world_ = std::make_unique<World>(rt_);
+    world_->world_info = world_info;
     if (!world_->load_map(map, error, options)) return false;
     if (!viewport_) create_viewport();
     if (!login(error, options)) return false;
@@ -147,6 +150,45 @@ bool GameEngine::login(std::string& error, const std::string& options) {
     rt_.call(player_, "InitInputSystem", {});
     rt_.call(game, "PostLogin", {Value::object(player_)});
     return true;
+}
+
+GameEngine::View GameEngine::view() {
+    View v;
+    if (!player_) return v;
+    Function* fn = rt_.find_function(player_, intern("PlayerCalcView"));
+    if (!fn || fn->params.size() < 3) return v;
+    std::vector<Value> args;
+    for (const Property* p : fn->params) args.push_back(p->default_value());
+    rt_.call_out(player_, "PlayerCalcView", args);
+    const Value& loc = args[1];
+    const Value& rot = args[2];
+    if (loc.elems.size() < 3 || rot.elems.size() < 3) return v;
+    constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
+    for (int i = 0; i < 3; ++i) {
+        v.location[static_cast<std::size_t>(i)] = loc.elems[static_cast<std::size_t>(i)].as_float();
+        // Rotators wrap at 65536; keep them signed.
+        const auto r = static_cast<std::int16_t>(rot.elems[static_cast<std::size_t>(i)].as_int() & 0xFFFF);
+        v.rotation[static_cast<std::size_t>(i)] = static_cast<float>(r) * kRotToRad;
+    }
+    const float fov = rt_.prop(player_, "FovAngle").as_float();
+    v.fov = fov > 1 && fov < 170 ? fov : 90;
+    v.valid = true;
+    // Until the game's own camera works everywhere, a view at the origin means
+    // it has not been placed: look from the player's eyes instead.
+    if (v.location == std::array<float, 3>{0, 0, 0}) {
+        Object* pawn = rt_.prop(player_, "Pawn").o;
+        if (!pawn) return View{};
+        const Value& pl = rt_.prop(pawn, "Location");
+        const Value& pr = rt_.prop(player_, "Rotation");
+        if (pl.elems.size() < 3 || pr.elems.size() < 3) return View{};
+        for (int i = 0; i < 3; ++i) {
+            v.location[static_cast<std::size_t>(i)] = pl.elems[static_cast<std::size_t>(i)].as_float();
+            const auto r = static_cast<std::int16_t>(pr.elems[static_cast<std::size_t>(i)].as_int() & 0xFFFF);
+            v.rotation[static_cast<std::size_t>(i)] = static_cast<float>(r) * kRotToRad;
+        }
+        v.location[2] += rt_.prop(pawn, "BaseEyeHeight").as_float();
+    }
+    return v;
 }
 
 void GameEngine::travel(const std::string& url) {

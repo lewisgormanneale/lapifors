@@ -17,6 +17,7 @@
 
 #include "platform/paths.h"
 #include "platform/png.h"
+#include "app/scene_gpu.h"
 #include "render/renderer.h"
 #include "scene/level_scene.h"
 
@@ -56,31 +57,6 @@ struct Camera {
         return render::multiply(render::perspective(1.4f, aspect, 4.0f, 65536.0f), render::unreal_view(eye, yaw, pitch));
     }
 };
-
-struct Uploaded {
-    std::vector<render::MeshId> meshes;
-    std::vector<render::TextureId> textures;
-};
-
-Uploaded upload(Renderer& r, const scene::Scene& s) {
-    Uploaded u;
-    for (const auto& t : s.textures) u.textures.push_back(r.add_texture(t.image.rgba, t.image.width, t.image.height));
-    for (const auto& m : s.meshes) u.meshes.push_back(r.add_mesh(m.vertices, m.indices));
-    return u;
-}
-
-void queue(Renderer& r, const scene::Scene& s, const Uploaded& u) {
-    // Opaque first, then everything with holes or transparency.
-    for (int pass = 0; pass < 2; ++pass) {
-        for (const auto& d : s.draws) {
-            const auto& m = s.meshes[d.mesh];
-            if (m.blend == unreal::BlendMode::Modulated) continue;  // decals and shadows: not yet
-            if ((m.blend == unreal::BlendMode::Opaque) != (pass == 0)) continue;
-            const render::TextureId tex = m.texture >= 0 ? u.textures[static_cast<std::size_t>(m.texture)] : r.white_texture();
-            r.draw(u.meshes[d.mesh], tex, d.transform);
-        }
-    }
-}
 
 // A checkerboard floor and a few coloured posts, in Unreal units.
 scene::Scene test_scene() {
@@ -127,10 +103,10 @@ int screenshot(const scene::Scene& s, const fs::path& out, int w, int h) {
         return kNoGpu;
     }
     std::printf("renderer:  %s\n", r->driver().c_str());
-    const Uploaded u = upload(*r, s);
+    const UploadedScene u = upload_scene(*r, s);
     Camera cam{s.start, s.start_yaw, -0.15f};
     cam.eye[2] += 60;  // eye height above the start point
-    queue(*r, s, u);
+    queue_scene(*r, s, u);
     if (!r->render_frame(cam.view_projection(w, h), kSky, error)) {
         std::fprintf(stderr, "lapifors fly: cannot render: %s\n", error.c_str());
         return 1;
@@ -165,7 +141,7 @@ int fly(const scene::Scene& s, const std::string& title) {
             return kNoGpu;
         }
         std::printf("renderer:  %s\n", r->driver().c_str());
-        const Uploaded u = upload(*r, s);
+        const UploadedScene u = upload_scene(*r, s);
         Camera cam{s.start, s.start_yaw, 0};
         cam.eye[2] += 60;
         SDL_SetWindowRelativeMouseMode(window, true);
@@ -197,7 +173,7 @@ int fly(const scene::Scene& s, const std::string& title) {
             cam.eye[2] += (fz * fwd + up) * speed;
             int w = 0, h = 0;
             SDL_GetWindowSizeInPixels(window, &w, &h);
-            queue(*r, s, u);
+            queue_scene(*r, s, u);
             if (!r->render_frame(cam.view_projection(w, h), kSky, error)) {
                 std::fprintf(stderr, "lapifors fly: %s\n", error.c_str());
                 result = 1;

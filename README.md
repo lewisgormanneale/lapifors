@@ -31,8 +31,9 @@ After importing (below), run the game from its `System` folder:
 ```
 
 The intro movies play with sound, then the main menu opens; the mouse and keys work
-as in the original. `--map` starts from another map; the 3D world is not drawn in
-this window yet.
+as in the original. New Game travels to the first level, whose static geometry is
+drawn under the HUD (characters, the game's own camera and cutscenes come next).
+`--map` starts from another map.
 
 ## Importing your game
 

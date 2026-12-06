@@ -75,10 +75,14 @@ void GuiSystem::update_bounds(Object* c) {
 }
 
 void GuiSystem::initialize_controls(Object* multi) {
-    // The page's controls are its GUIComponent-valued variables, in declaration order.
+    // The page's controls are its GUIComponent-valued variables, in declaration
+    // order: those its own classes declare, below GUIMultiComponent (whose and
+    // whose parents' variables, such as Outer and MenuOwner, are links).
     Value& controls = P(multi, "Controls");
     controls.type = ValueType::Array;
+    const int first_own_slot = multi_class_ ? multi_class_->num_slots : 0;
     for (Property* p : multi->cls->properties) {
+        if (p->slot < first_own_slot) continue;
         if (p->kind != PropKind::Object || p->name == intern("MenuOwner") || p->name == intern("FocusedControl") ||
             p->name == intern("FocusInstead") || p->name == intern("FriendlyLabel") || p->name == intern("Controller"))
             continue;
