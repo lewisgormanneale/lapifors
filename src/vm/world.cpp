@@ -5,6 +5,7 @@
 #include <map>
 
 #include "platform/text.h"
+#include "unreal/bsp_trace.h"
 #include "unreal/model.h"
 #include "unreal/skeletal.h"
 
@@ -39,6 +40,10 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
     auto lvl = unreal::read_level(*pkg, error);
     if (!lvl) return false;
     map_name = pkg->name_of_package();
+    {
+        std::string merr;
+        model = unreal::read_model(*pkg, lvl->model, merr);
+    }
     for (auto ref : lvl->actors) {
         if (ref <= 0) continue;
         Object* a = rt.object_for(*pkg, ref);
@@ -421,13 +426,37 @@ void register_engine_natives(Runtime& rt) {
     A(StopMusic) { USE; });
     A(StopAllMusic) { USE; });
     A(GetSoundDuration) { USE; r = Value::flt(1.0f); });
-    // World queries: no collision yet.
+    // World queries: zero-extent line traces against the level's BSP (actors
+    // and extents are not collided with yet).
     A(Trace) {
         USE;
-        *a[0] = a[2]->type == ValueType::None ? *a[0] : *a[2];  // HitLocation = End
+        // Trace(out HitLocation, out HitNormal, End, optional Start, ...)
+        const Value& end = *a[2];
+        const Value start = (f.omitted & 8) ? W(rt).prop(self, "Location") : *a[3];
         r = Value::object(nullptr);
+        *a[0] = end;
+        if (!rt.world || !W(rt).model || start.elems.size() < 3 || end.elems.size() < 3) return;
+        const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
+        const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
+        if (auto hit = unreal::bsp_line_trace(*W(rt).model, s3, e3)) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                a[0]->elems[k] = Value::flt(hit->location[k]);
+                if (a[1]->elems.size() >= 3) a[1]->elems[k] = Value::flt(hit->normal[k]);
+            }
+            r = Value::object(W(rt).level);  // the world is hit as the LevelInfo
+        }
     });
-    A(FastTrace) { USE; r = Value::boolean(true); });
+    A(FastTrace) {
+        USE;
+        // FastTrace(End, optional Start): true when nothing is in the way.
+        const Value& end = *a[0];
+        const Value start = (f.omitted & 2) ? W(rt).prop(self, "Location") : *a[1];
+        r = Value::boolean(true);
+        if (!rt.world || !W(rt).model || start.elems.size() < 3 || end.elems.size() < 3) return;
+        const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
+        const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
+        r = Value::boolean(!unreal::bsp_line_trace(*W(rt).model, s3, e3));
+    });
     A(PlayerCanSeeMe) { USE; r = Value::boolean(true); });
     A(MakeNoise) { USE; });
     A(OnlyAffectPawns) { USE; });

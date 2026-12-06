@@ -40,6 +40,13 @@ class LevelTests(unittest.TestCase):
         self.assertIn("BSP:       2 triangles", r.stdout)
         self.assertIn("meshes:    0 static mesh actors", r.stdout)
 
+    def test_trace(self):
+        # The fake floor is the plane z = 0 with open space above it.
+        r = run(self.map, "--trace", "50", "50", "100", "50", "50", "-100", "--trace", "50", "50", "100", "60", "50", "10")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("trace:     hit at (50.0, 50.0, 0.0), time 0.500, normal (0.00, 0.00, 1.00)", r.stdout)
+        self.assertIn("trace:     clear", r.stdout)
+
     def test_obj(self):
         out = self.tmp / "fake.obj"
         r = run(self.map, "--obj", out)
