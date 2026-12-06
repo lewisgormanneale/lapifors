@@ -193,7 +193,9 @@ public:
         const V3 rotation{rot[0] * kRotatorToRadians, rot[1] * kRotatorToRadians, rot[2] * kRotatorToRadians};
         const render::Mat4 t = render::unreal_transform(location, rotation, scale3);
         ++scene_.stats.static_mesh_actors;
+        auto& mine = scene_.actor_draws[pkg.object_name(ref)];
         for (std::size_t m : *sections) {
+            mine.push_back(scene_.draws.size());
             scene_.draws.push_back({m, t});
             scene_.stats.static_mesh_triangles += scene_.meshes[m].indices.size() / 3;
         }

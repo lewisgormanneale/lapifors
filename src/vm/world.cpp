@@ -326,6 +326,7 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
     }
     std::map<const Object*, std::optional<unreal::StaticMesh>> meshes;
     for (Object* a : actors) {
+        if (is_mover(a)) continue;  // movers collide where they are now (mover.cpp)
         Object* mesh = prop(a, "StaticMesh").o;
         if (!mesh || !mesh->source) continue;
         if (prop(a, "DrawType").as_int() != 8) continue;  // DT_StaticMesh
@@ -401,7 +402,7 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
     if (std::getenv("LAPIFORS_PHYS_LOG")) std::fprintf(stderr, "phys: %zu collision triangles\n", mesh_collision.size());
 }
 
-std::optional<unreal::BspHit> World::trace(const unreal::Vec3& start, const unreal::Vec3& end) const {
+std::optional<unreal::BspHit> World::trace_level(const unreal::Vec3& start, const unreal::Vec3& end) const {
     std::optional<unreal::BspHit> hit;
     if (model) hit = unreal::bsp_line_trace(*model, start, end);
     if (auto m = mesh_collision.line_trace(start, end); m && (!hit || m->time < hit->time)) hit = m;
@@ -449,18 +450,22 @@ void World::walk_or_fall(Object* a, float dt) {
     // height and miss it.
     const float low = physics == kPhysWalking ? -(height - kMaxStepHeight - 1.0f) : -height * 0.9f;
     const float levels[3] = {0.0f, std::min(0.0f, low), height * 0.8f};
+    Object* wall_actor = nullptr;  // a mover in the way, if it is one
     auto blocked = [&](const unreal::Vec3& to, float& time, unreal::Vec3& normal) {
         const float dx = to[0] - loc[0], dy = to[1] - loc[1];
         const float len = std::sqrt(dx * dx + dy * dy);
         if (len < 0.001f) return false;
         bool any = false;
         time = 2;
+        wall_actor = nullptr;
         for (float dz : levels) {
             const unreal::Vec3 from{loc[0], loc[1], loc[2] + dz};
             const unreal::Vec3 end{to[0] + dx / len * radius, to[1] + dy / len * radius, loc[2] + dz};
-            if (auto h = trace(from, end); h && std::fabs(h->normal[2]) < kMinFloorZ && h->time < time) {
+            Object* who = nullptr;
+            if (auto h = trace(from, end, &who); h && std::fabs(h->normal[2]) < kMinFloorZ && h->time < time) {
                 time = h->time;
                 normal = h->normal;
+                wall_actor = who;
                 any = true;
             }
         }
@@ -470,6 +475,8 @@ void World::walk_or_fall(Object* a, float dt) {
         float wall_time = 2;
         unreal::Vec3 n{};
         if (blocked(target, wall_time, n)) {
+            // Walking into a mover bumps it (a door opens).
+            if (wall_actor) note_mover_contact(a, wall_actor);
             if (std::getenv("LAPIFORS_PHYS_LOG") && controlled_by_player(a))
                 std::fprintf(stderr, "phys: player meets a wall at (%.0f %.0f %.0f), normal (%.2f %.2f %.2f)\n", loc[0], loc[1],
                              loc[2], n[0], n[1], n[2]);
@@ -550,9 +557,11 @@ void World::walk_or_fall(Object* a, float dt) {
     const float reach = physics == kPhysWalking ? kMaxStepHeight : 0.0f;
     const unreal::Vec3 top{target[0], target[1], std::max(target[2], loc[2])};
     const unreal::Vec3 bottom{target[0], target[1], target[2] - height - reach};
-    auto floor = trace(top, bottom);
+    Object* floor_actor = nullptr;
+    auto floor = trace(top, bottom, &floor_actor);
     if (floor && floor->time > 0 && floor->normal[2] >= kMinFloorZ) {
         target[2] = floor->location[2] + height;
+        set_floor_base(a, floor_actor);
         if (physics == kPhysFalling) {
             vel[2] = 0;
             prop(a, "Physics") = Value::byte(kPhysWalking);
@@ -568,6 +577,7 @@ void World::walk_or_fall(Object* a, float dt) {
                          height, below ? below->location[2] : -99999.0f, below ? below->normal[2] : 0.0f);
         }
         prop(a, "Physics") = Value::byte(kPhysFalling);
+        set_floor_base(a, nullptr);
         rt.call(a, "Falling", {});
     }
     set_vec(prop(a, "Location"), target);
@@ -600,8 +610,9 @@ bool World::controlled_by_player(Object* pawn) {
 void World::update_touching() {
     std::set<std::pair<Object*, Object*>> now;
     std::vector<Object*> colliders;
+    // Movers touch by their shape, not a cylinder: left out for now.
     for (Object* a : actors)
-        if (!prop(a, "bDeleteMe").as_bool() && prop(a, "bCollideActors").as_bool()) colliders.push_back(a);
+        if (!prop(a, "bDeleteMe").as_bool() && prop(a, "bCollideActors").as_bool() && !is_mover(a)) colliders.push_back(a);
     for (Object* m : colliders) {
         if (prop(m, "Physics").as_int() == 0 || prop(m, "bStatic").as_bool()) continue;
         const unreal::Vec3 ml = vec_of(prop(m, "Location"));
@@ -632,11 +643,22 @@ void World::update_touching() {
 
 void World::tick_physics(float dt) {
     if (!model || dt <= 0) return;
+    tick_movers(dt);
+    mover_contacts_now_.clear();
     for (Object* a : std::vector<Object*>(actors)) {
         if (prop(a, "bDeleteMe").as_bool() || !prop(a, "bCollideWorld").as_bool()) continue;
         const int physics = prop(a, "Physics").as_int();
         if (physics == kPhysWalking || physics == kPhysFalling) walk_or_fall(a, dt);
     }
+    // Bump once when an actor walks into a mover (not every tick it pushes).
+    for (const auto& [pawn, mover] : mover_contacts_now_) {
+        if (mover_contacts_.count({pawn, mover}) || prop(pawn, "bDeleteMe").as_bool() || prop(mover, "bDeleteMe").as_bool()) continue;
+        if (std::getenv("LAPIFORS_MOVER_LOG"))
+            std::fprintf(stderr, "mover: %s bumps %s\n", rt.describe(Value::object(pawn)).c_str(), rt.describe(Value::object(mover)).c_str());
+        rt.call(mover, "Bump", {Value::object(pawn)});
+        rt.call(pawn, "Bump", {Value::object(mover)});
+    }
+    mover_contacts_ = mover_contacts_now_;
     update_touching();
     // Pairs that have moved apart can bump again.
     std::erase_if(bumped_, [&](const std::pair<Object*, Object*>& p) {
@@ -815,7 +837,16 @@ void register_engine_natives(Runtime& rt) {
             if (left > 0) self->sleep_until = rt.time + left;
         }
     });
-    A(FinishInterpolation) { USE; });
+    A(FinishInterpolation) { USE; if (rt.world) W(rt).wait_for_interpolation(self); });
+    reg("Mover", "GetMoverCollision", [&rt](Frame& f, Object* self, Args& a, Value& r) {
+        USE;
+        unreal::Vec3 lo{}, hi{};
+        if (!rt.world || !W(rt).mover_bounds(self, lo, hi)) {
+            lo = hi = vec_of(W(rt).prop(self, "Location"));
+        }
+        set_vec(*a[0], lo);
+        set_vec(*a[1], hi);
+    });
     A(IsAnimating) {
         USE;
         if (!rt.world) return;
@@ -913,12 +944,13 @@ void register_engine_natives(Runtime& rt) {
         if (!rt.world || !W(rt).model || start.elems.size() < 3 || end.elems.size() < 3) return;
         const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
         const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
-        if (auto hit = W(rt).trace(s3, e3)) {
+        Object* mover = nullptr;
+        if (auto hit = W(rt).trace(s3, e3, &mover)) {
             for (std::size_t k = 0; k < 3; ++k) {
                 a[0]->elems[k] = Value::flt(hit->location[k]);
                 if (a[1]->elems.size() >= 3) a[1]->elems[k] = Value::flt(hit->normal[k]);
             }
-            r = Value::object(W(rt).level);  // the world is hit as the LevelInfo
+            r = Value::object(mover ? mover : W(rt).level);  // the world is hit as the LevelInfo
         }
     });
     A(FastTrace) {

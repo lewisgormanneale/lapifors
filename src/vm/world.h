@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -29,8 +30,12 @@ struct World {
     Object* world_info = nullptr;  // Level.WorldInfo, kept across levels
     std::optional<unreal::Model> model;  // the level's BSP, for collision
     unreal::TriangleCollision mesh_collision;  // its static meshes and terrain
-    // The first hit of a segment against the BSP and the mesh collision.
-    std::optional<unreal::BspHit> trace(const unreal::Vec3& start, const unreal::Vec3& end) const;
+    // The first hit of a segment against the BSP, the mesh collision and the
+    // movers where they are now; `hit_actor` gets the mover hit (nullptr for
+    // the level's own geometry).
+    std::optional<unreal::BspHit> trace(const unreal::Vec3& start, const unreal::Vec3& end, Object** hit_actor = nullptr) const;
+    // The same against the level's own geometry only (BSP, meshes, terrain).
+    std::optional<unreal::BspHit> trace_level(const unreal::Vec3& start, const unreal::Vec3& end) const;
     // Whether two actors' collision cylinders overlap (as of the last tick).
     bool touching(Object* a, Object* b) const { return touching_.count(a < b ? std::make_pair(a, b) : std::make_pair(b, a)) > 0; }
     bool begun_play = false;       // spawning runs begin-play events only after this
@@ -66,6 +71,14 @@ struct World {
     Value& prop(Object* o, std::string_view name);
     Property* find_prop(Class* c, NameId name);
 
+    // Movers (Engine.Mover and subclasses: doors, lifts, moving crates).
+    bool is_mover(const Object* o) const;
+    // Latent FinishInterpolation: the actor's state code waits until its
+    // keyframe move ends.
+    void wait_for_interpolation(Object* mover);
+    // A mover's bounds where it is now (for the native GetMoverCollision).
+    bool mover_bounds(Object* mover, unreal::Vec3& min, unreal::Vec3& max) const;
+
 private:
     bool ticked_ = false;
     Class* player_controller_class_ = nullptr;
@@ -79,7 +92,24 @@ private:
     bool controlled_by_player(Object* pawn);
     bool collides_as_cylinder(Object* o);
     std::set<std::pair<Object*, Object*>> touching_;
-    std::set<std::pair<Object*, Object*>> bumped_;  // pairs in blocking contact  // (mover, other), both touched
+    std::set<std::pair<Object*, Object*>> bumped_;  // pairs in blocking contact
+    // Movers (see mover.cpp): their collision in their own space, the ones in
+    // the level, pawns walking into one this tick and last tick, and the
+    // movers whose state code waits in FinishInterpolation.
+    struct MoverShape;
+    struct MoverPose;
+    mutable std::map<const Object*, std::shared_ptr<MoverShape>> mover_shapes_;
+    std::vector<Object*> movers_;
+    mutable Class* mover_class_ = nullptr;
+    std::set<std::pair<Object*, Object*>> mover_contacts_, mover_contacts_now_;
+    std::set<Object*> waiting_interpolation_;
+    const MoverShape* mover_shape(const Object* m) const;
+    MoverPose mover_pose(const Object* m) const;
+    bool encroaches(const MoverShape& shape, const MoverPose& pose, Object* other) const;
+    bool move_mover(Object* m, const unreal::Vec3& location, const Value& rotation);
+    void tick_movers(float dt);
+    void note_mover_contact(Object* pawn, Object* mover) { mover_contacts_now_.insert({pawn, mover}); }
+    void set_floor_base(Object* pawn, Object* floor_actor);
     void walk_or_fall(Object* a, float dt);
     void build_mesh_collision(const unreal::Package& pkg, const std::vector<unreal::ObjectRef>& refs);
     void begin_play(Object* a);
