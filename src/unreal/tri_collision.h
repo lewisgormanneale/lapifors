@@ -14,7 +14,8 @@ namespace lapifors::unreal {
 
 class TriangleCollision {
 public:
-    void add(const Vec3& a, const Vec3& b, const Vec3& c);
+    // `tag` comes back with a hit (e.g. which material the triangle has).
+    void add(const Vec3& a, const Vec3& b, const Vec3& c, std::uint32_t tag = 0);
     // Sorts the triangles into a grid; call once after adding them.
     void build(float cell_size = 512);
     std::size_t size() const { return tris_.size(); }
@@ -26,6 +27,7 @@ public:
 private:
     struct Tri {
         Vec3 a, b, c;
+        std::uint32_t tag = 0;
     };
     std::vector<Tri> tris_;
     float cell_ = 512;

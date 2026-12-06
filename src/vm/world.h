@@ -38,6 +38,8 @@ struct World {
     std::optional<unreal::BspHit> trace_level(const unreal::Vec3& start, const unreal::Vec3& end) const;
     // Whether two actors' collision cylinders overlap (as of the last tick).
     bool touching(Object* a, Object* b) const { return touching_.count(a < b ? std::make_pair(a, b) : std::make_pair(b, a)) > 0; }
+    // The material a trace hit (a static mesh section's or BSP surface's), if known.
+    Object* hit_material(const unreal::BspHit& hit);
     bool begun_play = false;       // spawning runs begin-play events only after this
 
 
@@ -123,6 +125,8 @@ private:
     std::map<Object*, std::map<std::string, std::pair<float, float>>> sequences_;
     const std::map<std::string, std::pair<float, float>>& sequences(Object* mesh);
     std::map<Object*, std::map<std::string, std::pair<float, float>>> anim_sets_;
+    const unreal::Package* level_pkg_ = nullptr;
+    std::vector<Object*> collision_materials_;  // static mesh materials by triangle tag - 1
     void tick_anims(float dt);
     std::set<Object*> notifies_asked_;
     void ask_anim_notifys(Object* actor);
