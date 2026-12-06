@@ -32,15 +32,15 @@ std::pair<std::string, std::string> split_word(std::string_view s) {
 
 }  // namespace
 
-GameEngine::GameEngine(Runtime& rt) : rt_(rt), canvas_(rt), gui_(rt, canvas_) {
+GameEngine::GameEngine(Runtime& rt) : rt_(rt), sound_(rt, mixer_), canvas_(rt), gui_(rt, canvas_) {
     rt.canvas = &canvas_;
     rt.console_command = [this](std::string_view c) { return exec(c); };
-    rt.play_sound = [this](Object* sound, float volume) {
-        if (!on_sound) return;
-        if (const media::AudioClip* clip = sound_clip(sound)) on_sound(*clip, volume);
+    rt.play_sound = [this](const SoundRequest& r) {
+        if (media::Mixer::Clip clip = sound_clip(r.sound)) sound_.play(r, std::move(clip));
     };
+    rt.stop_sound = [this](Object* actor, Object* sound) { sound_.stop(actor, sound); };
     rt.sound_duration = [this](Object* sound) {
-        const media::AudioClip* clip = sound_clip(sound);
+        const media::Mixer::Clip clip = sound_clip(sound);
         return clip ? static_cast<float>(clip->seconds()) : 0.0f;
     };
     rt.play_music = [this](const std::string& song, float fade_in, bool loop, bool stab) {
@@ -69,8 +69,7 @@ GameEngine::GameEngine(Runtime& rt) : rt_(rt), canvas_(rt), gui_(rt, canvas_) {
             rt_.prop(self, "FMovie") = Value::integer(0);
             return;
         }
-        if (on_movie_sound && pm->movie->audio().channels && (a.size() < 2 || a[1]->as_bool()))
-            on_movie_sound(pm->movie->audio());
+        if (a.size() < 2 || a[1]->as_bool()) play_movie_sound(*pm);
         rt_.prop(self, "FMovie") = Value::integer(1);
         movies_.push_back(std::move(pm));
     });
@@ -111,8 +110,9 @@ GameEngine::~GameEngine() {
 bool GameEngine::start(const std::filesystem::path& map, std::string& error, const std::string& options) {
     maps_dir_ = map.parent_path();
     map_path_ = map;
-    // The old level goes first: its movies, then its actors.
+    // The old level goes first: its movies and sounds, then its actors.
     movies_.clear();
+    sound_.clear_level();
     Object* world_info = world_ ? world_->world_info : nullptr;  // the game's state carries over
     world_.reset();
     world_ = std::make_unique<World>(rt_);
@@ -288,6 +288,8 @@ void GameEngine::tick(float dt) {
     }
     if (world_) world_->tick(dt);
     view_ = world_ ? compute_view() : View{};
+    sound_.update(world_.get(), {view_.valid, view_.location, view_.rotation}, dt,
+                  [this](Object* s) { return sound_clip(s); });
     // A server travel the game asked for (LevelInfo.NextURL) happens once its
     // countdown runs out.
     if (world_ && world_->level && pending_travel_.empty()) {
@@ -311,7 +313,7 @@ void GameEngine::tick(float dt) {
         bool ended = false;
         if (!m.paused && m.movie && !m.movie->advance(dt)) {
             if (m.loop && !m.stop_at_end && m.movie->rewind()) {
-                if (on_movie_sound && m.movie->audio().channels) on_movie_sound(m.movie->audio());
+                if (m.voice) play_movie_sound(m);
             } else {
                 ended = true;
             }
@@ -656,6 +658,17 @@ std::string GameEngine::exec(std::string_view command) {
     if (iequals(verb, "set")) {
         auto [where, assignment] = split_word(rest);
         auto [key, value] = split_word(assignment);
+        if (where.size() > 4 && iequals(where.substr(0, 4), "ini:")) {
+            // As "get ini:" reads it (the options menu sets the sound volumes
+            // this way); kept in memory for this run.
+            const std::string ref = where.substr(4);
+            const auto dot = ref.rfind('.');
+            std::string section = ref;
+            if (dot != std::string::npos)
+                if (auto cls = rt_.config().get(ref.substr(0, dot), ref.substr(dot + 1))) section = *cls;
+            rt_.config().set(section, key, value);
+            return "";
+        }
         Class* cls = rt_.find_class(where);
         if (cls && cls->defaults)
             if (Property* p = cls->find_property(intern(key)))
@@ -694,11 +707,11 @@ void register_engine_loop_natives(Runtime& rt) {
 
 // Songs are Ogg Vorbis files in the game's Music folder, named without
 // regard to case or extension.
-const media::AudioClip* GameEngine::song_clip(const std::string& name) {
+media::Mixer::Clip GameEngine::song_clip(const std::string& name) {
     std::string key = to_lower(trim(name));
     if (ends_with_icase(key, ".ogg")) key.resize(key.size() - 4);
     auto [it, fresh] = songs_.try_emplace(key);
-    if (!fresh || key.empty()) return it->second ? &*it->second : nullptr;
+    if (!fresh || key.empty()) return it->second;
     std::string error = "not found";
     std::error_code ec;
     for (const auto& dir : {maps_dir_.parent_path() / "Music", maps_dir_.parent_path() / "music"}) {
@@ -706,47 +719,59 @@ const media::AudioClip* GameEngine::song_clip(const std::string& name) {
             if (to_lower(path_to_utf8(e.path().filename())) != key + ".ogg") continue;
             std::ifstream in(e.path(), std::ios::binary);
             std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            it->second = media::decode_ogg(bytes, error);
+            if (auto clip = media::decode_ogg(bytes, error)) it->second = std::make_shared<media::AudioClip>(std::move(*clip));
             break;
         }
         if (!ec) break;
     }
     if (!it->second && rt_.log) rt_.log("music " + key + ": " + error);
-    return it->second ? &*it->second : nullptr;
+    return it->second;
 }
 
 int GameEngine::play_music(const std::string& song, float fade_in, bool loop, bool stab) {
-    const media::AudioClip* clip = song_clip(song);
+    const media::Mixer::Clip clip = song_clip(song);
     if (!clip) return 0;
     // A new song takes over from the one playing; a stab plays over it.
     if (!stab) {
         std::vector<int> songs;
-        for (const auto& [h, is_stab] : music_playing_)
-            if (!is_stab) songs.push_back(h);
+        for (const auto& [h, m] : music_playing_)
+            if (!m.stab) songs.push_back(h);
         for (int h : songs) stop_music(h, fade_in);
     }
     const int handle = next_music_handle_++;
-    music_playing_[handle] = stab;
+    music_playing_[handle] = Song{stab, sound_.play_music(clip, fade_in, loop)};
     if (on_music_play) on_music_play(handle, *clip, fade_in, loop);
     return handle;
 }
 
 void GameEngine::stop_music(int handle, float fade_out) {
-    if (!music_playing_.erase(handle)) return;
+    auto it = music_playing_.find(handle);
+    if (it == music_playing_.end()) return;
+    sound_.stop_music(it->second.voice, fade_out);
+    music_playing_.erase(it);
     if (on_music_stop) on_music_stop(handle, fade_out);
 }
 
-const media::AudioClip* GameEngine::sound_clip(Object* sound) {
+media::Mixer::Clip GameEngine::sound_clip(Object* sound) {
     auto [it, fresh] = sounds_.try_emplace(sound);
     if (fresh && sound && sound->source) {
         std::string error;
         if (auto snd = unreal::read_sound(*sound->source.pkg, sound->source.ref, error)) {
-            if (snd->file_type == "wav") it->second = media::decode_wav(snd->data, error);
-            else if (snd->file_type == "bik") it->second = media::decode_bink_audio(snd->data, error);
+            std::optional<media::AudioClip> clip;
+            if (snd->file_type == "wav") clip = media::decode_wav(snd->data, error);
+            else if (snd->file_type == "bik") clip = media::decode_bink_audio(snd->data, error);
+            if (clip) it->second = std::make_shared<media::AudioClip>(std::move(*clip));
         }
         if (!it->second && rt_.log) rt_.log("sound " + name_text(sound->name) + ": " + error);
     }
-    return it->second ? &*it->second : nullptr;
+    return it->second;
+}
+
+void GameEngine::play_movie_sound(PlayingMovie& m) {
+    if (!m.movie || !m.movie->audio().channels) return;
+    if (m.voice) mixer_.stop(m.voice);
+    m.mixer = &mixer_;
+    m.voice = sound_.play_flat(std::make_shared<media::AudioClip>(m.movie->audio()));
 }
 
 }  // namespace lapifors::vm
