@@ -101,9 +101,8 @@ std::optional<Terrain> read_terrain(PackageSet& set, const Package& pkg, ObjectR
         }
         t.layers.push_back(l);
     }
-    for (std::int32_t i = 0; i < 32; ++i)
-        if (auto deco = props->struct_value(pkg, "DecoLayers", i))
-            if (ObjectRef m = deco->get_object("DensityMap")) t.deco_density_maps.push_back(m);
+    for (const auto& deco : props->struct_array(pkg, "DecoLayers"))  // a dynamic array
+        if (ObjectRef m = deco.get_object("DensityMap")) t.deco_density_maps.push_back(m);
     for (auto v : props->int_array("QuadVisibilityBitmap")) t.quad_visibility.push_back(static_cast<std::uint32_t>(v));
     for (auto v : props->int_array("EdgeTurnBitmap")) t.edge_turn.push_back(static_cast<std::uint32_t>(v));
     return t;
