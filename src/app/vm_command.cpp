@@ -48,7 +48,7 @@ int usage() {
                  "                                     [--dump CLASS] [--debug-console]\n"
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
-                 "                                     [--look-at ACTOR[,DISTANCE]]\n"
+                 "                                     [--look-at ACTOR[,DISTANCE]] [--sounds]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -72,6 +72,8 @@ int usage() {
                  "--dump '*' prints every actor.\n"
                  "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
                  "(load_object logs object loading).\n"
+                 "--sounds prints, each second, the sounds playing: distance, radius and the\n"
+                 "gain in each ear, as heard from the camera.\n"
                  "--decompile prints a class, function or state's compiled script as text.\n");
     return 1;
 }
@@ -344,7 +346,7 @@ int run_vm(std::span<char*> args) {
         bool actors = false;
         std::string world_shot;
         std::vector<std::pair<std::string, float>> look_ats;  // actor, distance
-        bool debug_console = false, skip_cutscenes = false, track = false;
+        bool debug_console = false, skip_cutscenes = false, track = false, sounds = false;
         // Puts the player's pawn at a place at a time (a testing shortcut).
         struct Warp { float x, y, z, t; bool done = false; };
         std::vector<Warp> warps;
@@ -359,6 +361,7 @@ int run_vm(std::span<char*> args) {
             if (opt == "--actors") { actors = true; --i; continue; }
             if (opt == "--debug-console") { debug_console = true; --i; continue; }
             if (opt == "--skip-cutscenes") { skip_cutscenes = true; --i; continue; }
+            if (opt == "--sounds") { sounds = true; --i; continue; }
             if (opt == "--track") { track = true; --i; continue; }
             if (i + 1 >= args.size()) return usage();
             if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
@@ -473,6 +476,20 @@ int run_vm(std::span<char*> args) {
                 for (const auto& lk : looks)
                     if (t >= lk.t0 && t < lk.t1) engine.mouse_look(lk.dx, lk.dy);
                 engine.tick(dt);
+                if (sounds) {
+                    // Each second: what is playing, how far away and how loud
+                    // in each ear (no audio device here; the mixer still runs).
+                    std::vector<float> scratch_audio(static_cast<std::size_t>(media::Mixer::kRate / 30) * 2);
+                    engine.mixer().render(scratch_audio.data(), scratch_audio.size() / 2);
+                    if (std::floor(t + dt) != std::floor(t)) {
+                        const auto st = engine.sound().stats();
+                        const auto v = engine.view();
+                        std::printf("sounds:    t=%.0f s: %d effects, %d ambient, %d music; listener %.0f,%.0f,%.0f yaw %.0f\n",
+                                    t + dt, st.effects, st.ambients, st.music, v.location[0], v.location[1], v.location[2],
+                                    v.rotation[1] * 57.2958f);
+                        std::fputs(engine.sound().describe().c_str(), stdout);
+                    }
+                }
                 if (track && pawn && static_cast<int>((t + dt) * 2) != static_cast<int>(t * 2)) {
                     const vm::Value& l = rt.prop(pawn, "Location");
                     const vm::Object* state = pawn->state ? pawn : nullptr;

@@ -74,6 +74,11 @@ struct World {
     // Starts `sequence` on an actor (play_rate 1 is the sequence's own speed);
     // false when the actor's mesh has no such sequence.
     bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel = 0);
+    // Animation sets linked to an actor at run time (LinkSkelAnim), searched
+    // after its mesh's own; and a sequence's frames and fps from either.
+    std::map<Object*, std::vector<Object*>> linked_anims;
+    const std::pair<float, float>* find_sequence(Object* actor, NameId sequence);
+    const std::map<std::string, std::pair<float, float>>& anim_set_sequences(Object* set);
     // Seconds until a non-looping animation ends (0 when none plays).
     float anim_time_left(Object* actor, int channel = 0) const;
     // How many frames a sequence of a mesh has (0: unknown).
@@ -94,6 +99,21 @@ struct World {
     void start_move(Object* controller, Object* target, const unreal::Vec3& destination, float offset);
     struct NavGraph;
 
+    // Animation notifies (KW): an event (AddNotify) or a notify object
+    // (AddNotifyObj, Actor.AnimNotifys) fired when an actor's animation passes
+    // a frame of a sequence. The engine asks an actor for them once, with the
+    // AddAnimNotifys event, before it first animates.
+    struct AnimNotifyEntry {
+        NameId sequence = 0;
+        float frame = -1;   // in the sequence's frames; < 0: use `time`
+        float time = 0;     // 0..1 through the sequence
+        NameId event = 0;   // AddNotify: the actor's event to call
+        Object* object = nullptr;  // AddNotifyObj: the AnimNotify
+    };
+    std::map<Object*, std::vector<AnimNotifyEntry>> anim_notifies;
+    void add_anim_notify(Object* actor, const AnimNotifyEntry& e) { anim_notifies[actor].push_back(e); }
+    void add_notify_object(Object* actor, Object* notify);
+
     // A property by name (cached per class); a dummy if the class has none.
     Value& prop(Object* o, std::string_view name);
     Property* find_prop(Class* c, NameId name);
@@ -113,7 +133,12 @@ private:
     // Sequence lengths by mesh object: frames and frames per second.
     std::map<Object*, std::map<std::string, std::pair<float, float>>> sequences_;
     const std::map<std::string, std::pair<float, float>>& sequences(Object* mesh);
+    std::map<Object*, std::map<std::string, std::pair<float, float>>> anim_sets_;
     void tick_anims(float dt);
+    std::set<Object*> notifies_asked_;
+    void ask_anim_notifys(Object* actor);
+    void fire_anim_notify(Object* actor, const AnimNotifyEntry& e);
+    float notify_fraction(Object* actor, const AnimNotifyEntry& e);
     void tick_physics(float dt);
     void update_touching();
     bool controlled_by_player(Object* pawn);

@@ -26,7 +26,7 @@ namespace lapifors::vm {
 namespace {
 
 constexpr char kMagic[8] = {'L', 'A', 'P', 'S', 'A', 'V', 'E', '\0'};
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 2;
 // Latent actions a restored controller can take up again (see navigation.cpp).
 constexpr int kLatentMoveTo = 500, kLatentMoveToward = 502;
 constexpr double kForever = 1e299;  // sleep_until at or past this waits on something else
@@ -228,6 +228,9 @@ bool World::save_game(const std::filesystem::path& file, const std::map<Object*,
     ObjectTable t{rt, pkg, engine_objects, {}, {}, {}};
     for (Object* a : actors) t.ref(a);
     for (Object* o : {level, game, world_info}) t.ref(o);
+    for (const auto& [a, entries] : anim_notifies)
+        if (t.index.count(a))
+            for (const auto& e : entries) t.ref(e.object);
     t.walk_all();
     // State code and animations can refer to objects too (only through the
     // actors above, which are in the table already).
@@ -311,6 +314,29 @@ bool World::save_game(const std::filesystem::path& file, const std::map<Object*,
             body.i32(t.index[a]);
             body.i32(t.index[b]);
         }
+    }
+    // Animation notifies (footsteps and such): the scripts add them once.
+    {
+        std::vector<std::pair<Object*, const std::vector<AnimNotifyEntry>*>> kept;
+        for (const auto& [a, entries] : anim_notifies)
+            if (t.index.count(a)) kept.emplace_back(a, &entries);
+        body.u32(static_cast<std::uint32_t>(kept.size()));
+        for (const auto& [a, entries] : kept) {
+            body.i32(t.index[a]);
+            body.u32(static_cast<std::uint32_t>(entries->size()));
+            for (const auto& e : *entries) {
+                body.str(e.sequence ? name_text(e.sequence) : std::string());
+                body.f32(e.frame);
+                body.f32(e.time);
+                body.str(e.event ? name_text(e.event) : std::string());
+                body.i32(e.object && t.index.count(e.object) ? t.index[e.object] : -1);
+            }
+        }
+        std::vector<Object*> asked;
+        for (Object* a : notifies_asked_)
+            if (t.index.count(a)) asked.push_back(a);
+        body.u32(static_cast<std::uint32_t>(asked.size()));
+        for (Object* a : asked) body.i32(t.index[a]);
     }
 
     // Compress and write (to a temporary file first, so a failed write never
@@ -550,6 +576,30 @@ bool World::load_game(const std::filesystem::path& file, const std::filesystem::
                 pairs->insert({objects[static_cast<std::size_t>(a)], objects[static_cast<std::size_t>(b)]});
         }
     }
+    auto object_at = [&](std::int32_t i) -> Object* {
+        return i >= 0 && static_cast<std::size_t>(i) < objects.size() ? objects[static_cast<std::size_t>(i)] : nullptr;
+    };
+    anim_notifies.clear();
+    const std::uint32_t n_notified = r.count(8);
+    for (std::uint32_t k = 0; k < n_notified && !r.bad; ++k) {
+        Object* a = object_at(r.i32());
+        const std::uint32_t n = r.count(20);
+        for (std::uint32_t j = 0; j < n && !r.bad; ++j) {
+            AnimNotifyEntry e;
+            const std::string seq = r.str();
+            e.sequence = seq.empty() ? 0 : intern(seq);
+            e.frame = r.f32();
+            e.time = r.f32();
+            const std::string ev = r.str();
+            e.event = ev.empty() ? 0 : intern(ev);
+            e.object = object_at(r.i32());
+            if (a) anim_notifies[a].push_back(e);
+        }
+    }
+    notifies_asked_.clear();
+    const std::uint32_t n_asked = r.count(4);
+    for (std::uint32_t k = 0; k < n_asked && !r.bad; ++k)
+        if (Object* a = object_at(r.i32())) notifies_asked_.insert(a);
     if (r.bad) {
         error = path_to_utf8(file.filename()) + " is damaged";
         return false;
