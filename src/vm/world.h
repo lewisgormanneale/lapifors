@@ -64,6 +64,8 @@ private:
     std::map<Object*, std::map<std::string, std::pair<float, float>>> sequences_;
     const std::map<std::string, std::pair<float, float>>& sequences(Object* mesh);
     void tick_anims(float dt);
+    void tick_physics(float dt);
+    void walk_or_fall(Object* a, float dt);
     void begin_play(Object* a);
     void assign_location(Object* a, const Value& v);
 };
