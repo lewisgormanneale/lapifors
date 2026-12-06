@@ -150,6 +150,16 @@ opens the main menu, which `--screenshot` saves as a PNG drawn on the CPU.
 `--click 150,268,14 --click 134,160,16 --seconds 30` starts a new game and travels
 to the first level.
 
+`--world-shot FILE` saves the 3D view, level and characters, drawn on the CPU (no
+GPU needed), and each `--look-at ACTOR[,DISTANCE]` adds a picture taken from in
+front of that actor. `--actors` lists every skeletal mesh actor and the material
+each part of its mesh draws with (the actor's `Skins` or the mesh's own).
+
+```sh
+./build/lapifors vm path/to/system --boot path/to/maps/HP_Preamble.unr --seconds 60 \
+    --click 150,268,14 --click 134,160,16 --world-shot train.png --look-at Hermione2,90
+```
+
 `LAPIFORS_TRACE=PostLogin,TriggerEvent` logs every call of the named script
 functions.
 
