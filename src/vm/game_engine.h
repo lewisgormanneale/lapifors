@@ -91,7 +91,7 @@ private:
     // engine's input system did with a key the interactions left alone.
     std::vector<int> held_keys_;
     std::string key_binding(int key);
-    std::vector<std::string> expand_aliases(std::string_view commands, int depth = 0);
+    std::vector<std::string> expand_aliases(std::string_view commands, std::vector<std::string> open = {});
     void bound_key(int key, int action);
     void apply_held_axes();
     void exec_player_command(std::string_view command);
