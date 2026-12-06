@@ -216,6 +216,110 @@ void World::tick_anims(float dt) {
         if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "AnimEnd", {Value::integer(0)});
 }
 
+namespace {
+
+constexpr std::uint8_t kPhysWalking = 1, kPhysFalling = 2;
+constexpr float kDefaultGravity = -950.0f;  // PhysicsVolume's default Gravity.Z
+constexpr float kMaxStepHeight = 35.0f;     // as Unreal's walking code
+constexpr float kMinFloorZ = 0.7f;          // steeper than this is a wall
+
+unreal::Vec3 vec_of(const Value& v) {
+    unreal::Vec3 out{};
+    for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
+    return out;
+}
+
+void set_vec(Value& v, const unreal::Vec3& x) {
+    if (v.elems.size() < 3) return;
+    for (std::size_t i = 0; i < 3; ++i) v.elems[i] = Value::flt(x[i]);
+}
+
+}  // namespace
+
+// Walking and falling against the level's BSP, for actors that collide with
+// the world: a simplified version of Unreal's physWalking and physFalling
+// (the actor is a point at the middle of its collision cylinder; traces
+// from it find floors and walls).
+void World::walk_or_fall(Object* a, float dt) {
+    const std::uint8_t physics = static_cast<std::uint8_t>(prop(a, "Physics").as_int());
+    const float height = std::max(1.0f, prop(a, "CollisionHeight").as_float());
+    const float radius = std::max(1.0f, prop(a, "CollisionRadius").as_float());
+    unreal::Vec3 loc = vec_of(prop(a, "Location"));
+    unreal::Vec3 vel = vec_of(prop(a, "Velocity"));
+    if (physics == kPhysWalking) {
+        // Acceleration (set by the controller) drives horizontal velocity.
+        const unreal::Vec3 acc = vec_of(prop(a, "Acceleration"));
+        const float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1]);
+        const float ground_speed = prop(a, "GroundSpeed").as_float();
+        if (acc_len > 0.01f) {
+            const float accel_rate = std::max(1.0f, prop(a, "AccelRate").as_float());
+            const float speed = ground_speed * std::min(1.0f, acc_len / accel_rate);
+            vel[0] = acc[0] / acc_len * speed;
+            vel[1] = acc[1] / acc_len * speed;
+        } else {
+            const float keep = std::max(0.0f, 1.0f - 8.0f * dt);
+            vel[0] *= keep;
+            vel[1] *= keep;
+        }
+        vel[2] = 0;
+    } else {
+        vel[2] += kDefaultGravity * dt;
+    }
+    // Move, stopping short of walls and sliding along them.
+    unreal::Vec3 target{loc[0] + vel[0] * dt, loc[1] + vel[1] * dt, loc[2] + vel[2] * dt};
+    if (physics == kPhysWalking) target[2] = loc[2];
+    const unreal::Vec3 dir{target[0] - loc[0], target[1] - loc[1], 0};
+    const float dir_len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]);
+    if (dir_len > 0.001f) {
+        const unreal::Vec3 probe{target[0] + dir[0] / dir_len * radius, target[1] + dir[1] / dir_len * radius, loc[2]};
+        if (auto wall = unreal::bsp_line_trace(*model, {loc[0], loc[1], loc[2]}, probe); wall && wall->time > 0) {
+            // Remove the part of the move into the wall.
+            const auto& n = wall->normal;
+            const float into = (target[0] - loc[0]) * n[0] + (target[1] - loc[1]) * n[1];
+            if (into < 0) {
+                target[0] -= n[0] * into;
+                target[1] -= n[1] * into;
+            }
+            const float vin = vel[0] * n[0] + vel[1] * n[1];
+            if (vin < 0) {
+                vel[0] -= n[0] * vin;
+                vel[1] -= n[1] * vin;
+            }
+            if (auto again = unreal::bsp_line_trace(*model, {loc[0], loc[1], loc[2]}, {target[0], target[1], loc[2]}); again)
+                target = {loc[0], loc[1], target[2]};
+        }
+    }
+    // Floors: look below the cylinder's bottom (a step's height further when walking).
+    const float reach = physics == kPhysWalking ? kMaxStepHeight : 0.0f;
+    const unreal::Vec3 top{target[0], target[1], std::max(target[2], loc[2])};
+    const unreal::Vec3 bottom{target[0], target[1], target[2] - height - reach};
+    auto floor = unreal::bsp_line_trace(*model, top, bottom);
+    if (floor && floor->time > 0 && floor->normal[2] >= kMinFloorZ) {
+        target[2] = floor->location[2] + height;
+        if (physics == kPhysFalling) {
+            vel[2] = 0;
+            prop(a, "Physics") = Value::byte(kPhysWalking);
+            Value normal = prop(a, "Location");
+            set_vec(normal, floor->normal);
+            rt.call(a, "Landed", {normal});
+        }
+    } else if (physics == kPhysWalking) {
+        prop(a, "Physics") = Value::byte(kPhysFalling);
+        rt.call(a, "Falling", {});
+    }
+    set_vec(prop(a, "Location"), target);
+    set_vec(prop(a, "Velocity"), vel);
+}
+
+void World::tick_physics(float dt) {
+    if (!model || dt <= 0) return;
+    for (Object* a : std::vector<Object*>(actors)) {
+        if (prop(a, "bDeleteMe").as_bool() || !prop(a, "bCollideWorld").as_bool()) continue;
+        const int physics = prop(a, "Physics").as_int();
+        if (physics == kPhysWalking || physics == kPhysFalling) walk_or_fall(a, dt);
+    }
+}
+
 void World::tick(float dt) {
     rt.time += dt;
     if (level) prop(level, "TimeSeconds") = Value::flt(static_cast<float>(rt.time));
@@ -258,6 +362,7 @@ void World::tick(float dt) {
         }
         rt.run_state_code(a);
     }
+    tick_physics(dt);
 }
 
 // ---- Natives ----
