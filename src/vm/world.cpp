@@ -180,6 +180,7 @@ bool World::destroy(Object* a) {
     prop(a, "bDeleteMe") = Value::boolean(true);
     anims.erase(a);
     forget_navigation(a);
+    anim_notifies.erase(a);
     std::erase_if(channel_anims, [a](const auto& e) { return e.first.first == a; });
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
@@ -209,6 +210,32 @@ const std::map<std::string, std::pair<float, float>>& World::sequences(Object* m
     return it->second;
 }
 
+// Sequences of an animation set linked to an actor at run time (LinkSkelAnim).
+const std::map<std::string, std::pair<float, float>>& World::anim_set_sequences(Object* set) {
+    auto [it, added] = anim_sets_.emplace(set, std::map<std::string, std::pair<float, float>>{});
+    if (!added || !set || !set->source) return it->second;
+    std::string error;
+    auto a = unreal::read_mesh_animation(*set->source.pkg, set->source.ref, error);
+    if (!a) return it->second;
+    for (const auto& seq : a->sequences)
+        it->second[to_lower(seq.name)] = {static_cast<float>(seq.num_frames), seq.rate};
+    return it->second;
+}
+
+// A sequence's frames and frames per second, from the actor's mesh or the
+// animation sets linked to it.
+const std::pair<float, float>* World::find_sequence(Object* actor, NameId sequence) {
+    const std::string key = to_lower(name_text(sequence));
+    const auto& seqs = sequences(prop(actor, "Mesh").o);
+    if (auto it = seqs.find(key); it != seqs.end()) return &it->second;
+    if (auto l = linked_anims.find(actor); l != linked_anims.end())
+        for (Object* set : l->second) {
+            const auto& more = anim_set_sequences(set);
+            if (auto it = more.find(key); it != more.end()) return &it->second;
+        }
+    return nullptr;
+}
+
 World::Anim* World::anim(Object* actor, int channel) {
     if (channel == 0) {
         auto it = anims.find(actor);
@@ -219,10 +246,13 @@ World::Anim* World::anim(Object* actor, int channel) {
 }
 
 bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel) {
-    const auto& seqs = sequences(prop(actor, "Mesh").o);
-    auto it = seqs.find(to_lower(name_text(sequence)));
+    ask_anim_notifys(actor);
+    const std::pair<float, float>* found = find_sequence(actor, sequence);
+    if (rt.log && rt.trace.count(intern("play_anim")))
+        rt.log("play_anim " + rt.describe(Value::object(actor)) + " " + name_text(sequence) + (loop ? " loop" : "") +
+               " channel " + std::to_string(channel) + " rate " + std::to_string(play_rate) + (found ? "" : " (not found)"));
     Anim& a = channel == 0 ? anims[actor] : channel_anims[{actor, channel}];
-    if (it == seqs.end()) {
+    if (!found) {
         // A sequence Lapifors cannot find (it may live in an animation set
         // linked at run time) plays as if it took no time, so scripts that
         // wait for its end go on.
@@ -233,7 +263,7 @@ bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop
         a.playing = !loop;
         return true;
     }
-    const auto [frames, fps] = it->second;
+    const auto [frames, fps] = *found;
     if (loop && a.playing && a.looping && a.sequence == sequence) {
         // LoopAnim on the running loop only changes its speed.
     } else {
@@ -263,14 +293,88 @@ float World::anim_time_left(Object* actor, int channel) const {
     return (1 - a->frame) / a->rate;
 }
 
+void World::ask_anim_notifys(Object* actor) {
+    if (!actor || !notifies_asked_.insert(actor).second) return;
+    // The notify objects the actor's class lists, then the ones it adds.
+    const std::vector<Value> list = prop(actor, "AnimNotifys").elems;
+    for (const Value& v : list) add_notify_object(actor, v.o);
+    rt.call(actor, "AddAnimNotifys", {});
+}
+
+// An AnimNotify fires at its AnimName's frame (or at Time, without a frame).
+void World::add_notify_object(Object* actor, Object* n) {
+    if (!n) return;
+    AnimNotifyEntry e;
+    e.object = n;
+    e.sequence = prop(n, "AnimName").i;
+    const float frame = prop(n, "frame").as_float();
+    e.frame = frame > 0 ? frame : -1;
+    e.time = prop(n, "Time").as_float();
+    if (e.sequence) add_anim_notify(actor, e);
+}
+
+// Where through its sequence (0..1) a notify fires.
+float World::notify_fraction(Object* actor, const AnimNotifyEntry& e) {
+    if (e.frame < 0) return e.time;
+    const std::pair<float, float>* seq = find_sequence(actor, e.sequence);
+    if (!seq || seq->first <= 0) return 1;  // unknown length: at the end
+    return std::clamp(e.frame / seq->first, 0.0f, 1.0f);
+}
+
+void World::fire_anim_notify(Object* actor, const AnimNotifyEntry& e) {
+    if (prop(actor, "bDeleteMe").as_bool()) return;
+    if (e.event) {
+        rt.call(actor, name_text(e.event), {});
+        return;
+    }
+    Object* n = e.object;
+    if (!n || !n->cls) return;
+    const std::string& cls = name_text(n->cls->name);
+    if (iequals(cls, "AnimNotify_Sound")) {
+        // Engine's native sound notify: Sound, Volume, Radius.
+        if (!rt.play_sound || !prop(n, "Sound").o) return;
+        SoundRequest q;
+        q.actor = actor;
+        q.sound = prop(n, "Sound").o;
+        q.slot = 0;
+        const float volume = prop(n, "Volume").as_float();
+        q.volume = volume > 0 ? volume : prop(actor, "TransientSoundVolume").as_float();
+        const float radius = prop(n, "Radius").as_float();
+        q.radius = radius > 0 ? radius : prop(actor, "TransientSoundRadius").as_float();
+        rt.play_sound(q);
+    } else if (iequals(cls, "AnimNotify_Script")) {
+        if (const NameId fn = prop(n, "NotifyName").i) rt.call(actor, name_text(fn), {});
+    } else {
+        // AnimNotify_Scripted and its subclasses (AnimNotify_KWSound...).
+        rt.call(n, "Notify", {Value::object(actor)});
+    }
+}
+
 void World::tick_anims(float dt) {
     std::vector<std::pair<Object*, int>> ended;
+    std::vector<std::pair<Object*, AnimNotifyEntry>> fired;
+    // Notifies on the sequence whose fraction lies in (from, to].
+    const auto passed = [&](Object* actor, NameId sequence, float from, float to) {
+        auto it = anim_notifies.find(actor);
+        if (it == anim_notifies.end()) return;
+        for (const AnimNotifyEntry& e : it->second) {
+            if (e.sequence != sequence) continue;
+            const float f = notify_fraction(actor, e);
+            if (f > from && f <= to) fired.emplace_back(actor, e);
+        }
+    };
     const auto advance = [&](Object* actor, int channel, Anim& a) {
         if (!a.playing) return;
+        const float from = a.frame;
         a.frame += a.rate * dt;
-        if (a.frame < 1) return;
+        if (a.frame < 1) {
+            passed(actor, a.sequence, from == 0 ? -1.0f : from, a.frame);
+            return;
+        }
+        passed(actor, a.sequence, from == 0 ? -1.0f : from, 1);
         if (a.looping) {
             a.frame -= std::floor(a.frame);
+            passed(actor, a.sequence, -1.0f, a.frame);
         } else {
             a.frame = 1;
             a.playing = false;
@@ -279,6 +383,8 @@ void World::tick_anims(float dt) {
     };
     for (auto& [actor, a] : anims) advance(actor, 0, a);
     for (auto& [key, a] : channel_anims) advance(key.first, key.second, a);
+    // After the loops: handlers can start animations or add notifies.
+    for (const auto& [actor, e] : fired) fire_anim_notify(actor, e);
     // AnimEnd names the channel that finished. A pawn's goes to its
     // controller, which passes it on (cutscene controllers wait on it there).
     for (const auto& [actor, channel] : ended) {
@@ -1052,11 +1158,44 @@ void register_engine_natives(Runtime& rt) {
     A(Clock) { USE; });
     A(UnClock) { USE; });
     A(SaveGameExists) { USE; r = Value::boolean(false); });
-    A(AddNotify) { USE; });
+    // AddNotify(AnimSet, Sequence, Frame, EventName)
+    A(AddNotify) {
+        USE;
+        if (!rt.world) return;
+        World::AnimNotifyEntry e;
+        e.sequence = a[1]->i;
+        e.frame = std::max(0.0f, a[2]->as_float());
+        e.event = a[3]->i;
+        if (e.sequence && e.event) W(rt).add_anim_notify(self, e);
+    });
     A(StopFeedbackEffect) { USE; });
     A(PlayFeedbackEffect) { USE; });
     A(ForceFeedbackSupported) { USE; r = Value::boolean(false); });
-    A(AddNotifyObj) { USE; });
+    // LinkSkelAnim(Anim, optional NewMesh): more sequences for the actor.
+    A(LinkSkelAnim) {
+        USE;
+        Object* set = a[0]->o;
+        if (!rt.world || !set) return;
+        auto& sets = W(rt).linked_anims[self];
+        if (std::find(sets.begin(), sets.end(), set) == sets.end()) sets.push_back(set);
+    });
+    // GetAnimObjectByName(Sequence): the linked animation set that has it.
+    A(GetAnimObjectByName) {
+        USE;
+        if (!rt.world) return;
+        auto l = W(rt).linked_anims.find(self);
+        if (l == W(rt).linked_anims.end()) return;
+        const std::string key = to_lower(name_text(a[0]->i));
+        for (Object* set : l->second)
+            if (W(rt).anim_set_sequences(set).count(key)) {
+                r = Value::object(set);
+                return;
+            }
+    });
+    A(AddNotifyObj) {
+        USE;
+        if (rt.world) W(rt).add_notify_object(self, a[0]->o);
+    });
 #undef A
     reg("Controller", "AddController", [&rt](Frame&, Object* self, Args&, Value&) {
         if (!rt.world || !W(rt).level) return;
