@@ -98,7 +98,7 @@ State* Class::find_state(NameId n) const {
 State* Class::auto_state() const {
     for (const Class* c = this; c; c = c->super_class)
         for (const auto& [n, st] : c->states)
-            if (st->state_flags & 0x1) return st;
+            if (st->state_flags & kStateAuto) return st;
     return nullptr;
 }
 

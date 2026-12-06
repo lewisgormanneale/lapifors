@@ -230,7 +230,10 @@ std::string decompile(Runtime& rt, const Struct& s) {
         for (const auto& p : fn->own_properties)
             if (!(p->flags & (kParm | kReturnParm))) out += "    local " + property_decl(*p) + ";\n";
     } else {
-        out += "state " + name_text(s.name) + "\n";
+        out += "state " + name_text(s.name);
+        if (const auto* st = dynamic_cast<const State*>(&s); st && st->state_flags)
+            out += " [flags " + std::to_string(st->state_flags) + "]";
+        out += "\n";
     }
     if (!s.package) return out;
     Printer pr(rt, s);

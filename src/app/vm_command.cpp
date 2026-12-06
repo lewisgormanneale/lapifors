@@ -77,6 +77,7 @@ void dump_object(vm::Runtime& rt, const vm::Object* o, int depth) {
     if (!o || !o->cls || depth > 2) return;
     const std::string indent(static_cast<std::size_t>(depth) * 4, ' ');
     std::printf("%s%s\n", indent.c_str(), rt.describe(vm::Value::object(const_cast<vm::Object*>(o))).c_str());
+    if (o->state) std::printf("%s  (state %s)\n", indent.c_str(), vm::name_text(o->state->name).c_str());
     const vm::Object* defaults = o->cls->defaults;
     std::vector<const vm::Object*> inner;
     for (const vm::Property* p : o->cls->properties) {
