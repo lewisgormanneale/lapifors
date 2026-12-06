@@ -1,5 +1,7 @@
 #include "vm/game_engine.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 
@@ -29,24 +31,56 @@ std::pair<std::string, std::string> split_word(std::string_view s) {
 GameEngine::GameEngine(Runtime& rt) : rt_(rt), canvas_(rt), gui_(rt, canvas_) {
     rt.canvas = &canvas_;
     rt.console_command = [this](std::string_view c) { return exec(c); };
-    // Movies: decoding and display come later; until then a movie "plays" for a
-    // moment and ends, so scripts waiting on it carry on.
+    // Movies are Bink files in the game's Movies folder, played through FFmpeg.
     using Args = std::vector<Value*>;
     rt.register_native("Movie", "Play", [this](Frame&, Object* self, Args& a, Value&) {
-        if (rt_.log) rt_.log("movie: " + a[0]->s + " (not shown yet)");
+        movies_.erase(std::remove_if(movies_.begin(), movies_.end(), [&](const auto& m) { return m->object == self; }),
+                      movies_.end());
+        auto pm = std::make_unique<PlayingMovie>();
+        pm->object = self;
+        pm->loop = a.size() > 2 && a[2]->as_bool();
+        const std::filesystem::path file = find_movie(a[0]->s);
+        std::string error;
+        if (!file.empty()) pm->movie = media::Movie::open(file, error);
+        else error = "not found";
+        if (!pm->movie) {
+            // A movie that cannot be found or decoded: the original engine
+            // reports it as not playing, which scripts check for.
+            if (rt_.log) rt_.log("movie " + a[0]->s + ": " + error);
+            rt_.prop(self, "FMovie") = Value::integer(0);
+            return;
+        }
+        if (on_movie_sound && pm->movie->audio().channels && (a.size() < 2 || a[1]->as_bool()))
+            on_movie_sound(pm->movie->audio());
         rt_.prop(self, "FMovie") = Value::integer(1);
-        movies_.emplace_back(self, rt_.time + 0.5);
+        movies_.push_back(std::move(pm));
     });
     rt.register_native("Movie", "IsPlaying", [this](Frame&, Object* self, Args&, Value& r) {
-        r = Value::boolean(rt_.prop(self, "FMovie").i != 0);
+        r = Value::boolean(playing(self) != nullptr);
     });
-    rt.register_native("Movie", "IsPaused", [](Frame&, Object*, Args&, Value& r) { r = Value::boolean(false); });
-    rt.register_native("Movie", "Pause", [](Frame&, Object*, Args&, Value&) {});
-    auto stop = [this](Frame&, Object* self, Args&, Value&) { rt_.prop(self, "FMovie") = Value::integer(0); };
-    rt.register_native("Movie", "StopNow", stop);
-    rt.register_native("Movie", "StopAtEnd", stop);
-    rt.register_native("Movie", "GetWidth", [](Frame&, Object*, Args&, Value& r) { r = Value::integer(640); });
-    rt.register_native("Movie", "GetHeight", [](Frame&, Object*, Args&, Value& r) { r = Value::integer(480); });
+    rt.register_native("Movie", "IsPaused", [this](Frame&, Object* self, Args&, Value& r) {
+        PlayingMovie* m = playing(self);
+        r = Value::boolean(m && m->paused);
+    });
+    rt.register_native("Movie", "Pause", [this](Frame&, Object* self, Args& a, Value&) {
+        if (PlayingMovie* m = playing(self)) m->paused = a[0]->as_bool();
+    });
+    rt.register_native("Movie", "StopNow", [this](Frame&, Object* self, Args&, Value&) {
+        movies_.erase(std::remove_if(movies_.begin(), movies_.end(), [&](const auto& m) { return m->object == self; }),
+                      movies_.end());
+        rt_.prop(self, "FMovie") = Value::integer(0);
+    });
+    rt.register_native("Movie", "StopAtEnd", [this](Frame&, Object* self, Args&, Value&) {
+        if (PlayingMovie* m = playing(self)) m->stop_at_end = true;
+    });
+    rt.register_native("Movie", "GetWidth", [this](Frame&, Object* self, Args&, Value& r) {
+        PlayingMovie* m = playing(self);
+        r = Value::integer(m && m->movie ? m->movie->width() : 0);
+    });
+    rt.register_native("Movie", "GetHeight", [this](Frame&, Object* self, Args&, Value& r) {
+        PlayingMovie* m = playing(self);
+        r = Value::integer(m && m->movie ? m->movie->height() : 0);
+    });
 }
 
 GameEngine::~GameEngine() {
@@ -141,17 +175,72 @@ void GameEngine::tick(float dt) {
     }
     gui_.tick(dt);
     for (std::size_t i = 0; i < movies_.size();) {
-        auto [movie, until] = movies_[i];
-        if (rt_.prop(movie, "FMovie").i == 0) {
-            movies_.erase(movies_.begin() + static_cast<std::ptrdiff_t>(i));
-        } else if (rt_.time >= until) {
-            rt_.prop(movie, "FMovie") = Value::integer(0);
-            movies_.erase(movies_.begin() + static_cast<std::ptrdiff_t>(i));
-            rt_.call(movie, "MovieEnded", {});
-        } else {
-            ++i;
+        PlayingMovie& m = *movies_[i];
+        bool ended = false;
+        if (!m.paused && m.movie && !m.movie->advance(dt)) {
+            if (m.loop && !m.stop_at_end && m.movie->rewind()) {
+                if (on_movie_sound && m.movie->audio().channels) on_movie_sound(m.movie->audio());
+            } else {
+                ended = true;
+            }
         }
+        if (!ended) {
+            ++i;
+            continue;
+        }
+        Object* obj = m.object;
+        movies_.erase(movies_.begin() + static_cast<std::ptrdiff_t>(i));
+        rt_.prop(obj, "FMovie") = Value::integer(0);
+        rt_.call(obj, "MovieEnded", {});
     }
+}
+
+GameEngine::PlayingMovie* GameEngine::playing(Object* movie_object) {
+    for (auto& m : movies_)
+        if (m->object == movie_object) return m.get();
+    return nullptr;
+}
+
+std::filesystem::path GameEngine::find_movie(const std::string& name) const {
+    // Movies live in <game>/Movies; names are matched without regard to case.
+    std::filesystem::path wanted = path_from_utf8(name);
+    const std::string file = to_lower(path_to_utf8(wanted.filename()));
+    std::error_code ec;
+    for (const auto& dir : {maps_dir_.parent_path() / "Movies", maps_dir_.parent_path() / "movies"}) {
+        for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+            if (to_lower(path_to_utf8(e.path().filename())) == file) return e.path();
+        if (!ec) break;
+    }
+    return {};
+}
+
+// A HUD's movie fills the screen, centred, over black (the original draws it
+// at its own size, which matches the screen when the script picked the movie
+// made for that resolution; others are scaled to fit).
+void GameEngine::draw_movie(Object* hud, DrawList& out) {
+    Object* obj = rt_.prop(hud, "Movie").o;
+    PlayingMovie* m = obj ? playing(obj) : nullptr;
+    if (!m || !m->movie) return;
+    if (m->image_serial != m->movie->frame_serial()) {
+        m->image.width = m->movie->width();
+        m->image.height = m->movie->height();
+        m->image.rgba = m->movie->frame();
+        m->image_serial = m->movie->frame_serial();
+    }
+    const float W = static_cast<float>(out.width), H = static_cast<float>(out.height);
+    const float mw = static_cast<float>(m->image.width), mh = static_cast<float>(m->image.height);
+    const float scale = std::min(W / mw, H / mh);
+    DrawItem black;
+    black.w = W, black.h = H;
+    black.color = {0, 0, 0, 255};
+    out.items.push_back(black);
+    DrawItem frame;
+    frame.image = &m->image;
+    frame.image_version = m->image_serial;
+    frame.w = mw * scale, frame.h = mh * scale;
+    frame.x = std::floor((W - frame.w) / 2), frame.y = std::floor((H - frame.h) / 2);
+    frame.ul = mw, frame.vl = mh;
+    out.items.push_back(frame);
 }
 
 void GameEngine::draw(int width, int height, DrawList& out) {
@@ -164,7 +253,10 @@ void GameEngine::draw(int width, int height, DrawList& out) {
         rt_.call(master_, "Process_PreRender", {rt_.prop(master_, "GlobalInteractions"), canvas});
     }
     if (player_) {
-        if (Object* hud = rt_.prop(player_, "myHUD").o) rt_.call(hud, "PostRender", {canvas});
+        if (Object* hud = rt_.prop(player_, "myHUD").o) {
+            rt_.call(hud, "PostRender", {canvas});
+            draw_movie(hud, out);
+        }
     }
     if (master_ && viewport_) {
         rt_.call(master_, "Process_PostRender", {rt_.prop(viewport_, "LocalInteractions"), canvas});

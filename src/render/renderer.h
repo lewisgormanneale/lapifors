@@ -30,14 +30,20 @@ public:
 
     std::string driver() const;
 
-    // RGBA8 pixels; mipmaps are generated.
-    TextureId add_texture(std::span<const std::uint8_t> rgba, int width, int height);
+    // RGBA8 pixels; mipmaps are generated unless `mipmaps` is false.
+    TextureId add_texture(std::span<const std::uint8_t> rgba, int width, int height, bool mipmaps = true);
+    // Replaces a texture's pixels (same size; for textures made without mipmaps).
+    bool update_texture(TextureId texture, std::span<const std::uint8_t> rgba, int width, int height);
     // A white 1x1 texture, for untextured geometry.
     TextureId white_texture() const { return white_; }
     MeshId add_mesh(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices);
 
     // Queues a draw for the next frame.
     void draw(MeshId mesh, TextureId texture, const Mat4& model);
+    // Queues 2D triangles, drawn over the 3D scene in the order queued. The 2D
+    // layer is `width` x `height` units stretched over the whole frame.
+    void set_2d_size(float width, float height);
+    void draw_2d(std::span<const Vertex2D> triangles, TextureId texture, Blend blend);
     // Draws everything queued and presents it (or keeps it, offscreen).
     bool render_frame(const Mat4& view_projection, const std::array<float, 4>& clear_colour, std::string& error);
     // Offscreen only: the last frame as RGBA8 rows, top row first.

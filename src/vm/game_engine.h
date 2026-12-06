@@ -6,12 +6,15 @@
 // console commands, and travel to other maps.
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "media/movie.h"
+#include "unreal/material.h"
 #include "vm/canvas.h"
 #include "vm/gui.h"
 #include "vm/runtime.h"
@@ -44,6 +47,8 @@ public:
     Object* player() const { return player_; }
     bool quit_requested() const { return quit_; }
     bool fullscreen = false;
+    // Called when a movie starts, with its soundtrack (for the audio device).
+    std::function<void(const media::AudioClip&)> on_movie_sound;
 
 private:
     void create_viewport();
@@ -61,7 +66,21 @@ private:
     Object* canvas_object_ = nullptr;
     Object* player_ = nullptr;
     std::string pending_travel_;
-    std::vector<std::pair<Object*, double>> movies_;  // playing, and when they end
+    // Movies playing (a HUD's full-screen movie, movie textures).
+    struct PlayingMovie {
+        Object* object = nullptr;               // the script's Movie
+        std::unique_ptr<media::Movie> movie;    // null: the file could not be played
+        double stand_in_end = 0;                // then: when it counts as finished
+        bool loop = false;
+        bool stop_at_end = false;
+        bool paused = false;
+        unreal::RgbaImage image;                // the frame on show, for drawing
+        std::uint64_t image_serial = ~0ull;
+    };
+    PlayingMovie* playing(Object* movie_object);
+    void draw_movie(Object* hud, DrawList& out);
+    std::filesystem::path find_movie(const std::string& name) const;
+    std::vector<std::unique_ptr<PlayingMovie>> movies_;
     bool quit_ = false;
 };
 

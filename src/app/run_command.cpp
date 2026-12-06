@@ -1,0 +1,458 @@
+// `lapifors run`: the game in a window. The engine runs the game's own scripts;
+// this file owns the window, input, sound and drawing of the engine's 2D layer
+// (menus, HUD, movies) on the GPU.
+
+#include "app/commands.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <SDL3/SDL.h>
+
+#include "platform/paths.h"
+#include "platform/png.h"
+#include "platform/text.h"
+#include "render/renderer.h"
+#include "unreal/material.h"
+#include "vm/canvas.h"
+#include "vm/game_engine.h"
+#include "vm/gui.h"
+#include "vm/natives.h"
+#include "vm/raster.h"
+#include "vm/runtime.h"
+#include "vm/world.h"
+
+namespace lapifors {
+
+namespace {
+
+namespace fs = std::filesystem;
+constexpr int kNoGpu = 3;  // exit code when no GPU can be used (tests skip on it)
+
+int usage() {
+    std::fprintf(stderr,
+                 "usage: lapifors run <system folder> [--map MAP.unr] [--size WxH]\n"
+                 "                    [--seconds S --screenshot FILE]\n"
+                 "       lapifors run --test FILE\n"
+                 "\n"
+                 "Runs the game in a window, starting from the game's first map (the intro\n"
+                 "and main menu) or from --map. --size sets the game's resolution (default:\n"
+                 "the game's windowed resolution). With --screenshot it runs S seconds\n"
+                 "without a window and saves the last frame.\n"
+                 "--test draws a made-up 2D layer (every blend style, a movie-style image)\n"
+                 "on the GPU without a window, checks it against the CPU drawing of the\n"
+                 "same layer, and saves it.\n");
+    return 2;
+}
+
+// Draws a vm::DrawList with the renderer's 2D layer, keeping a GPU texture
+// for each material and movie it has seen.
+class DrawListRenderer {
+public:
+    DrawListRenderer(vm::Runtime& rt, render::Renderer& r) : rt_(rt), r_(r) {}
+
+    void draw(const vm::DrawList& list) {
+        r_.set_2d_size(static_cast<float>(list.width), static_cast<float>(list.height));
+        for (const vm::DrawItem& it : list.items) {
+            if (it.w <= 0 || it.h <= 0 || it.style == vm::kStyleNone) continue;
+            render::TextureId tex = r_.white_texture();
+            bool masked = false;
+            float tw = 1, th = 1;
+            if (it.image) {
+                tex = movie_texture(it);
+                tw = static_cast<float>(it.image->width), th = static_cast<float>(it.image->height);
+            } else if (it.material) {
+                const Texture& t = texture(it.material);
+                tex = t.id;
+                masked = t.masked;
+                tw = t.width, th = t.height;
+            }
+            render::Blend blend = render::Blend::Opaque;
+            switch (it.style) {
+                case vm::kStyleMasked: blend = render::Blend::Masked; break;
+                case vm::kStyleTranslucent: blend = render::Blend::Translucent; break;
+                case vm::kStyleModulated: blend = render::Blend::Modulated; break;
+                case vm::kStyleAlpha: case vm::kStyleParticle: case vm::kStyleAlphaZ: blend = render::Blend::Alpha; break;
+                case vm::kStyleAdditive: blend = render::Blend::Additive; break;
+                default: blend = masked ? render::Blend::Masked : render::Blend::Opaque; break;
+            }
+            const float u0 = it.u / tw, v0 = it.v / th, u1 = (it.u + it.ul) / tw, v1 = (it.v + it.vl) / th;
+            const float x0 = it.x, y0 = it.y, x1 = it.x + it.w, y1 = it.y + it.h;
+            auto vtx = [&](float x, float y, float u, float v) {
+                return render::Vertex2D{{x, y}, {u, v}, {it.color[0], it.color[1], it.color[2], it.color[3]}};
+            };
+            const render::Vertex2D quad[6] = {vtx(x0, y0, u0, v0), vtx(x1, y0, u1, v0), vtx(x1, y1, u1, v1),
+                                              vtx(x0, y0, u0, v0), vtx(x1, y1, u1, v1), vtx(x0, y1, u0, v1)};
+            r_.draw_2d(quad, tex, blend);
+        }
+    }
+
+private:
+    struct Texture {
+        render::TextureId id = 0;
+        bool masked = false;
+        float width = 1, height = 1;  // in the units the scripts use (USize, VSize)
+    };
+
+    const Texture& texture(vm::Object* material) {
+        auto it = textures_.find(material);
+        if (it != textures_.end()) return it->second;
+        Texture t;
+        t.id = r_.white_texture();
+        if (material->source) {
+            std::string error;
+            if (auto m = unreal::resolve_material(rt_.packages(), *material->source.pkg, material->source.ref, error)) {
+                if (auto img = unreal::load_texture(rt_.packages(), m->texture, error)) {
+                    t.id = r_.add_texture(img->rgba, img->width, img->height);
+                    t.masked = img->masked;
+                    t.width = static_cast<float>(img->width), t.height = static_cast<float>(img->height);
+                }
+            }
+            if (!error.empty() && rt_.log) rt_.log("texture " + vm::name_text(material->name) + ": " + error);
+        }
+        if (rt_.canvas) {
+            // UVs are in the texture's script size, which can differ from the mip decoded.
+            const auto size = rt_.canvas->texture_size(material);
+            if (size[0] > 0 && size[1] > 0) t.width = size[0], t.height = size[1];
+        }
+        return textures_.emplace(material, t).first->second;
+    }
+
+    render::TextureId movie_texture(const vm::DrawItem& it) {
+        auto& m = movies_[it.image];
+        if (!m.made || m.width != it.image->width || m.height != it.image->height) {
+            m.id = r_.add_texture(it.image->rgba, it.image->width, it.image->height, false);
+            m.made = true;
+            m.width = it.image->width, m.height = it.image->height;
+            m.version = it.image_version;
+        } else if (m.version != it.image_version) {
+            r_.update_texture(m.id, it.image->rgba, m.width, m.height);
+            m.version = it.image_version;
+        }
+        return m.id;
+    }
+
+    struct MovieTexture {
+        render::TextureId id = 0;
+        bool made = false;
+        int width = 0, height = 0;
+        std::uint64_t version = 0;
+    };
+
+    vm::Runtime& rt_;
+    render::Renderer& r_;
+    std::map<vm::Object*, Texture> textures_;
+    std::map<const unreal::RgbaImage*, MovieTexture> movies_;
+};
+
+// Unreal's key codes (EInputKey) for SDL's keys.
+int unreal_key(SDL_Keycode k) {
+    if (k >= SDLK_A && k <= SDLK_Z) return 'A' + static_cast<int>(k - SDLK_A);
+    if (k >= SDLK_0 && k <= SDLK_9) return '0' + static_cast<int>(k - SDLK_0);
+    if (k >= SDLK_F1 && k <= SDLK_F12) return 0x70 + static_cast<int>(k - SDLK_F1);
+    switch (k) {
+        case SDLK_BACKSPACE: return 0x08;
+        case SDLK_TAB: return 0x09;
+        case SDLK_RETURN: case SDLK_KP_ENTER: return 0x0D;
+        case SDLK_LSHIFT: case SDLK_RSHIFT: return 0x10;
+        case SDLK_LCTRL: case SDLK_RCTRL: return 0x11;
+        case SDLK_LALT: case SDLK_RALT: return 0x12;
+        case SDLK_PAUSE: return 0x13;
+        case SDLK_CAPSLOCK: return 0x14;
+        case SDLK_ESCAPE: return 0x1B;
+        case SDLK_SPACE: return 0x20;
+        case SDLK_PAGEUP: return 0x21;
+        case SDLK_PAGEDOWN: return 0x22;
+        case SDLK_END: return 0x23;
+        case SDLK_HOME: return 0x24;
+        case SDLK_LEFT: return 0x25;
+        case SDLK_UP: return 0x26;
+        case SDLK_RIGHT: return 0x27;
+        case SDLK_DOWN: return 0x28;
+        case SDLK_INSERT: return 0x2D;
+        case SDLK_DELETE: return 0x2E;
+        case SDLK_GRAVE: return 0xC0;
+        case SDLK_MINUS: return 0xBD;
+        case SDLK_EQUALS: return 0xBB;
+        case SDLK_COMMA: return 0xBC;
+        case SDLK_PERIOD: return 0xBE;
+        case SDLK_SLASH: return 0xBF;
+        case SDLK_SEMICOLON: return 0xBA;
+        case SDLK_APOSTROPHE: return 0xDE;
+        case SDLK_LEFTBRACKET: return 0xDB;
+        case SDLK_RIGHTBRACKET: return 0xDD;
+        case SDLK_BACKSLASH: return 0xDC;
+        default: return 0;
+    }
+}
+
+constexpr int kPress = 1, kRelease = 3;
+constexpr int kLeftMouse = 0x01, kRightMouse = 0x02, kMiddleMouse = 0x04, kWheelUp = 0xEC, kWheelDown = 0xED;
+
+// Plays a movie's soundtrack on the default output.
+class SoundOut {
+public:
+    ~SoundOut() {
+        for (auto* s : streams_) SDL_DestroyAudioStream(s);
+    }
+    void play(const media::AudioClip& clip) {
+        if (!clip.channels || clip.samples.empty()) return;
+        if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return;
+        // Finished streams go first.
+        std::erase_if(streams_, [](SDL_AudioStream* s) {
+            if (SDL_GetAudioStreamQueued(s) > 0) return false;
+            SDL_DestroyAudioStream(s);
+            return true;
+        });
+        SDL_AudioSpec spec{SDL_AUDIO_S16, clip.channels, clip.sample_rate};
+        SDL_AudioStream* s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+        if (!s) return;
+        SDL_PutAudioStreamData(s, clip.samples.data(), static_cast<int>(clip.samples.size() * sizeof(std::int16_t)));
+        SDL_FlushAudioStream(s);
+        SDL_ResumeAudioStreamDevice(s);
+        streams_.push_back(s);
+    }
+
+private:
+    std::vector<SDL_AudioStream*> streams_;
+};
+
+fs::path find_in(const fs::path& dir, const std::string& name) {
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+        if (iequals(path_to_utf8(e.path().filename()), name)) return e.path();
+    return {};
+}
+
+// The GPU's 2D layer against the CPU compositor, on a layer made up here.
+int run_test(const std::string& out) {
+    constexpr int W = 160, H = 120;
+    std::string error;
+    auto renderer = render::Renderer::create_offscreen(W, H, error);
+    if (!renderer) {
+        std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
+        return kNoGpu;
+    }
+    unreal::RgbaImage checker;
+    checker.width = 64, checker.height = 64;  // drawn 1:1, so filtering cannot differ
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const bool on = ((x / 16) + (y / 16)) % 2 == 0;
+            checker.rgba.insert(checker.rgba.end(), {std::uint8_t(on ? 240 : 20), 90, std::uint8_t(on ? 20 : 200), 255});
+        }
+    vm::DrawList list;
+    list.width = W, list.height = H;
+    auto rect = [&](float x, float y, float w, float h, std::array<std::uint8_t, 4> c, std::uint8_t style) {
+        vm::DrawItem it;
+        it.x = x, it.y = y, it.w = w, it.h = h, it.color = c, it.style = style;
+        list.items.push_back(it);
+    };
+    rect(0, 0, W, H, {60, 80, 100, 255}, vm::kStyleNormal);
+    vm::DrawItem img;
+    img.image = &checker;
+    img.image_version = 1;
+    img.x = 8, img.y = 8, img.w = 64, img.h = 64, img.ul = 64, img.vl = 64;
+    list.items.push_back(img);
+    rect(80, 8, 32, 32, {200, 40, 40, 128}, vm::kStyleAlpha);
+    rect(120, 8, 32, 32, {40, 200, 40, 255}, vm::kStyleAdditive);
+    rect(80, 48, 32, 32, {128, 128, 128, 255}, vm::kStyleTranslucent);
+    rect(120, 48, 32, 32, {200, 200, 64, 255}, vm::kStyleModulated);
+    rect(8, 88, 144, 24, {250, 250, 250, 255}, vm::kStyleMasked);
+
+    vm::Runtime rt(fs::path("."));
+    DrawListRenderer draw2d(rt, *renderer);
+    draw2d.draw(list);
+    int w = 0, h = 0;
+    std::vector<std::uint8_t> gpu;
+    if (renderer->render_frame(render::Mat4{}, {0, 0, 0, 1}, error)) gpu = renderer->read_pixels(w, h, error);
+    if (gpu.empty() || w != W || h != H) {
+        std::fprintf(stderr, "lapifors run: cannot draw: %s\n", error.c_str());
+        return 1;
+    }
+    vm::SoftwareCanvas soft(rt);
+    const std::vector<std::uint8_t> cpu = soft.draw(list);
+    // Edges may round differently; count pixels that differ by much.
+    int bad = 0;
+    for (std::size_t i = 0; i + 3 < gpu.size(); i += 4) {
+        int worst = 0;
+        for (int c = 0; c < 3; ++c) worst = std::max(worst, std::abs(int(gpu[i + c]) - int(cpu[i + c])));
+        if (worst > 24) ++bad;
+    }
+    if (!write_png(path_from_utf8(out), gpu, W, H)) {
+        std::fprintf(stderr, "lapifors run: cannot write %s\n", out.c_str());
+        return 1;
+    }
+    std::printf("2D layer: %s, %d of %d pixels differ from the CPU drawing\n", renderer->driver().c_str(), bad, W * H);
+    return bad <= W * H / 100 ? 0 : 1;
+}
+
+}  // namespace
+
+int run_run(std::span<char*> args) {
+    if (args.empty()) return usage();
+    if (args.size() == 2 && std::string_view(args[0]) == "--test") return run_test(args[1]);
+    const fs::path system = path_from_utf8(args[0]);
+    std::string map_arg, shot;
+    float seconds = 0;
+    int width = 0, height = 0;
+    for (std::size_t i = 1; i + 1 < args.size(); i += 2) {
+        const std::string_view opt = args[i];
+        if (opt == "--map") map_arg = args[i + 1];
+        else if (opt == "--screenshot") shot = args[i + 1];
+        else if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
+        else if (opt == "--size") {
+            if (std::sscanf(args[i + 1], "%dx%d", &width, &height) != 2) return usage();
+        } else
+            return usage();
+    }
+    if (args.size() % 2 == 0) return usage();
+
+    vm::Runtime rt(system);
+    rt.log = [](const std::string& m) {
+        static std::map<std::string, int> seen;
+        if (++seen[m] <= 3) std::fprintf(stderr, "log: %s\n", m.c_str());
+    };
+    vm::register_core_natives(rt);
+    vm::register_engine_natives(rt);
+    vm::register_canvas_natives(rt);
+    vm::register_gui_natives(rt);
+    vm::register_engine_loop_natives(rt);
+
+    // The first map: --map, else the game's LocalMap, in the Maps folder.
+    fs::path map = path_from_utf8(map_arg);
+    if (map_arg.empty() || !fs::exists(map)) {
+        const std::string name = map_arg.empty() ? rt.config().get("URL", "LocalMap").value_or("HP_Preamble.unr") : map_arg;
+        fs::path maps = find_in(system.parent_path(), "Maps");
+        map = maps.empty() ? fs::path() : find_in(maps, name.find('.') == std::string::npos ? name + ".unr" : name);
+        if (map.empty()) {
+            std::fprintf(stderr, "lapifors run: cannot find the map %s\n", name.c_str());
+            return 1;
+        }
+    }
+    if (!width || !height) {
+        width = std::atoi(rt.config().get("WinDrv.WindowsClient", "WindowedViewportX").value_or("640").c_str());
+        height = std::atoi(rt.config().get("WinDrv.WindowsClient", "WindowedViewportY").value_or("480").c_str());
+        if (width < 320 || height < 240) width = 640, height = 480;
+    }
+
+    const bool headless = !shot.empty();
+    SDL_Window* window = nullptr;
+    std::unique_ptr<render::Renderer> renderer;
+    std::string error;
+    if (headless) {
+        renderer = render::Renderer::create_offscreen(width, height, error);
+    } else {
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            std::fprintf(stderr, "lapifors run: cannot start video: %s\n", SDL_GetError());
+            return kNoGpu;
+        }
+        window = SDL_CreateWindow("Lapifors", width * 2, height * 2, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        if (window) renderer = render::Renderer::create_for_window(window, error);
+        else error = SDL_GetError();
+    }
+    if (!renderer) {
+        std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
+        if (window) SDL_DestroyWindow(window);
+        return kNoGpu;
+    }
+    if (window) {
+        SDL_HideCursor();  // the game draws its own
+        SDL_StartTextInput(window);
+    }
+
+    int rc = 0;
+    {
+        SoundOut sound;
+        vm::GameEngine engine(rt);
+        if (!headless) engine.on_movie_sound = [&](const media::AudioClip& clip) { sound.play(clip); };
+        if (!engine.start(map, error)) {
+            std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
+            rc = 1;
+        } else {
+            DrawListRenderer draw2d(rt, *renderer);
+            vm::DrawList frame;
+            const std::array<float, 4> black{0, 0, 0, 1};
+            if (headless) {
+                const float dt = 1.0f / 30;
+                for (float t = 0; t < seconds && !engine.quit_requested(); t += dt) engine.tick(dt);
+                engine.draw(width, height, frame);
+                draw2d.draw(frame);
+                int w = 0, h = 0;
+                std::vector<std::uint8_t> px;
+                if (renderer->render_frame(render::Mat4{}, black, error)) px = renderer->read_pixels(w, h, error);
+                if (px.empty() || !write_png(path_from_utf8(shot), px, w, h)) {
+                    std::fprintf(stderr, "lapifors run: cannot save %s: %s\n", shot.c_str(), error.c_str());
+                    rc = 1;
+                }
+            } else {
+                Uint64 last = SDL_GetTicksNS();
+                bool running = true;
+                while (running && !engine.quit_requested()) {
+                    SDL_Event ev;
+                    int ww = 1, wh = 1;
+                    SDL_GetWindowSize(window, &ww, &wh);
+                    const float sx = static_cast<float>(width) / static_cast<float>(std::max(1, ww));
+                    const float sy = static_cast<float>(height) / static_cast<float>(std::max(1, wh));
+                    while (SDL_PollEvent(&ev)) {
+                        switch (ev.type) {
+                            case SDL_EVENT_QUIT: running = false; break;
+                            case SDL_EVENT_MOUSE_MOTION: engine.mouse_move(ev.motion.x * sx, ev.motion.y * sy); break;
+                            case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
+                                const int key = ev.button.button == SDL_BUTTON_LEFT    ? kLeftMouse
+                                                : ev.button.button == SDL_BUTTON_RIGHT ? kRightMouse
+                                                                                       : kMiddleMouse;
+                                engine.mouse_move(ev.button.x * sx, ev.button.y * sy);
+                                engine.key_event(key, ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? kPress : kRelease);
+                                break;
+                            }
+                            case SDL_EVENT_MOUSE_WHEEL: {
+                                const int key = ev.wheel.y > 0 ? kWheelUp : kWheelDown;
+                                engine.key_event(key, kPress);
+                                engine.key_event(key, kRelease);
+                                break;
+                            }
+                            case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
+                                if (ev.key.repeat) break;
+                                if (const int key = unreal_key(ev.key.key))
+                                    engine.key_event(key, ev.type == SDL_EVENT_KEY_DOWN ? kPress : kRelease);
+                                break;
+                            }
+                            case SDL_EVENT_TEXT_INPUT: {
+                                const std::string text = ev.text.text ? ev.text.text : "";
+                                if (!text.empty()) engine.key_type(static_cast<unsigned char>(text[0]), text);
+                                break;
+                            }
+                            default: break;
+                        }
+                    }
+                    const Uint64 now = SDL_GetTicksNS();
+                    const float dt = std::clamp(static_cast<float>(now - last) / 1e9f, 0.0f, 0.1f);
+                    last = now;
+                    engine.tick(dt);
+                    engine.draw(width, height, frame);
+                    draw2d.draw(frame);
+                    if (!renderer->render_frame(render::Mat4{}, black, error)) {
+                        std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
+                        rc = 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    renderer.reset();
+    if (window) SDL_DestroyWindow(window);
+    if (!headless) SDL_Quit();
+    return rc;
+}
+
+}  // namespace lapifors

@@ -103,6 +103,7 @@ endif()
 
 add_executable(lapifors src/app/main.cpp src/app/import_command.cpp src/app/pkg_command.cpp src/app/tex_command.cpp src/app/mesh_command.cpp
     src/app/sound_command.cpp
+    src/app/movie_command.cpp
     src/app/script_command.cpp
     src/app/vm_command.cpp
     src/app/level_command.cpp)
@@ -112,7 +113,7 @@ if(LAPIFORS_VIEWER)
     add_library(lapifors_render STATIC src/render/renderer.cpp)
     target_include_directories(lapifors_render PUBLIC src)
     target_link_libraries(lapifors_render PUBLIC SDL3::SDL3-static PRIVATE lapifors_warnings)
-    target_sources(lapifors PRIVATE src/app/view_command.cpp src/app/fly_command.cpp)
+    target_sources(lapifors PRIVATE src/app/view_command.cpp src/app/fly_command.cpp src/app/run_command.cpp)
     target_link_libraries(lapifors PRIVATE lapifors_render)
     target_compile_definitions(lapifors PRIVATE LAPIFORS_HAVE_VIEWER)
     target_link_libraries(lapifors PRIVATE SDL3::SDL3-static)

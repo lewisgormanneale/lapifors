@@ -1,4 +1,4 @@
-"""Checks the GPU renderer by drawing the built-in test scene offscreen.
+"""Checks the GPU renderer by drawing the built-in test scene and a 2D layer offscreen.
 
 Usage: test_render.py <lapifors binary>. Skips (exit code 77) when the machine
 has no usable GPU; Linux CI installs Mesa's software Vulkan driver (lavapipe).
@@ -86,6 +86,14 @@ def main():
         tops = [(top_of_geometry(x), x) for x in range(w)]
         highest_y, highest_x = min(tops)
         assert highest_x > w * 0.6, f"tallest post at x={highest_x}, expected on the right"
+        print(f"ok: {r.stdout.strip()}")
+
+        # The 2D layer (menus, HUD, movies) matches the CPU compositor.
+        ui = Path(tmp) / "ui.png"
+        r = subprocess.run([lapifors, "run", "--test", str(ui)], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        w, h, rows = read_png(ui)
+        assert (w, h) == (160, 120), (w, h)
         print(f"ok: {r.stdout.strip()}")
         return 0
 

@@ -14,6 +14,23 @@ struct Vertex {
     std::uint8_t colour[4];  // RGBA tint
 };
 
+// A corner of a 2D triangle: pixels from the top left of the 2D layer.
+struct Vertex2D {
+    float position[2];
+    float uv[2];
+    std::uint8_t colour[4];  // RGBA tint
+};
+
+// How a 2D draw combines with what is under it (Unreal's render styles).
+enum class Blend : std::uint8_t {
+    Opaque,       // replaces
+    Masked,       // replaces where the texture's alpha is at least half
+    Translucent,  // src + dst * (1 - src)
+    Modulated,    // src * dst * 2
+    Alpha,        // by the texture's (and tint's) alpha
+    Additive,     // src + dst
+};
+
 // Column-major 4x4 matrix.
 struct Mat4 {
     std::array<float, 16> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};

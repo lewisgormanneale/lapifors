@@ -1,6 +1,48 @@
-// Bink audio decoding through FFmpeg's Bink demuxer and decoders.
+// Bink audio and movie decoding through FFmpeg's Bink demuxer and decoders.
 
 #include "media/audio.h"
+#include "media/movie.h"
+
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+
+namespace lapifors::media {
+
+void yuv420_to_rgba(const std::uint8_t* y, int y_stride, const std::uint8_t* u, int u_stride, const std::uint8_t* v,
+                    int v_stride, const std::uint8_t* a, int a_stride, int width, int height, std::uint8_t* out) {
+    // BT.601, studio range, in 16.16 fixed point.
+    for (int row = 0; row < height; ++row) {
+        const std::uint8_t* yr = y + static_cast<std::ptrdiff_t>(row) * y_stride;
+        const std::uint8_t* ur = u + static_cast<std::ptrdiff_t>(row / 2) * u_stride;
+        const std::uint8_t* vr = v + static_cast<std::ptrdiff_t>(row / 2) * v_stride;
+        const std::uint8_t* ar = a ? a + static_cast<std::ptrdiff_t>(row) * a_stride : nullptr;
+        std::uint8_t* o = out + static_cast<std::size_t>(row) * static_cast<std::size_t>(width) * 4;
+        for (int x = 0; x < width; ++x) {
+            const int c = (yr[x] - 16) * 76309;
+            const int d = ur[x / 2] - 128, e = vr[x / 2] - 128;
+            o[0] = static_cast<std::uint8_t>(std::clamp((c + 104597 * e + 32768) >> 16, 0, 255));
+            o[1] = static_cast<std::uint8_t>(std::clamp((c - 25675 * d - 53279 * e + 32768) >> 16, 0, 255));
+            o[2] = static_cast<std::uint8_t>(std::clamp((c + 132201 * d + 32768) >> 16, 0, 255));
+            o[3] = ar ? ar[x] : 255;
+            o += 4;
+        }
+    }
+}
+
+namespace {
+[[maybe_unused]] std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& path, std::string& error) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        error = "cannot open " + path.string();
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return data;
+}
+}  // namespace
+
+}  // namespace lapifors::media
 
 #ifdef LAPIFORS_HAVE_FFMPEG
 
@@ -227,6 +269,160 @@ std::optional<AudioClip> decode_bink_audio(std::span<const std::uint8_t> file, s
     return clip;
 }
 
+// ---- movies ----
+
+struct Movie::Impl {
+    std::vector<std::uint8_t> file;
+    MemoryReader reader;
+    std::unique_ptr<AVIOContext, AvioDeleter> io;
+    std::unique_ptr<AVFormatContext, FormatDeleter> fmt;
+    std::unique_ptr<AVCodecContext, CodecDeleter> dec;
+    std::unique_ptr<AVPacket, PacketDeleter> pkt{av_packet_alloc()};
+    std::unique_ptr<AVFrame, FrameDeleter> frame{av_frame_alloc()};
+    int stream = -1;
+    double time_base = 0;
+    double next_pts = 0;  // when the next decoded frame is due
+    bool input_done = false;
+};
+
+Movie::Movie() : impl_(std::make_unique<Impl>()) {}
+Movie::~Movie() = default;
+
+std::unique_ptr<Movie> Movie::open(const std::filesystem::path& path, std::string& error) {
+    av_log_set_level(AV_LOG_ERROR);
+    auto data = read_file(path, error);
+    if (!data) return nullptr;
+    std::unique_ptr<Movie> m(new Movie());
+    Impl& im = *m->impl_;
+    im.file = std::move(*data);
+    im.reader = MemoryReader{im.file};
+    constexpr int kBufferSize = 64 * 1024;
+    auto* buffer = static_cast<std::uint8_t*>(av_malloc(kBufferSize));
+    if (!buffer) {
+        error = "out of memory";
+        return nullptr;
+    }
+    im.io.reset(avio_alloc_context(buffer, kBufferSize, 0, &im.reader, &MemoryReader::read, nullptr, &MemoryReader::seek));
+    if (!im.io) {
+        av_free(buffer);
+        error = "out of memory";
+        return nullptr;
+    }
+    AVFormatContext* raw = avformat_alloc_context();
+    if (!raw) {
+        error = "out of memory";
+        return nullptr;
+    }
+    raw->pb = im.io.get();
+    raw->flags |= AVFMT_FLAG_CUSTOM_IO;
+    if (int r = avformat_open_input(&raw, nullptr, av_find_input_format("bink"), nullptr); r < 0) {
+        error = "not a Bink file (" + av_error(r) + ")";
+        return nullptr;
+    }
+    im.fmt.reset(raw);
+    if (int r = avformat_find_stream_info(im.fmt.get(), nullptr); r < 0) {
+        error = "cannot read Bink stream info (" + av_error(r) + ")";
+        return nullptr;
+    }
+    im.stream = av_find_best_stream(im.fmt.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (im.stream < 0) {
+        error = "Bink file has no video track";
+        return nullptr;
+    }
+    AVStream* st = im.fmt->streams[im.stream];
+    const AVCodec* codec = avcodec_find_decoder(st->codecpar->codec_id);
+    if (!codec) {
+        error = "no decoder for this Bink video track";
+        return nullptr;
+    }
+    im.dec.reset(avcodec_alloc_context3(codec));
+    if (!im.dec || avcodec_parameters_to_context(im.dec.get(), st->codecpar) < 0) {
+        error = "cannot set up the Bink video decoder";
+        return nullptr;
+    }
+    if (int r = avcodec_open2(im.dec.get(), codec, nullptr); r < 0) {
+        error = "cannot open the Bink video decoder (" + av_error(r) + ")";
+        return nullptr;
+    }
+    m->width_ = im.dec->width;
+    m->height_ = im.dec->height;
+    if (m->width_ <= 0 || m->height_ <= 0 || m->width_ > 8192 || m->height_ > 8192) {
+        error = "Bink video has a bad size";
+        return nullptr;
+    }
+    im.time_base = av_q2d(st->time_base);
+    const AVRational rate = st->avg_frame_rate.num ? st->avg_frame_rate : st->r_frame_rate;
+    m->frame_rate_ = rate.num && rate.den ? av_q2d(rate) : 15.0;
+    if (st->duration > 0 && im.time_base > 0) m->duration_ = static_cast<double>(st->duration) * im.time_base;
+    m->rgba_.assign(static_cast<std::size_t>(m->width_) * static_cast<std::size_t>(m->height_) * 4, 0);
+    for (std::size_t i = 3; i < m->rgba_.size(); i += 4) m->rgba_[i] = 255;
+    // The soundtrack, decoded whole (it is small next to the video).
+    std::string audio_error;
+    if (auto clip = decode_bink_audio(im.file, audio_error)) m->audio_ = std::move(*clip);
+    // Show the first frame straight away.
+    m->advance(0);
+    return m;
+}
+
+bool Movie::advance(double seconds) {
+    if (finished_) return false;
+    Impl& im = *impl_;
+    time_ += std::max(0.0, seconds);
+    // Decode every frame that is due by now; show the last of them.
+    for (;;) {
+        if (im.next_pts > time_ + 1e-6 && serial_ > 0) return true;
+        int r = avcodec_receive_frame(im.dec.get(), im.frame.get());
+        if (r == 0) {
+            const AVFrame* f = im.frame.get();
+            const double pts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp * im.time_base
+                                                                           : im.next_pts;
+            const bool alpha = f->format == AV_PIX_FMT_YUVA420P;
+            if ((f->format == AV_PIX_FMT_YUV420P || alpha) && f->width == width_ && f->height == height_) {
+                yuv420_to_rgba(f->data[0], f->linesize[0], f->data[1], f->linesize[1], f->data[2], f->linesize[2],
+                               alpha ? f->data[3] : nullptr, alpha ? f->linesize[3] : 0, width_, height_, rgba_.data());
+                ++serial_;
+            }
+            im.next_pts = pts + 1.0 / frame_rate_;
+            av_frame_unref(im.frame.get());
+            continue;
+        }
+        if (r == AVERROR_EOF) {
+            finished_ = time_ >= im.next_pts - 1e-6 || serial_ == 0;
+            if (finished_) return false;
+            return true;  // the last frame stays up for its full time
+        }
+        if (r != AVERROR(EAGAIN)) {
+            finished_ = true;
+            return false;
+        }
+        // The decoder wants more input.
+        if (im.input_done) {
+            avcodec_send_packet(im.dec.get(), nullptr);
+            continue;
+        }
+        r = av_read_frame(im.fmt.get(), im.pkt.get());
+        if (r < 0) {
+            im.input_done = true;
+            avcodec_send_packet(im.dec.get(), nullptr);
+            continue;
+        }
+        if (im.pkt->stream_index == im.stream) avcodec_send_packet(im.dec.get(), im.pkt.get());
+        av_packet_unref(im.pkt.get());
+    }
+}
+
+bool Movie::rewind() {
+    Impl& im = *impl_;
+    if (av_seek_frame(im.fmt.get(), im.stream, 0, AVSEEK_FLAG_BACKWARD) < 0) return false;
+    avcodec_flush_buffers(im.dec.get());
+    im.input_done = false;
+    im.next_pts = 0;
+    time_ = 0;
+    finished_ = false;
+    serial_ = 0;
+    return advance(0);
+}
+
 }  // namespace lapifors::media
 
 #else  // no FFmpeg in this build
@@ -240,6 +436,16 @@ std::optional<AudioClip> decode_bink_audio(std::span<const std::uint8_t>, std::s
     error = "this build of Lapifors has no Bink decoder (FFmpeg was not built)";
     return std::nullopt;
 }
+
+struct Movie::Impl {};
+Movie::Movie() = default;
+Movie::~Movie() = default;
+std::unique_ptr<Movie> Movie::open(const std::filesystem::path&, std::string& error) {
+    error = "this build of Lapifors has no Bink decoder (FFmpeg was not built)";
+    return nullptr;
+}
+bool Movie::advance(double) { return false; }
+bool Movie::rewind() { return false; }
 
 }  // namespace lapifors::media
 

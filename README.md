@@ -6,7 +6,7 @@ Named after the spell that turns things into rabbits: the goal is to make the ga
 
 **This repository contains no game content.** Lapifors reads the data files from your own copy of the game (disc image or installed folder) at runtime. Never commit game files or anything extracted from them.
 
-Status: the importer, package inspector, texture decoder and viewer, static and skeletal mesh readers, animations, sound decoder and level geometry reader work; next is a 3D view. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
+Status: the game boots in a window (`lapifors run`): the intro movies play and the main menu works, all driven by the game's own scripts. Next is New Game, which needs the 3D world drawn under the menus and HUD. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
 
 ## Building
 
@@ -20,6 +20,19 @@ cmake --build build
 ctest --test-dir build
 ./build/lapifors --help
 ```
+
+## Playing
+
+After importing (below), run the game from its `System` folder:
+
+```sh
+./build/lapifors run ~/Library/Application\ Support/Lapifors/hp3/System
+./build/lapifors run path/to/System --seconds 15 --screenshot ~/Desktop/menu.png   # no window
+```
+
+The intro movies play with sound, then the main menu opens; the mouse and keys work
+as in the original. `--map` starts from another map; the 3D world is not drawn in
+this window yet.
 
 ## Importing your game
 
@@ -141,6 +154,13 @@ functions.
 ./build/lapifors sound path/to/soundeffects.uax                      # list sounds
 ./build/lapifors sound path/to/soundeffects.uax --wav ~/Desktop/wav  # decode to .wav
 ./build/lapifors sound --scan ~/Library/Application\ Support/Lapifors/hp3
+```
+
+## Movies
+
+```sh
+./build/lapifors movie path/to/Movies/wb_640.bik                       # size, rate, length, sound
+./build/lapifors movie path/to/Movies/wb_640.bik --at 3 --png wb.png --wav wb.wav
 ```
 
 ## Contributing
