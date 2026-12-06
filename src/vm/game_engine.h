@@ -5,6 +5,7 @@
 // (tick, then draw the HUD, console and menus onto a canvas), route input and
 // console commands, and travel to other maps.
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -30,7 +31,7 @@ public:
     GameEngine& operator=(const GameEngine&) = delete;
 
     // Loads a map (a path to a .unr file) and logs the player in.
-    bool start(const std::filesystem::path& map, std::string& error);
+    bool start(const std::filesystem::path& map, std::string& error, const std::string& options = "");
     void tick(float dt);
     // Draws the frame's 2D layer (HUD, console, menus) into `out`.
     void draw(int width, int height, DrawList& out);
@@ -42,6 +43,18 @@ public:
     // A console command from a script or the player; returns its reply.
     std::string exec(std::string_view command);
 
+    // Where the player sees from, as the game's PlayerCalcView says: Unreal
+    // units, and pitch, yaw and roll in radians; fov is horizontal, in degrees.
+    struct View {
+        bool valid = false;
+        std::array<float, 3> location{};
+        std::array<float, 3> rotation{};
+        float fov = 90;
+    };
+    View view();
+    // The map being played (changes when the game travels).
+    const std::filesystem::path& map_path() const { return map_path_; }
+
     World& world() { return *world_; }
     GuiSystem& gui() { return gui_; }
     Object* player() const { return player_; }
@@ -52,7 +65,7 @@ public:
 
 private:
     void create_viewport();
-    bool login(std::string& error);
+    bool login(std::string& error, const std::string& options);
     void travel(const std::string& url);
 
     Runtime& rt_;
@@ -60,6 +73,7 @@ private:
     CanvasSystem canvas_;
     GuiSystem gui_;
     std::filesystem::path maps_dir_;
+    std::filesystem::path map_path_;
     Object* viewport_ = nullptr;
     Object* master_ = nullptr;
     Object* console_ = nullptr;

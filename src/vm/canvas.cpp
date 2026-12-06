@@ -341,9 +341,10 @@ void register_canvas_natives(Runtime& rt) {
         P(self, "CurX") = Value::flt(P(self, "CurX").f + xl);
         P(self, "CurYL") = Value::flt(std::max(P(self, "CurYL").f, yl));
     };
+    // As the engine did, a tile with no material draws nothing.
     C(DrawTile) {
         USE;
-        if (!rt.canvas) return;
+        if (!rt.canvas || !a[0]->o) return;
         CanvasSystem& cs = *rt.canvas;
         cs.draw_tile(a[0]->o, P(self, "OrgX").f + P(self, "CurX").f, P(self, "OrgY").f + P(self, "CurY").f, a[1]->f,
                      a[2]->f, a[3]->f, a[4]->f, a[5]->f, a[6]->f, cs.draw_color(),
@@ -352,7 +353,7 @@ void register_canvas_natives(Runtime& rt) {
         P(self, "CurYL") = Value::flt(std::max(P(self, "CurYL").f, a[2]->f));
     });
     reg("DrawTileClipped", [&rt, P, advance](Frame&, Object* self, Args& a, Value&) {
-        if (!rt.canvas) return;
+        if (!rt.canvas || !a[0]->o) return;
         CanvasSystem& cs = *rt.canvas;
         const float ox = P(self, "OrgX").f, oy = P(self, "OrgY").f;
         cs.draw_tile_clipped(a[0]->o, ox + P(self, "CurX").f, oy + P(self, "CurY").f, a[1]->f, a[2]->f, a[3]->f,
@@ -361,14 +362,14 @@ void register_canvas_natives(Runtime& rt) {
         advance(self, a[1]->f, a[2]->f);
     });
     reg("DrawTileStretched", [&rt, P, advance](Frame&, Object* self, Args& a, Value&) {
-        if (!rt.canvas) return;
+        if (!rt.canvas || !a[0]->o) return;
         CanvasSystem& cs = *rt.canvas;
         cs.draw_tile_stretched(a[0]->o, P(self, "OrgX").f + P(self, "CurX").f, P(self, "OrgY").f + P(self, "CurY").f,
                                a[1]->f, a[2]->f, cs.draw_color(), static_cast<std::uint8_t>(P(self, "Style").i));
         advance(self, a[1]->f, a[2]->f);
     });
     reg("DrawTileScaled", [&rt, P, advance](Frame&, Object* self, Args& a, Value&) {
-        if (!rt.canvas) return;
+        if (!rt.canvas || !a[0]->o) return;
         CanvasSystem& cs = *rt.canvas;
         auto [tw, th] = cs.texture_size(a[0]->o);
         const float w = tw * a[1]->f, h = th * a[2]->f;

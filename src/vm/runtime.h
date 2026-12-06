@@ -186,6 +186,8 @@ public:
     Value call(Object* self, Function* fn, std::vector<Value> args);
     // Calls a function by name (virtual: the object's state and class decide).
     Value call(Object* self, std::string_view function, std::vector<Value> args);
+    // Like call, and copies out parameters back into `args`.
+    Value call_out(Object* self, std::string_view function, std::vector<Value>& args);
     Function* find_function(Object* self, NameId name, bool global_only = false) const;
     // Switches an object's state (0 leaves all states), calling EndState and BeginState.
     void goto_state(Object* self, NameId state, NameId label = 0);

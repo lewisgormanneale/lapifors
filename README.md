@@ -31,8 +31,9 @@ After importing (below), run the game from its `System` folder:
 ```
 
 The intro movies play with sound, then the main menu opens; the mouse and keys work
-as in the original. `--map` starts from another map; the 3D world is not drawn in
-this window yet.
+as in the original. New Game travels to the first level, whose static geometry is
+drawn under the HUD (characters, the game's own camera and cutscenes come next).
+`--map` starts from another map.
 
 ## Importing your game
 
@@ -144,6 +145,10 @@ opens the main menu, which `--screenshot` saves as a PNG drawn on the CPU.
 ```sh
 ./build/lapifors vm path/to/system --boot path/to/maps/HP_Preamble.unr --seconds 20 --screenshot menu.png
 ```
+
+`--click X,Y,SECONDS` clicks the menus at a moment of the run, so
+`--click 150,268,14 --click 134,160,16 --seconds 30` starts a new game and travels
+to the first level.
 
 `LAPIFORS_TRACE=PostLogin,TriggerEvent` logs every call of the named script
 functions.

@@ -31,7 +31,7 @@ void World::begin_play(Object* a) {
     }
 }
 
-bool World::load_map(const std::filesystem::path& map, std::string& error) {
+bool World::load_map(const std::filesystem::path& map, std::string& error, const std::string& options) {
     const unreal::Package* pkg = rt.packages().open(map, error);
     if (!pkg) return false;
     auto lvl = unreal::read_level(*pkg, error);
@@ -89,7 +89,7 @@ bool World::load_map(const std::filesystem::path& map, std::string& error) {
     if (game_class) {
         game = spawn(game_class, nullptr, 0, nullptr, nullptr, nullptr);
         if (level) prop(level, "Game") = Value::object(game);
-        if (game) rt.call(game, "InitGame", {Value::string(""), Value::string("")});
+        if (game) rt.call(game, "InitGame", {Value::string(options), Value::string("")});
     }
     for (std::size_t i = 0; i < actors.size(); ++i) {
         Object* a = actors[i];
@@ -148,9 +148,17 @@ void World::tick(float dt) {
     rt.time += dt;
     if (level) prop(level, "TimeSeconds") = Value::flt(static_cast<float>(rt.time));
     std::vector<Object*> now = actors;
+    ticked_ = !ticked_;
+    if (!player_controller_class_) player_controller_class_ = rt.find_class("Engine", "PlayerController");
     for (Object* a : now) {
         if (prop(a, "bDeleteMe").as_bool()) continue;
+        // The engine flips every actor's bTicked each frame (scripts compare it
+        // to see whether something already happened this frame).
+        prop(a, "bTicked") = Value::boolean(ticked_);
         rt.call(a, "Tick", {Value::flt(dt)});
+        // A local player's controller gets PlayerTick (its input and movement).
+        if (player_controller_class_ && a->is_a(player_controller_class_) && prop(a, "Player").o)
+            rt.call(a, "PlayerTick", {Value::flt(dt)});
         // Timer
         Value& rate = prop(a, "TimerRate");
         if (rate.f > 0) {

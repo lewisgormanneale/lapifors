@@ -48,6 +48,9 @@ public:
     void style_draw(Object* style, int state, float l, float t, float w, float h);
     void style_draw_text(Object* style, int state, float l, float t, float w, float h, int align, const std::string& text);
 
+    // The control under a point of the active page (none when no menu is open).
+    Object* control_under(float x, float y) { return active() ? control_at(active_page(), x, y) : nullptr; }
+
 private:
     void draw_component(Object* c);
     void update_bounds(Object* c);
