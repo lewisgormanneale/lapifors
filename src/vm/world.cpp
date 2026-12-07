@@ -793,9 +793,12 @@ void World::tick_physics(float dt) {
     tick_movers(dt);
     mover_contacts_now_.clear();
     for (Object* a : std::vector<Object*>(actors)) {
-        if (prop(a, "bDeleteMe").as_bool() || !prop(a, "bCollideWorld").as_bool()) continue;
+        if (prop(a, "bDeleteMe").as_bool()) continue;
         const int physics = prop(a, "Physics").as_int();
-        if (physics == kPhysWalking || physics == kPhysFalling) walk_or_fall(a, dt);
+        if (physics == kPhysProjectile) move_projectile(a, dt);
+        else if (physics == kPhysRotating) rotate_actor(a, dt);
+        else if (physics == kPhysTrailer) trail_owner(a);
+        else if ((physics == kPhysWalking || physics == kPhysFalling) && prop(a, "bCollideWorld").as_bool()) walk_or_fall(a, dt);
     }
     // Bump once when an actor walks into a mover (not every tick it pushes).
     for (const auto& [pawn, mover] : mover_contacts_now_) {
@@ -806,6 +809,7 @@ void World::tick_physics(float dt) {
         rt.call(pawn, "Bump", {Value::object(mover)});
     }
     mover_contacts_ = mover_contacts_now_;
+    place_bone_attachments();
     update_touching();
     // Pairs that have moved apart can bump again.
     std::erase_if(bumped_, [&](const std::pair<Object*, Object*>& p) {
@@ -987,8 +991,10 @@ void register_engine_natives(Runtime& rt) {
     A(GetAnimSequence) {
         USE;
         if (!rt.world) return;
-        auto it = W(rt).anims.find(self);
-        r = Value::name(it == W(rt).anims.end() ? 0 : it->second.sequence);
+        // GetAnimSequence(optional Channel): casting checks its own channel.
+        const int channel = (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int();
+        const World::Anim* an = W(rt).anim(self, channel);
+        r = Value::name(an ? an->sequence : 0);
     });
     // GetAnimNumFrames(optional Channel): the playing sequence's frame count.
     A(GetAnimNumFrames) {
@@ -1074,7 +1080,18 @@ void register_engine_natives(Runtime& rt) {
     A(FreezeAnimAt) { USE; });
     A(SetAnimFrame) { USE; });
     A(LockRootMotion) { USE; });
-    A(AttachToBone) { USE; r = Value::boolean(true); });
+    // AttachToBone(Attachment, BoneName): the attachment rides on this actor
+    // (a wand in Harry's hand). Bones are not posed here, so it is held at a
+    // hand's place in front of the actor (World::place_bone_attachments).
+    A(AttachToBone) {
+        USE;
+        r = Value::boolean(false);
+        if (!rt.world || !a[0]->o || a[0]->o == self) return;
+        W(rt).bone_attachments[a[0]->o] = self;
+        W(rt).prop(a[0]->o, "Base") = Value::object(self);
+        W(rt).place_bone_attachments();
+        r = Value::boolean(true);
+    });
     // Bone queries for scripts: no skeleton is posed here, so a bone is at
     // the actor's own place and turns are ignored.
     A(GetBoneCoords) {
@@ -1088,7 +1105,11 @@ void register_engine_natives(Runtime& rt) {
                 for (std::size_t k = 0; k < 3; ++k) r.elems[i + 1].elems[k] = Value::flt(axes[i][k]);
     });
     A(SetBoneRotation) { USE; });
-    A(DetachFromBone) { USE; r = Value::boolean(true); });
+    A(DetachFromBone) {
+        USE;
+        if (rt.world && a[0]->o && W(rt).bone_attachments.erase(a[0]->o)) W(rt).prop(a[0]->o, "Base") = Value::object(nullptr);
+        r = Value::boolean(true);
+    });
     // PlaySound(Sound, Slot, Volume, bNoOverride, Radius, Pitch, Attenuate,
     // No3D): arguments left out take the actor's TransientSound* defaults
     // (SLOT_Misc for the slot); PlayOwnedSound does not attenuate unless asked.

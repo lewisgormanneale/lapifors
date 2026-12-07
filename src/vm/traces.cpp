@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <optional>
 
 #include "vm/world.h"
 
@@ -94,6 +97,113 @@ std::vector<World::ActorHit> World::trace_actors(const Vec3& start, const Vec3& 
     std::sort(hits.begin(), hits.end(), [](const ActorHit& x, const ActorHit& y) { return x.time < y.time; });
     if (level_hit) hits.push_back({mover ? mover : level, level_hit->time, level_hit->location, level_hit->normal});
     return hits;
+}
+
+// PHYS_Projectile: fly along Velocity. The flight sweeps the projectile's
+// cylinder through colliding actors, touching each it meets (spells reach
+// their targets in Touch, and are fast enough to pass through a trigger in
+// one tick), and stops at the level's geometry with HitWall.
+void World::move_projectile(Object* a, float dt) {
+    const Vec3 vel = vec_of(prop(a, "Velocity"));
+    if (vel[0] == 0 && vel[1] == 0 && vel[2] == 0) return;
+    const Vec3 start = vec_of(prop(a, "Location"));
+    const Vec3 end{start[0] + vel[0] * dt, start[1] + vel[1] * dt, start[2] + vel[2] * dt};
+    auto put = [&](const Vec3& at) {
+        Value& loc = prop(a, "Location");
+        for (std::size_t k = 0; k < 3 && k < loc.elems.size(); ++k) loc.elems[k] = Value::flt(at[k]);
+    };
+    auto along = [&](float t) { return Vec3{start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t, start[2] + (end[2] - start[2]) * t}; };
+    Object* wall = nullptr;
+    std::optional<unreal::BspHit> level_hit;
+    if (prop(a, "bCollideWorld").as_bool()) level_hit = trace(start, end, &wall);
+    const float stop = level_hit ? level_hit->time : 1.0f;
+    if (prop(a, "bCollideActors").as_bool()) {
+        const float pr = prop(a, "CollisionRadius").as_float(), ph = prop(a, "CollisionHeight").as_float();
+        std::vector<std::pair<float, Object*>> met;
+        for (Object* o : actors) {
+            if (o == a || o == level || prop(o, "bDeleteMe").as_bool() || !prop(o, "bCollideActors").as_bool() || is_mover(o)) continue;
+            const float r = prop(o, "CollisionRadius").as_float() + pr, h = prop(o, "CollisionHeight").as_float() + ph;
+            if (r <= 0 || h <= 0) continue;
+            float t = 0;
+            Vec3 n{};
+            if (enter_cylinder(start, end, vec_of(prop(o, "Location")), r, h, t, n) && t <= stop) met.push_back({t, o});
+        }
+        std::sort(met.begin(), met.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        for (const auto& [t, o] : met) {
+            const auto pair = a < o ? std::make_pair(a, o) : std::make_pair(o, a);
+            if (touching_.count(pair) || prop(o, "bDeleteMe").as_bool()) continue;
+            touching_.insert(pair);
+            put(along(t));
+            if (std::getenv("LAPIFORS_PROJ_LOG"))
+                std::fprintf(stderr, "projectile: %s touches %s at %.2f\n", rt.describe(Value::object(a)).c_str(),
+                             rt.describe(Value::object(o)).c_str(), t);
+            rt.call(a, "Touch", {Value::object(o)});
+            if (!prop(o, "bDeleteMe").as_bool() && !prop(a, "bDeleteMe").as_bool()) rt.call(o, "Touch", {Value::object(a)});
+            // A spell that hit something stops (it changes physics or is destroyed).
+            if (prop(a, "bDeleteMe").as_bool() || prop(a, "Physics").as_int() != kPhysProjectile) return;
+        }
+    }
+    if (std::getenv("LAPIFORS_PROJ_LOG"))
+        std::fprintf(stderr, "projectile: %s at (%.0f %.0f %.0f) vel (%.0f %.0f %.0f)%s\n", rt.describe(Value::object(a)).c_str(), start[0],
+                     start[1], start[2], vel[0], vel[1], vel[2], level_hit ? " hits a wall" : "");
+    if (level_hit) {
+        // Stand just off the wall, as the engine does, then tell the projectile.
+        const float len = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]) * dt;
+        const float back = len > 0 ? std::min(level_hit->time, 1.0f / len) : 0.0f;
+        put(along(level_hit->time - back));
+        Value normal = prop(a, "Velocity");
+        for (std::size_t k = 0; k < 3 && k < normal.elems.size(); ++k) normal.elems[k] = Value::flt(level_hit->normal[k]);
+        rt.call(a, "HitWall", {normal, Value::object(wall ? wall : level)});
+        return;
+    }
+    put(end);
+}
+
+// PHYS_Rotating: turn by RotationRate (spinning pickups).
+void World::rotate_actor(Object* a, float dt) {
+    Value& rot = prop(a, "Rotation");
+    const Value& rate = prop(a, "RotationRate");
+    for (std::size_t k = 0; k < 3 && k < rot.elems.size() && k < rate.elems.size(); ++k) {
+        const int step = static_cast<int>(std::lround(rate.elems[k].as_float() * dt));
+        rot.elems[k] = Value::integer((rot.elems[k].as_int() + step) & 65535);
+    }
+}
+
+// PHYS_Trailer: stay on the owner (a spell charging on the wand tip follows
+// Harry; effects follow what spawned them).
+void World::trail_owner(Object* a) {
+    Object* owner = prop(a, "Owner").o;
+    if (!owner || prop(owner, "bDeleteMe").as_bool()) return;
+    Value& loc = prop(a, "Location");
+    const Value& to = prop(owner, "Location");
+    for (std::size_t k = 0; k < 3 && k < loc.elems.size() && k < to.elems.size(); ++k) loc.elems[k] = to.elems[k];
+    if (prop(a, "bTrailerSameRotation").as_bool()) prop(a, "Rotation") = prop(owner, "Rotation");
+}
+
+// Bone attachments follow their owner. With no posed skeleton, they are held
+// where a hand would be: a little in front of the owner, at chest height.
+void World::place_bone_attachments() {
+    constexpr float kForward = 20.0f, kUp = 15.0f;
+    for (auto it = bone_attachments.begin(); it != bone_attachments.end();) {
+        Object* item = it->first;
+        Object* owner = it->second;
+        // A thing that flies off (a charged spell launched from the wand) or is
+        // rebased is no longer held.
+        const int physics = prop(item, "Physics").as_int();
+        if (prop(item, "bDeleteMe").as_bool() || prop(owner, "bDeleteMe").as_bool() || prop(item, "Base").o != owner ||
+            (physics != 0 && physics != kPhysTrailer)) {
+            it = bone_attachments.erase(it);
+            continue;
+        }
+        const Vec3 at = vec_of(prop(owner, "Location"));
+        const Value& rot = prop(owner, "Rotation");
+        const float yaw = rot.elems.size() > 1 ? rot.elems[1].as_float() * 3.14159265f / 32768.0f : 0.0f;
+        Value& loc = prop(item, "Location");
+        const Vec3 to{at[0] + std::cos(yaw) * kForward, at[1] + std::sin(yaw) * kForward, at[2] + kUp};
+        for (std::size_t k = 0; k < 3 && k < loc.elems.size(); ++k) loc.elems[k] = Value::flt(to[k]);
+        prop(item, "Rotation") = rot;
+        ++it;
+    }
 }
 
 }  // namespace lapifors::vm

@@ -122,6 +122,9 @@ struct World {
     // Latent FinishInterpolation: the actor's state code waits until its
     // keyframe move ends.
     void wait_for_interpolation(Object* mover);
+    // Actors attached to another's bone (AttachToBone), and placing them.
+    std::map<Object*, Object*> bone_attachments;
+    void place_bone_attachments();
     // A mover's bounds where it is now (for the native GetMoverCollision).
     bool mover_bounds(Object* mover, unreal::Vec3& min, unreal::Vec3& max) const;
 
@@ -163,6 +166,11 @@ private:
     void note_mover_contact(Object* pawn, Object* mover) { mover_contacts_now_.insert({pawn, mover}); }
     void set_floor_base(Object* pawn, Object* floor_actor);
     void walk_or_fall(Object* a, float dt);
+    // traces.cpp: the simple physics modes.
+    static constexpr int kPhysRotating = 5, kPhysProjectile = 6, kPhysTrailer = 10;
+    void move_projectile(Object* a, float dt);
+    void rotate_actor(Object* a, float dt);
+    void trail_owner(Object* a);
     // Navigation (navigation.cpp)
     struct Move {
         Object* target = nullptr;  // MoveToward's goal (nullptr: MoveTo a point)
