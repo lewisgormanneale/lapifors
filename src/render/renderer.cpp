@@ -28,6 +28,7 @@ struct Renderer::Impl {
     bool owns_video = false;
 
     std::vector<SDL_GPUTexture*> textures;
+    std::vector<SDL_GPUTexture*> mipmapped;  // made with mip levels
     struct Mesh {
         SDL_GPUBuffer* vertices = nullptr;
         SDL_GPUBuffer* indices = nullptr;
@@ -383,6 +384,7 @@ TextureId Renderer::add_texture(std::span<const std::uint8_t> rgba, int width, i
     SDL_SubmitGPUCommandBuffer(cmd);
     SDL_ReleaseGPUTransferBuffer(d.device, tb);
     d.textures.push_back(tex);
+    if (levels > 1) d.mipmapped.push_back(tex);
     return static_cast<TextureId>(d.textures.size() - 1);
 }
 
@@ -404,6 +406,9 @@ bool Renderer::update_texture(TextureId texture, std::span<const std::uint8_t> r
     dst.d = 1;
     SDL_UploadToGPUTexture(copy, &src, &dst, true);
     SDL_EndGPUCopyPass(copy);
+    // A mipmapped texture's smaller levels follow its new pixels.
+    if (std::find(d.mipmapped.begin(), d.mipmapped.end(), d.textures[texture]) != d.mipmapped.end())
+        SDL_GenerateMipmapsForGPUTexture(cmd, d.textures[texture]);
     SDL_SubmitGPUCommandBuffer(cmd);
     SDL_ReleaseGPUTransferBuffer(d.device, tb);
     return true;

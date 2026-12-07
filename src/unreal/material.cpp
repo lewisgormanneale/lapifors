@@ -1,5 +1,7 @@
 #include "unreal/material.h"
 
+#include <cmath>
+
 #include "platform/text.h"
 #include "unreal/properties.h"
 #include "unreal/texture.h"
@@ -53,6 +55,15 @@ std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package&
         } else if (iequals(cls, "Combiner")) {
             next = props->get_object("Material1");
             if (!next) next = props->get_object("Material2");
+        } else if (iequals(cls, "TexPanner")) {
+            // Offset = time * PanRate * PanDirection's vector, in texture widths.
+            const auto dir = props->get_rotator("PanDirection");
+            const float rate = props->get_float("PanRate", 0.1f);
+            constexpr float kToRadians = 3.14159265f / 32768.0f;
+            const float pitch = static_cast<float>(dir[0]) * kToRadians, yaw = static_cast<float>(dir[1]) * kToRadians;
+            out.pan_u += rate * std::cos(pitch) * std::cos(yaw);
+            out.pan_v += rate * std::cos(pitch) * std::sin(yaw);
+            next = props->get_object("Material");
         } else if (iequals(cls, "MaterialSwitch")) {
             next = props->get_object("Current");
         } else {

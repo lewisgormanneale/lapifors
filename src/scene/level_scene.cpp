@@ -50,14 +50,16 @@ public:
         auto m = resolve_material(set_, pkg, ref, error);
         if (m) {
             result.second = m->blend;
-            if (auto it = textures_.find(m->texture); it != textures_.end()) {
+            // A panning texture is a texture of its own (its pixels scroll).
+            const TextureKey tkey{m->texture, m->pan_u, m->pan_v};
+            if (auto it = textures_.find(tkey); it != textures_.end()) {
                 result.first = it->second;
             } else if (auto img = load_texture(set_, m->texture, error)) {
                 if (m->blend == BlendMode::Opaque || m->blend == BlendMode::Modulated)
                     for (std::size_t i = 3; i < img->rgba.size(); i += 4) img->rgba[i] = 255;
-                scene_.textures.push_back({m->texture.pkg->object_path(m->texture.ref), std::move(*img)});
+                scene_.textures.push_back({m->texture.pkg->object_path(m->texture.ref), std::move(*img), m->pan_u, m->pan_v});
                 result.first = static_cast<int>(scene_.textures.size() - 1);
-                textures_[m->texture] = result.first;
+                textures_[tkey] = result.first;
             } else {
                 m.reset();
             }
@@ -321,7 +323,16 @@ private:
     std::map<ObjectRef, ZoneFog> zone_fog_;
     ObjectRef level_info_ = 0;
     std::map<ObjectHandle, std::pair<int, BlendMode>> materials_;
-    std::map<ObjectHandle, int> textures_;
+    // A texture, and how fast it pans.
+    struct TextureKey {
+        ObjectHandle texture;
+        float pan_u = 0, pan_v = 0;
+        bool operator<(const TextureKey& o) const {
+            if (texture < o.texture || o.texture < texture) return texture < o.texture;
+            return pan_u != o.pan_u ? pan_u < o.pan_u : pan_v < o.pan_v;
+        }
+    };
+    std::map<TextureKey, int> textures_;
     std::map<ObjectHandle, std::vector<std::size_t>> static_meshes_;
 };
 

@@ -20,6 +20,7 @@ namespace lapifors::scene {
 struct SceneTexture {
     std::string name;
     unreal::RgbaImage image;
+    float pan_u = 0, pan_v = 0;  // TexPanner scrolling, textures per second
 };
 
 struct SceneMesh {
