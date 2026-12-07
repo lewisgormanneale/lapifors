@@ -390,11 +390,13 @@ void World::tick_anims(float dt) {
     // After the loops: handlers can start animations or add notifies.
     for (const auto& [actor, e] : fired) fire_anim_notify(actor, e);
     // AnimEnd names the channel that finished. A pawn's goes to its
-    // controller, which passes it on (cutscene controllers wait on it there).
+    // controller when that controller runs its animations (bControlAnimations:
+    // cutscene controllers wait on it there), else to the pawn (casting ends
+    // in the pawn's AnimEnd).
     for (const auto& [actor, channel] : ended) {
         if (prop(actor, "bDeleteMe").as_bool()) continue;
         Object* controller = prop(actor, "Controller").o;
-        if (controller && !prop(controller, "bDeleteMe").as_bool())
+        if (controller && !prop(controller, "bDeleteMe").as_bool() && prop(controller, "bControlAnimations").as_bool())
             rt.call(controller, "AnimEnd", {Value::integer(channel)});
         else
             rt.call(actor, "AnimEnd", {Value::integer(channel)});
@@ -769,15 +771,21 @@ void World::update_touching() {
     // cursor), are tested against everything; pairs where neither moved keep
     // touching as they were.
     std::set<Object*> moved;
+    std::map<Object*, unreal::Vec3> seen;
     for (Object* m : colliders) {
         if (prop(m, "bStatic").as_bool()) continue;
         const unreal::Vec3 l = vec_of(prop(m, "Location"));
-        auto [it, fresh] = last_location_.try_emplace(m, l);
-        // (An actor first seen here has not moved: overlaps saved in the map
-        // do not touch anew.)
-        if (prop(m, "Physics").as_int() != 0 || (!fresh && it->second != l)) moved.insert(m);
-        it->second = l;
+        seen[m] = l;
+        auto it = last_location_.find(m);
+        // An actor that has just been spawned or switched its collision on
+        // (the spell cursor while the fire button is held) touches what it
+        // overlaps. On the level's first tick nothing has: overlaps saved in
+        // the map do not touch anew.
+        const bool fresh = it == last_location_.end();
+        if (prop(m, "Physics").as_int() != 0 || (fresh && touching_primed_) || (!fresh && it->second != l)) moved.insert(m);
     }
+    last_location_ = std::move(seen);
+    touching_primed_ = true;
     for (const auto& pair : touching_)
         if (!moved.count(pair.first) && !moved.count(pair.second) && !prop(pair.first, "bDeleteMe").as_bool() &&
             !prop(pair.second, "bDeleteMe").as_bool() && prop(pair.first, "bCollideActors").as_bool() &&
@@ -798,8 +806,12 @@ void World::update_touching() {
             now.insert(m < o ? std::make_pair(m, o) : std::make_pair(o, m));
         }
     }
+    static const bool log = std::getenv("LAPIFORS_TOUCH_LOG") != nullptr;
     for (const auto& pair : now)
         if (!touching_.count(pair)) {
+            if (log)
+                std::fprintf(stderr, "touch: %s and %s\n", rt.describe(Value::object(pair.first)).c_str(),
+                             rt.describe(Value::object(pair.second)).c_str());
             rt.call(pair.first, "Touch", {Value::object(pair.second)});
             rt.call(pair.second, "Touch", {Value::object(pair.first)});
         }
