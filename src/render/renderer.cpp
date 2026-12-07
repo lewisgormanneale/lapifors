@@ -18,7 +18,9 @@ namespace lapifors::render {
 struct Renderer::Impl {
     SDL_GPUDevice* device = nullptr;
     SDL_Window* window = nullptr;
-    SDL_GPUGraphicsPipeline* pipeline = nullptr;
+    // The world's pipelines, one per blend (blended ones test depth but do not write it).
+    static constexpr int kBlends = 6;
+    SDL_GPUGraphicsPipeline* pipelines[kBlends] = {};
     SDL_GPUSampler* sampler = nullptr;
     SDL_GPUTextureFormat colour_format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     SDL_GPUTextureFormat depth_format = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
@@ -29,6 +31,7 @@ struct Renderer::Impl {
 
     std::vector<SDL_GPUTexture*> textures;
     std::vector<SDL_GPUTexture*> mipmapped;  // made with mip levels
+    TextureId white = 0;
     struct Mesh {
         SDL_GPUBuffer* vertices = nullptr;
         SDL_GPUBuffer* indices = nullptr;
@@ -41,11 +44,17 @@ struct Renderer::Impl {
         MeshId mesh;
         TextureId texture;
         Mat4 model;
+        Blend blend;
     };
     std::vector<Draw> queue;
+    // The sky: drawn first, from the sky zone's point of view, behind everything.
+    std::vector<Draw> sky_queue;
+    bool sky_on = false;
+    Mat4 sky_view_projection;
+    std::array<float, 3> sky_eye{};
+    Renderer::Fog sky_fog;
 
     // The 2D layer: one pipeline per blend, a vertex buffer refilled each frame.
-    static constexpr int kBlends = 6;
     SDL_GPUGraphicsPipeline* ui_pipelines[kBlends] = {};
     SDL_GPUSampler* ui_sampler = nullptr;
     SDL_GPUBuffer* ui_buffer = nullptr;
@@ -75,7 +84,8 @@ struct Renderer::Impl {
         if (target) SDL_ReleaseGPUTexture(device, target);
         if (depth) SDL_ReleaseGPUTexture(device, depth);
         if (sampler) SDL_ReleaseGPUSampler(device, sampler);
-        if (pipeline) SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
+        for (auto* p : pipelines)
+            if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
         for (auto* p : ui_pipelines)
             if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
         if (ui_sampler) SDL_ReleaseGPUSampler(device, ui_sampler);
@@ -122,6 +132,77 @@ struct Renderer::Impl {
         return SDL_CreateGPUShader(device, &info);
     }
 
+    // Queued world draws: those that hide what is behind them first, then
+    // the blended ones in the order queued.
+    void draw_world(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const std::vector<Draw>& draws,
+                    const Mat4& view_projection, const std::array<float, 3>& at, const Renderer::Fog& f) {
+        int bound = -1;
+        for (int round = 0; round < 2; ++round) {
+            for (const auto& draw : draws) {
+                const bool blended = draw.blend != Blend::Opaque && draw.blend != Blend::Masked;
+                if (blended != (round == 1) || draw.mesh >= meshes.size()) continue;
+                const int b = static_cast<int>(draw.blend);
+                if (b != bound) {
+                    SDL_BindGPUGraphicsPipeline(pass, pipelines[b]);
+                    // Additive and translucent styles fade to nothing in fog, the rest to its colour.
+                    const bool fade_out = draw.blend == Blend::Additive || draw.blend == Blend::Translucent;
+                    const float cutoff = draw.blend == Blend::Opaque || draw.blend == Blend::Masked ? 0.5f : 0.004f;
+                    const float fog[8] = {f.colour[0], f.colour[1], f.colour[2], fade_out ? 0.0f : 1.0f,
+                                          f.start,     f.end,       f.enabled ? 1.0f : 0.0f, cutoff};
+                    SDL_PushGPUFragmentUniformData(cmd, 0, fog, sizeof fog);
+                    bound = b;
+                }
+                const auto& m = meshes[draw.mesh];
+                struct {
+                    Mat4 view_projection, model;
+                    float eye[4];
+                } uniforms{view_projection, draw.model, {at[0], at[1], at[2], 1}};
+                SDL_PushGPUVertexUniformData(cmd, 0, &uniforms, sizeof uniforms);
+                SDL_GPUBufferBinding vb{m.vertices, 0};
+                SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+                SDL_GPUBufferBinding ib{m.indices, 0};
+                SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+                SDL_GPUTexture* tex = draw.texture < textures.size() ? textures[draw.texture] : textures[white];
+                SDL_GPUTextureSamplerBinding tsb{tex, sampler};
+                SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
+                SDL_DrawGPUIndexedPrimitives(pass, m.index_count, 1, 0, 0, 0);
+            }
+        }
+    }
+
+    // Unreal's render styles as GPU blending.
+    static void set_blend(SDL_GPUColorTargetBlendState& bs, Blend blend) {
+        bs.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        bs.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        bs.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        bs.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        switch (blend) {
+            case Blend::Opaque: case Blend::Masked:
+                bs.enable_blend = false;
+                break;
+            case Blend::Translucent:
+                bs.enable_blend = true;
+                bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
+                break;
+            case Blend::Modulated:
+                bs.enable_blend = true;
+                bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR;
+                bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR;
+                break;
+            case Blend::Alpha:
+                bs.enable_blend = true;
+                bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+                bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                break;
+            case Blend::Additive:
+                bs.enable_blend = true;
+                bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+                bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                break;
+        }
+    }
+
     bool create_ui_pipelines(std::string& error) {
         SDL_GPUShader* vs = shader(true, shaders::ui_vert_msl, shaders::ui_vert_spirv, sizeof shaders::ui_vert_spirv, 1, 0);
         SDL_GPUShader* fs = shader(false, shaders::ui_frag_msl, shaders::ui_frag_spirv, sizeof shaders::ui_frag_spirv, 1, 1);
@@ -143,36 +224,7 @@ struct Renderer::Impl {
         for (int b = 0; b < kBlends && ok; ++b) {
             SDL_GPUColorTargetDescription colour{};
             colour.format = colour_format;
-            auto& bs = colour.blend_state;
-            bs.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            bs.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-            bs.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-            bs.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            switch (static_cast<Blend>(b)) {
-                case Blend::Opaque: case Blend::Masked:
-                    bs.enable_blend = false;
-                    break;
-                case Blend::Translucent:
-                    bs.enable_blend = true;
-                    bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-                    bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
-                    break;
-                case Blend::Modulated:
-                    bs.enable_blend = true;
-                    bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR;
-                    bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR;
-                    break;
-                case Blend::Alpha:
-                    bs.enable_blend = true;
-                    bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-                    bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-                    break;
-                case Blend::Additive:
-                    bs.enable_blend = true;
-                    bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-                    bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-                    break;
-            }
+            set_blend(colour.blend_state, static_cast<Blend>(b));
             SDL_GPUGraphicsPipelineCreateInfo info{};
             info.vertex_shader = vs;
             info.fragment_shader = fs;
@@ -228,30 +280,35 @@ struct Renderer::Impl {
         attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(Vertex, uv))};
         attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(Vertex, colour))};
 
-        SDL_GPUColorTargetDescription colour{};
-        colour.format = colour_format;
-
-        SDL_GPUGraphicsPipelineCreateInfo info{};
-        info.vertex_shader = vs;
-        info.fragment_shader = fs;
-        info.vertex_input_state.vertex_buffer_descriptions = &buffer;
-        info.vertex_input_state.num_vertex_buffers = 1;
-        info.vertex_input_state.vertex_attributes = attrs;
-        info.vertex_input_state.num_vertex_attributes = 3;
-        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        info.depth_stencil_state.enable_depth_test = true;
-        info.depth_stencil_state.enable_depth_write = true;
-        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;  // terrain layers are drawn coplanar
-        info.target_info.color_target_descriptions = &colour;
-        info.target_info.num_color_targets = 1;
-        info.target_info.depth_stencil_format = depth_format;
-        info.target_info.has_depth_stencil_target = true;
-        pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+        bool ok = true;
+        for (int b = 0; b < kBlends && ok; ++b) {
+            SDL_GPUColorTargetDescription colour{};
+            colour.format = colour_format;
+            set_blend(colour.blend_state, static_cast<Blend>(b));
+            const bool blended = colour.blend_state.enable_blend;
+            SDL_GPUGraphicsPipelineCreateInfo info{};
+            info.vertex_shader = vs;
+            info.fragment_shader = fs;
+            info.vertex_input_state.vertex_buffer_descriptions = &buffer;
+            info.vertex_input_state.num_vertex_buffers = 1;
+            info.vertex_input_state.vertex_attributes = attrs;
+            info.vertex_input_state.num_vertex_attributes = 3;
+            info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            info.depth_stencil_state.enable_depth_test = true;
+            info.depth_stencil_state.enable_depth_write = !blended;
+            info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;  // terrain layers are drawn coplanar
+            info.target_info.color_target_descriptions = &colour;
+            info.target_info.num_color_targets = 1;
+            info.target_info.depth_stencil_format = depth_format;
+            info.target_info.has_depth_stencil_target = true;
+            pipelines[b] = SDL_CreateGPUGraphicsPipeline(device, &info);
+            ok = pipelines[b] != nullptr;
+        }
         SDL_ReleaseGPUShader(device, vs);
         SDL_ReleaseGPUShader(device, fs);
-        if (!pipeline) {
+        if (!ok) {
             error = std::string("cannot create the pipeline: ") + SDL_GetError();
             return false;
         }
@@ -311,6 +368,7 @@ struct Renderer::Impl {
 Renderer::Renderer(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {
     const std::uint8_t white[4] = {255, 255, 255, 255};
     white_ = add_texture(white, 1, 1);
+    impl_->white = white_;
 }
 
 Renderer::~Renderer() = default;
@@ -459,7 +517,20 @@ bool Renderer::update_mesh(MeshId mesh, std::span<const Vertex> vertices) {
     return true;
 }
 
-void Renderer::draw(MeshId mesh, TextureId texture, const Mat4& model) { impl_->queue.push_back({mesh, texture, model}); }
+void Renderer::draw(MeshId mesh, TextureId texture, const Mat4& model, Blend blend) {
+    impl_->queue.push_back({mesh, texture, model, blend});
+}
+
+void Renderer::set_sky(const Mat4& view_projection, const std::array<float, 3>& eye, const Fog& fog) {
+    impl_->sky_on = true;
+    impl_->sky_view_projection = view_projection;
+    impl_->sky_eye = eye;
+    impl_->sky_fog = fog;
+}
+
+void Renderer::draw_sky(MeshId mesh, TextureId texture, const Mat4& model, Blend blend) {
+    impl_->sky_queue.push_back({mesh, texture, model, blend});
+}
 
 void Renderer::set_fog(const std::array<float, 3>& eye, const Fog& fog) {
     impl_->eye = eye;
@@ -497,6 +568,8 @@ bool Renderer::render_frame(const Mat4& view_projection, const std::array<float,
         if (!target) {  // minimised
             SDL_SubmitGPUCommandBuffer(cmd);
             d.queue.clear();
+            d.sky_queue.clear();
+            d.sky_on = false;
             d.ui_vertices.clear();
             d.ui_batches.clear();
             return true;
@@ -537,28 +610,15 @@ bool Renderer::render_frame(const Mat4& view_projection, const std::array<float,
     depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    // The sky first, if there is one, then the world over it on a fresh depth buffer.
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &colour, 1, &depth);
-    SDL_BindGPUGraphicsPipeline(pass, d.pipeline);
-    const float fog[8] = {d.fog.colour[0], d.fog.colour[1], d.fog.colour[2], 1,
-                          d.fog.start,     d.fog.end,       d.fog.enabled ? 1.0f : 0.0f, 0};
-    SDL_PushGPUFragmentUniformData(cmd, 0, fog, sizeof fog);
-    for (const auto& draw : d.queue) {
-        if (draw.mesh >= d.meshes.size()) continue;
-        const auto& m = d.meshes[draw.mesh];
-        struct {
-            Mat4 view_projection, model;
-            float eye[4];
-        } uniforms{view_projection, draw.model, {d.eye[0], d.eye[1], d.eye[2], 1}};
-        SDL_PushGPUVertexUniformData(cmd, 0, &uniforms, sizeof uniforms);
-        SDL_GPUBufferBinding vb{m.vertices, 0};
-        SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
-        SDL_GPUBufferBinding ib{m.indices, 0};
-        SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        SDL_GPUTexture* tex = draw.texture < d.textures.size() ? d.textures[draw.texture] : d.textures[white_];
-        SDL_GPUTextureSamplerBinding tsb{tex, d.sampler};
-        SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
-        SDL_DrawGPUIndexedPrimitives(pass, m.index_count, 1, 0, 0, 0);
+    if (d.sky_on && !d.sky_queue.empty()) {
+        d.draw_world(cmd, pass, d.sky_queue, d.sky_view_projection, d.sky_eye, d.sky_fog);
+        SDL_EndGPURenderPass(pass);
+        colour.load_op = SDL_GPU_LOADOP_LOAD;
+        pass = SDL_BeginGPURenderPass(cmd, &colour, 1, &depth);
     }
+    d.draw_world(cmd, pass, d.queue, view_projection, d.eye, d.fog);
     if (!d.ui_batches.empty()) {
         const float screen[4] = {d.ui_width, d.ui_height, 0, 0};
         SDL_PushGPUVertexUniformData(cmd, 0, screen, sizeof screen);
@@ -581,6 +641,8 @@ bool Renderer::render_frame(const Mat4& view_projection, const std::array<float,
     }
     SDL_EndGPURenderPass(pass);
     d.queue.clear();
+    d.sky_queue.clear();
+    d.sky_on = false;
     d.ui_vertices.clear();
     d.ui_batches.clear();
     if (!SDL_SubmitGPUCommandBuffer(cmd)) {

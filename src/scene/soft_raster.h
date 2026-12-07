@@ -18,8 +18,11 @@ public:
     SoftRaster(int width, int height, const std::array<std::uint8_t, 3>& clear);
     // Draws `indices` (triangles) of `vertices`, placed by `mvp` (clip space);
     // `texture` may be null for white.
+    // `blend` works as the GPU's does: blended styles test depth but leave it.
     void draw(std::span<const render::Vertex> vertices, std::span<const std::uint32_t> indices,
-              const unreal::RgbaImage* texture, const render::Mat4& mvp);
+              const unreal::RgbaImage* texture, const render::Mat4& mvp, render::Blend blend = render::Blend::Opaque);
+    // Forgets depth, so that what is drawn next covers what is there (the sky).
+    void clear_depth();
     const std::vector<std::uint8_t>& rgba() const { return rgba_; }
     int width() const { return w_; }
     int height() const { return h_; }

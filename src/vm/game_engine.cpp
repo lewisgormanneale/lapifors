@@ -967,6 +967,12 @@ std::string GameEngine::exec(std::string_view command) {
         pending_travel_ = "?LOAD=" + rest;
         return "";
     }
+    // "ServerTravel URL": a level change the way the game makes one, carrying
+    // the player's inventory and persistent data along.
+    if (iequals(verb, "servertravel")) {
+        if (world_ && world_->level) rt_.call(world_->level, "ServerTravel", {Value::string(rest), Value::boolean(true)});
+        return "";
+    }
     if (iequals(verb, "open") || iequals(verb, "start") || iequals(verb, "travel")) {
         pending_travel_ = rest;
         return "";

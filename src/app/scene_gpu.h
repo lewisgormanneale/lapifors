@@ -70,17 +70,33 @@ inline void set_scene_fog(render::Renderer& r, const scene::Scene& s, const std:
     r.set_fog(eye, fog);
 }
 
-inline void queue_scene(render::Renderer& r, const scene::Scene& s, const UploadedScene& u) {
-    // Opaque first, then everything with holes or transparency.
-    for (int pass = 0; pass < 2; ++pass) {
-        for (const auto& d : s.draws) {
-            const auto& m = s.meshes[d.mesh];
-            if (m.blend == unreal::BlendMode::Modulated) continue;  // decals and shadows: not yet
-            if ((m.blend == unreal::BlendMode::Opaque) != (pass == 0)) continue;
-            const render::TextureId tex = m.texture >= 0 ? u.textures[static_cast<std::size_t>(m.texture)] : r.white_texture();
-            r.draw(u.meshes[d.mesh], tex, d.transform);
-        }
+inline void queue_scene(render::Renderer& r, const scene::Scene& s, const UploadedScene& u, bool sky = false) {
+    for (const auto& d : s.draws) {
+        const auto& m = s.meshes[d.mesh];
+        if (m.blend == unreal::BlendMode::Modulated) continue;  // decals and shadows: not yet
+        const render::TextureId tex = m.texture >= 0 ? u.textures[static_cast<std::size_t>(m.texture)] : r.white_texture();
+        if (sky)
+            r.draw_sky(u.meshes[d.mesh], tex, d.transform, scene::render_blend(m.blend));
+        else
+            r.draw(u.meshes[d.mesh], tex, d.transform, scene::render_blend(m.blend));
     }
+}
+
+// The sky zone, seen the way the eye looks (Unreal draws it behind the
+// level wherever a surface is a sky backdrop).
+inline void queue_sky(render::Renderer& r, const scene::Scene& s, const UploadedScene& u, const render::Mat4& projection,
+                      const std::array<float, 3>& eye, float yaw, float pitch) {
+    const auto sky = scene::sky_eye(s, eye);
+    if (!sky) return;
+    render::Renderer::Fog fog;
+    if (const scene::ZoneFog* z = scene::fog_at(s, *sky)) {
+        fog.enabled = true;
+        fog.colour = z->colour;
+        fog.start = z->start;
+        fog.end = z->end;
+    }
+    r.set_sky(render::multiply(projection, render::unreal_view(*sky, yaw, pitch)), *sky, fog);
+    queue_scene(r, s, u, true);
 }
 
 }  // namespace lapifors

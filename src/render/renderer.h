@@ -40,8 +40,9 @@ public:
     // Replaces a mesh's vertices (the same number of them), e.g. a posed skeletal mesh.
     bool update_mesh(MeshId mesh, std::span<const Vertex> vertices);
 
-    // Queues a draw for the next frame.
-    void draw(MeshId mesh, TextureId texture, const Mat4& model);
+    // Queues a draw for the next frame. Blended styles are drawn after the
+    // rest, in the order queued, and leave the depth buffer as it is.
+    void draw(MeshId mesh, TextureId texture, const Mat4& model, Blend blend = Blend::Opaque);
     // Queues 2D triangles, drawn over the 3D scene in the order queued. The 2D
     // layer is `width` x `height` units stretched over the whole frame.
     void set_2d_size(float width, float height);
@@ -54,6 +55,11 @@ public:
         float start = 0, end = 0;
     };
     void set_fog(const std::array<float, 3>& eye, const Fog& fog);
+    // A sky for the next frame (Unreal's sky zones): draws queued with
+    // draw_sky are drawn first, seen with this view-projection from `eye`
+    // with this fog, and everything else is drawn in front of them.
+    void set_sky(const Mat4& view_projection, const std::array<float, 3>& eye, const Fog& fog);
+    void draw_sky(MeshId mesh, TextureId texture, const Mat4& model, Blend blend = Blend::Opaque);
     // Draws everything queued and presents it (or keeps it, offscreen).
     bool render_frame(const Mat4& view_projection, const std::array<float, 4>& clear_colour, std::string& error);
     // Offscreen only: the last frame as RGBA8 rows, top row first.

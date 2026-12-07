@@ -287,8 +287,9 @@ public:
         const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
         // Unreal's field of view is horizontal.
         const float fov_y = 2.0f * std::atan(std::tan(v.fov * 3.14159265f / 360.0f) / aspect);
-        return render::multiply(render::perspective(fov_y, aspect, 4.0f, 65536.0f),
-                                render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
+        const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);
+        queue_sky(r_, *scene_, uploaded_, projection, v.location, v.rotation[1], v.rotation[0]);
+        return render::multiply(projection, render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
     }
 
     // Draws characters and triggers as plain collision cylinders (a testing

@@ -17,7 +17,8 @@ SoftRaster::SoftRaster(int width, int height, const std::array<std::uint8_t, 3>&
 }
 
 void SoftRaster::draw(std::span<const render::Vertex> vertices, std::span<const std::uint32_t> indices,
-                      const unreal::RgbaImage* texture, const render::Mat4& mvp) {
+                      const unreal::RgbaImage* texture, const render::Mat4& mvp, render::Blend blend) {
+    const bool blended = blend != render::Blend::Opaque && blend != render::Blend::Masked;
     if (texture && (texture->width <= 0 || texture->height <= 0)) texture = nullptr;
     constexpr float kNear = 1.0f;  // clip-space w below which a triangle is dropped
     std::vector<std::array<float, 4>> clip(vertices.size());
@@ -71,11 +72,30 @@ void SoftRaster::draw(std::span<const render::Vertex> vertices, std::span<const 
                     for (int k = 0; k < 4; ++k) col[k] = tp[k];
                 }
                 for (int k = 0; k < 4; ++k) col[k] *= (w0 * a.colour[k] + w1 * b.colour[k] + w2 * c.colour[k]) * z / 255.0f;
-                if (col[3] < 127.5f) continue;  // the world shader's alpha test
-                depth_[at] = z;
-                for (int k = 0; k < 3; ++k) rgba_[at * 4 + k] = static_cast<std::uint8_t>(std::clamp(col[k], 0.0f, 255.0f));
+                if (col[3] < (blended ? 1.0f : 127.5f)) continue;  // the world shader's alpha test
+                std::uint8_t* out = &rgba_[at * 4];
+                if (!blended) {
+                    depth_[at] = z;
+                    for (int k = 0; k < 3; ++k) out[k] = static_cast<std::uint8_t>(std::clamp(col[k], 0.0f, 255.0f));
+                    continue;
+                }
+                const float alpha = col[3] / 255.0f;
+                for (int k = 0; k < 3; ++k) {
+                    const float src = col[k], dst = out[k];
+                    float v = dst;
+                    switch (blend) {
+                        case render::Blend::Translucent: v = src + dst * (1.0f - src / 255.0f); break;
+                        case render::Blend::Modulated: v = 2.0f * src * dst / 255.0f; break;
+                        case render::Blend::Alpha: v = src * alpha + dst * (1.0f - alpha); break;
+                        case render::Blend::Additive: v = src * alpha + dst; break;
+                        default: break;
+                    }
+                    out[k] = static_cast<std::uint8_t>(std::clamp(v, 0.0f, 255.0f));
+                }
             }
     }
 }
+
+void SoftRaster::clear_depth() { std::fill(depth_.begin(), depth_.end(), 1e30f); }
 
 }  // namespace lapifors::scene
