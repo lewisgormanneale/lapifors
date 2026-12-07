@@ -84,6 +84,7 @@ add_library(lapifors_core STATIC
     src/scene/level_scene.cpp
     src/scene/actor_mesh.cpp
     src/scene/soft_raster.cpp
+    src/scene/static_mesh_parts.cpp
     src/unreal/archive.cpp
     src/unreal/font.cpp
     src/unreal/ini.cpp
@@ -110,6 +111,7 @@ add_library(lapifors_core STATIC
     src/vm/raster.cpp
     src/vm/natives_core.cpp
     src/vm/navigation.cpp
+    src/vm/particles.cpp
     src/vm/save_game.cpp
     src/vm/runtime.cpp
     src/vm/sound_system.cpp

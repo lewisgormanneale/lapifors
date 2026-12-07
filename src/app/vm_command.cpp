@@ -24,6 +24,8 @@
 #include "vm/gui.h"
 #include "vm/raster.h"
 #include "vm/natives.h"
+#include "vm/particles.h"
+#include "app/particle_draw.h"
 #include "app/actor_draw.h"
 #include "render/types.h"
 #include "scene/actor_mesh.h"
@@ -256,7 +258,61 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
         }
         attached.swap(waiting);
     }
-    std::printf("world shot: %zu skeletal-mesh actors drawn\n", drawn);
+    // Particles, over everything, as the GPU draws them.
+    std::size_t particles = 0;
+    if (engine.world().particles) {
+        std::array<float, 3> right{}, up{};
+        vm::camera_axes(v.rotation[1], v.rotation[0], right, up);
+        std::vector<render::Vertex> verts;
+        std::vector<std::uint32_t> indices;
+        std::map<std::pair<vm::Object*, render::Blend>, std::optional<scene::ActorMaterial>> textures;
+        std::map<vm::Object*, std::optional<std::vector<scene::StaticMeshPart>>> meshes;
+        std::map<unreal::ObjectHandle, std::optional<scene::ActorMaterial>> mesh_materials;
+        for (const auto& d : engine.world().particles->draws()) {
+            if (d.particles.empty()) continue;
+            if (d.static_mesh) {
+                auto mit = meshes.find(d.static_mesh);
+                if (mit == meshes.end()) {
+                    std::string merr;
+                    mit = meshes.emplace(d.static_mesh, d.static_mesh->source ? scene::build_static_mesh_parts(rt.packages(), d.static_mesh->source, merr)
+                                                                              : std::nullopt).first;
+                }
+                if (!mit->second) continue;
+                for (const auto& part : *mit->second) {
+                    auto mat = mesh_materials.find(part.material);
+                    if (mat == mesh_materials.end()) {
+                        std::string merr;
+                        mat = mesh_materials.emplace(part.material, part.material ? scene::load_actor_material(rt.packages(), part.material, 0, merr)
+                                                                                  : std::nullopt).first;
+                    }
+                    const render::Blend blend = mat->second ? scene::render_blend(mat->second->blend) : render::Blend::Opaque;
+                    for (const auto& p : d.particles)
+                        raster.draw(part.vertices, part.indices, mat->second ? &mat->second->image : nullptr,
+                                    render::multiply(vp, mesh_particle_transform(d, p)), blend);
+                }
+                particles += d.particles.size();
+                continue;
+            }
+            auto it = textures.find({d.texture, d.blend});
+            if (it == textures.end()) {
+                std::string terr;
+                it = textures.emplace(std::make_pair(d.texture, d.blend), particle_texture(rt.packages(), d, terr)).first;
+            }
+            if (std::getenv("LAPIFORS_PARTICLE_LOG")) {
+                const auto& p0 = d.particles.front();
+                std::printf("particles: %zu of %d from %s (%s) at %.0f %.0f %.0f, size %.1f, rgba %.2f %.2f %.2f %.2f, texture %s, blend %d\n",
+                            d.particles.size(), d.capacity, rt.describe(vm::Value::object(d.actor)).c_str(),
+                            rt.describe(vm::Value::object(d.emitter)).c_str(), p0.location[0], p0.location[1], p0.location[2],
+                            p0.size[0], p0.colour[0], p0.colour[1], p0.colour[2], p0.colour[3],
+                            rt.describe(vm::Value::object(d.texture)).c_str(), static_cast<int>(d.blend));
+            }
+            indices.clear();
+            vm::particle_quads(d, v.location, right, up, verts, indices);
+            raster.draw(verts, indices, it->second ? &it->second->image : nullptr, vp, d.blend);
+            particles += d.particles.size();
+        }
+    }
+    std::printf("world shot: %zu skeletal-mesh actors drawn, %zu particles\n", drawn, particles);
     if (!write_png(path_from_utf8(file), raster.rgba(), w, h)) {
         error = "cannot write " + file;
         return false;
@@ -704,6 +760,8 @@ int run_vm(std::span<char*> args) {
             vm::Object* page = engine.gui().controller ? rt.prop(engine.gui().controller, "ActivePage").o : nullptr;
             std::printf("ran:       %.1f seconds; map %s; menu %s; %zu things drawn\n", rt.time,
                         engine.world().map_name.c_str(), page ? page->cls->path.c_str() : "none", frame.items.size());
+            if (engine.world().particles)
+                std::printf("particles: %zu alive\n", engine.world().particles->live_particles());
             if (list)
                 for (const auto& it : frame.items)
                     std::printf("  %-40s %6.1f %6.1f %6.1f %6.1f  uv %g,%g %gx%g  rgba %d,%d,%d,%d style %d\n",
