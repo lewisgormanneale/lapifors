@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "unreal/model.h"
+#include "unreal/sound.h"
 #include "unreal/tri_collision.h"
 
 #include "vm/runtime.h"
@@ -92,6 +93,17 @@ struct World {
         float target = 0, rate = 0;  // weight per second while fading
     };
     std::map<std::pair<Object*, int>, ChannelBlend> channel_blends;
+    // Dialogue an actor is saying: the sound's lip-sync curves and how far in
+    // it is (PlaySound of a line that carries them; ends with the curves or
+    // StopSound).
+    struct Speech {
+        Object* sound = nullptr;
+        std::shared_ptr<const unreal::LipSync> lip;
+        float time = 0;
+    };
+    std::map<Object*, Speech> speech;
+    void start_speech(Object* actor, Object* sound);
+    std::map<Object*, std::shared_ptr<const unreal::LipSync>> lip_syncs;  // by sound; null: none
     // Starts `sequence` on an actor (play_rate 1 is the sequence's own speed);
     // false when the actor's mesh has no such sequence.
     bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel = 0);

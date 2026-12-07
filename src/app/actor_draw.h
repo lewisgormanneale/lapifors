@@ -1,5 +1,7 @@
 #pragma once
 
+#include <map>
+
 // What drawing an actor's skeletal mesh takes from the game, shared by
 // `lapifors run` (GPU) and `lapifors vm --world-shot` (CPU): where the actor
 // puts the mesh, and which material each part of the mesh uses.
@@ -32,6 +34,25 @@ inline std::vector<scene::AnimLayer> actor_anim_layers(vm::World& world, vm::Obj
         if (b == world.channel_blends.end() || b->second.alpha <= 0) continue;
         layers.push_back({vm::name_text(it->second.sequence), it->second.frame, b->second.alpha,
                           b->second.bone ? vm::name_text(b->second.bone) : std::string()});
+    }
+    // Talking: the line's lip-sync curves weight the mouth shapes. Its first
+    // 15 channels are speech targets; each is shown with the nearest of the
+    // characters' shapes (the shapes the game's engine names).
+    if (auto sp = world.speech.find(a); sp != world.speech.end()) {
+        static constexpr const char* kShape[15] = {
+            "AI", "AI", "AI", "AI", "AI",                                     // vowels
+            "WQ", "CDGKNRSthYZ", "CDGKNRSthYZ", "FV", "CDGKNRSthYZ",
+            "CDGKNRSthYZ", "MBP", "WQ", "CDGKNRSthYZ", "CDGKNRSthYZ"};
+        std::map<std::string, float> weight;
+        for (int c = 0; c < 15; ++c) {
+            const float w = sp->second.lip->at(c, sp->second.time);
+            if (w > 0.01f) weight[kShape[c]] = std::max(weight[kShape[c]], std::min(w, 1.0f));
+        }
+        for (const auto& [shape, w] : weight) {
+            scene::AnimLayer layer{shape, 0.5f, w, ""};
+            layer.changed_only = true;
+            layers.push_back(std::move(layer));
+        }
     }
     if (!have_base && layers.size() == 1) layers.clear();
     return layers;
