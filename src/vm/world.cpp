@@ -1076,7 +1076,18 @@ void register_engine_natives(Runtime& rt) {
     A(FreezeAnimAt) { USE; });
     A(SetAnimFrame) { USE; });
     A(LockRootMotion) { USE; });
-    A(AttachToBone) { USE; r = Value::boolean(true); });
+    // AttachToBone(Attachment, BoneName): the attachment rides on this
+    // actor's bone. Its Base and AttachmentBone record it; the renderer
+    // places it at the posed bone (plus RelativeLocation/RelativeRotation).
+    A(AttachToBone) {
+        USE;
+        r = Value::boolean(false);
+        if (!rt.world || !a[0]->o || a[0]->o == self) return;
+        World& w = W(rt);
+        w.prop(a[0]->o, "Base") = Value::object(self);
+        w.prop(a[0]->o, "AttachmentBone") = Value::name(static_cast<NameId>(a[1]->i));
+        r = Value::boolean(true);
+    });
     // Bone queries for scripts: no skeleton is posed here, so a bone is at
     // the actor's own place and turns are ignored.
     A(GetBoneCoords) {
@@ -1090,7 +1101,16 @@ void register_engine_natives(Runtime& rt) {
                 for (std::size_t k = 0; k < 3; ++k) r.elems[i + 1].elems[k] = Value::flt(axes[i][k]);
     });
     A(SetBoneRotation) { USE; });
-    A(DetachFromBone) { USE; r = Value::boolean(true); });
+    A(DetachFromBone) {
+        USE;
+        r = Value::boolean(false);
+        if (!rt.world || !a[0]->o) return;
+        World& w = W(rt);
+        if (w.prop(a[0]->o, "Base").o != self) return;
+        w.prop(a[0]->o, "Base") = Value::object(nullptr);
+        w.prop(a[0]->o, "AttachmentBone") = Value::name(0);
+        r = Value::boolean(true);
+    });
     // PlaySound(Sound, Slot, Volume, bNoOverride, Radius, Pitch, Attenuate,
     // No3D): arguments left out take the actor's TransientSound* defaults
     // (SLOT_Misc for the slot); PlayOwnedSound does not attenuate unless asked.
