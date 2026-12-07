@@ -1,5 +1,6 @@
 #include "vm/world.h"
 #include "vm/particles.h"
+#include "vm/fluid.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +23,7 @@ World::World(Runtime& r) : rt(r) {
     rt.world = this;
     actor_class = rt.find_class("Engine", "Actor");
     particles = std::make_shared<ParticleSystem>(*this);
+    fluids = std::make_shared<FluidSystem>(*this);
 }
 
 Property* World::find_prop(Class* c, NameId name) {
@@ -930,6 +932,7 @@ void World::tick(float dt) {
     tick_physics(dt);
     tick_ai(dt);
     particles->tick(dt);
+    fluids->tick(dt);
 }
 
 // ---- Natives ----
@@ -1396,6 +1399,7 @@ void register_engine_natives(Runtime& rt) {
     });
     reg("Actor", "SetAnimTime", [](Frame&, Object*, Args&, Value&) {});
     register_particle_natives(rt);
+    register_fluid_natives(rt);
     // A Matinee scene lasts as long as its actions together.
     reg("SceneManager", "GetTotalSceneTime", [&rt](Frame&, Object* self, Args&, Value& r) {
         float total = 0;

@@ -49,6 +49,22 @@ std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package&
             if (props->get_bool("bAlphaTexture") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Translucent;
             return out;
         }
+        // Procedural textures (UE1's fractal textures): a wet texture warps
+        // its SourceTexture, so that picture stands for it; fire, wave, water
+        // and ice textures keep a frame of their own pixels.
+        if (iequals(cls, "WetTexture") || iequals(cls, "IceTexture")) {
+            if (ObjectRef source = props->get_object(iequals(cls, "WetTexture") ? "SourceTexture" : "GlassTexture")) {
+                ref = source;
+                continue;
+            }
+        }
+        if (iequals(cls, "FireTexture") || iequals(cls, "WaveTexture") || iequals(cls, "WaterTexture") ||
+            iequals(cls, "WetTexture") || iequals(cls, "IceTexture") || iequals(cls, "FractalTexture")) {
+            out.texture = h;
+            if (props->get_bool("bMasked") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Masked;
+            if (props->get_bool("bAlphaTexture") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Translucent;
+            return out;
+        }
         ObjectRef next = 0;
         if (iequals(cls, "Shader")) {
             next = props->get_object("Diffuse");

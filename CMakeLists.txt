@@ -112,6 +112,7 @@ add_library(lapifors_core STATIC
     src/vm/natives_core.cpp
     src/vm/navigation.cpp
     src/vm/particles.cpp
+    src/vm/fluid.cpp
     src/vm/save_game.cpp
     src/vm/runtime.cpp
     src/vm/sound_system.cpp

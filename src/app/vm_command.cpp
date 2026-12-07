@@ -25,6 +25,7 @@
 #include "vm/raster.h"
 #include "vm/natives.h"
 #include "vm/particles.h"
+#include "vm/fluid.h"
 #include "app/particle_draw.h"
 #include "app/actor_draw.h"
 #include "render/types.h"
@@ -257,6 +258,22 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
             else waiting.push_back(a);
         }
         attached.swap(waiting);
+    }
+    // Water (fluid surfaces), textured by their first skin.
+    if (engine.world().fluids) {
+        std::vector<render::Vertex> verts;
+        for (vm::Object* fluid : engine.world().fluids->surfaces()) {
+            std::vector<std::uint32_t> indices;
+            if (!engine.world().fluids->mesh(fluid, verts, indices)) continue;
+            const vm::Value& skins = rt.prop(fluid, "Skins");
+            vm::Object* skin = skins.elems.empty() ? nullptr : skins.elems[0].o;
+            std::string merr;
+            const auto mat = skin && skin->source ? scene::load_actor_material(rt.packages(), skin->source, 0, merr) : std::nullopt;
+            if (std::getenv("LAPIFORS_PARTICLE_LOG"))
+                std::printf("water: %s skin %s: %s\n", rt.describe(vm::Value::object(fluid)).c_str(),
+                            rt.describe(vm::Value::object(skin)).c_str(), mat ? "loaded" : merr.c_str());
+            raster.draw(verts, indices, mat ? &mat->image : nullptr, vp, mat ? scene::render_blend(mat->blend) : render::Blend::Opaque);
+        }
     }
     // Particles, over everything, as the GPU draws them.
     std::size_t particles = 0;
