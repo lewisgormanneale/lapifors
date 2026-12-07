@@ -52,10 +52,11 @@ int usage() {
 struct Camera {
     std::array<float, 3> eye{};
     float yaw = 0, pitch = 0;
-    Mat4 view_projection(int w, int h) const {
+    Mat4 projection(int w, int h) const {
         const float aspect = h > 0 ? static_cast<float>(w) / static_cast<float>(h) : 1.0f;
-        return render::multiply(render::perspective(1.4f, aspect, 4.0f, 65536.0f), render::unreal_view(eye, yaw, pitch));
+        return render::perspective(1.4f, aspect, 4.0f, 65536.0f);
     }
+    Mat4 view_projection(int w, int h) const { return render::multiply(projection(w, h), render::unreal_view(eye, yaw, pitch)); }
 };
 
 // A checkerboard floor and a few coloured posts, in Unreal units.
@@ -107,6 +108,7 @@ int screenshot(const scene::Scene& s, const fs::path& out, int w, int h) {
     Camera cam{s.start, s.start_yaw, -0.15f};
     cam.eye[2] += 60;  // eye height above the start point
     queue_scene(*r, s, u);
+    queue_sky(*r, s, u, cam.projection(w, h), cam.eye, cam.yaw, cam.pitch);
     set_scene_fog(*r, s, cam.eye);
     if (!r->render_frame(cam.view_projection(w, h), kSky, error)) {
         std::fprintf(stderr, "lapifors fly: cannot render: %s\n", error.c_str());
@@ -175,6 +177,7 @@ int fly(const scene::Scene& s, const std::string& title) {
             int w = 0, h = 0;
             SDL_GetWindowSizeInPixels(window, &w, &h);
             queue_scene(*r, s, u);
+            queue_sky(*r, s, u, cam.projection(w, h), cam.eye, cam.yaw, cam.pitch);
             set_scene_fog(*r, s, cam.eye);
             if (!r->render_frame(cam.view_projection(w, h), kSky, error)) {
                 std::fprintf(stderr, "lapifors fly: %s\n", error.c_str());

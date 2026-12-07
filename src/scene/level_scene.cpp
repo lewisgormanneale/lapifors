@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <set>
 
 #include "platform/text.h"
 #include "unreal/model.h"
@@ -170,6 +171,11 @@ public:
         if (props->get_bool("bDeleteMe")) return;
         if (lower_contains(cls, "levelinfo")) level_info_ = ref;
         if (lower_contains(cls, "zoneinfo") || lower_contains(cls, "levelinfo")) read_zone_fog(pkg, ref, *props, bytes);
+        // The first sky zone is the one zones link to (ZoneInfo.LinkToSkybox).
+        if (lower_contains(cls, "skyzoneinfo")) {
+            sky_zones_.insert(ref);
+            if (!scene_.sky) scene_.sky = props->get_vector("Location");
+        }
         if (iequals(cls, "TerrainInfo")) {
             add_terrain(pkg, ref);
             return;
@@ -227,6 +233,7 @@ public:
             if (!actor) actor = level_info_;
             auto it = zone_fog_.find(actor);
             scene_.zone_fog.push_back(it == zone_fog_.end() ? ZoneFog{} : it->second);
+            scene_.zone_is_sky.push_back(actor && sky_zones_.count(actor));
         }
         for (const auto& n : model.nodes) scene_.zone_tree.push_back({n.plane, n.front, n.back, n.zone});
     }
@@ -321,6 +328,7 @@ private:
     PackageSet& set_;
     bool found_start_ = false;
     std::map<ObjectRef, ZoneFog> zone_fog_;
+    std::set<ObjectRef> sky_zones_;
     ObjectRef level_info_ = 0;
     std::map<ObjectHandle, std::pair<int, BlendMode>> materials_;
     // A texture, and how fast it pans.
@@ -378,6 +386,13 @@ const ZoneFog* fog_at(const Scene& scene, const std::array<float, 3>& p) {
     const auto zone = static_cast<std::size_t>(zone_at(scene, p));
     if (zone >= scene.zone_fog.size() || !scene.zone_fog[zone].enabled) return nullptr;
     return &scene.zone_fog[zone];
+}
+
+std::optional<std::array<float, 3>> sky_eye(const Scene& scene, const std::array<float, 3>& eye) {
+    if (!scene.sky) return std::nullopt;
+    const auto zone = static_cast<std::size_t>(zone_at(scene, eye));
+    if (zone < scene.zone_is_sky.size() && scene.zone_is_sky[zone]) return std::nullopt;
+    return scene.sky;
 }
 
 }  // namespace lapifors::scene

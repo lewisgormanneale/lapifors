@@ -73,6 +73,9 @@ struct Scene {
     float start_yaw = 0;            // radians
     std::vector<ZoneNode> zone_tree;  // the BSP's nodes
     std::vector<ZoneFog> zone_fog;    // by zone number
+    std::vector<bool> zone_is_sky;    // by zone number: a SkyZoneInfo's zone
+    // Where the sky is seen from (the level's SkyZoneInfo), if it has one.
+    std::optional<std::array<float, 3>> sky;
     SceneStats stats;
     std::vector<std::string> warnings;  // first few problems, for diagnostics
 };
@@ -82,6 +85,20 @@ struct Scene {
 int zone_at(const Scene& scene, const std::array<float, 3>& point);
 // The fog where a point is, or nullptr when that zone has none.
 const ZoneFog* fog_at(const Scene& scene, const std::array<float, 3>& point);
+
+// Unreal's surface styles as the renderer's blends.
+inline render::Blend render_blend(unreal::BlendMode b) {
+    switch (b) {
+        case unreal::BlendMode::Masked: return render::Blend::Masked;
+        case unreal::BlendMode::Translucent: return render::Blend::Translucent;
+        case unreal::BlendMode::Modulated: return render::Blend::Modulated;
+        default: return render::Blend::Opaque;
+    }
+}
+
+// Where the sky is seen from for an eye at `eye`: the sky zone, unless the
+// eye is in it already (or the level has none).
+std::optional<std::array<float, 3>> sky_eye(const Scene& scene, const std::array<float, 3>& eye);
 
 // Loads the map at `path`. Packages it uses are looked up in the game data
 // folder that holds it.

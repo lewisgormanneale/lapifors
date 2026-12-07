@@ -162,17 +162,25 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
     if (!level) return false;
     const float aspect = static_cast<float>(w) / static_cast<float>(h);
     const float fov_y = 2.0f * std::atan(std::tan(v.fov * 3.14159265f / 360.0f) / aspect);
-    const render::Mat4 vp = render::multiply(render::perspective(fov_y, aspect, 4.0f, 65536.0f),
-                                             render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
+    const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);
+    const render::Mat4 vp = render::multiply(projection, render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
     scene::SoftRaster raster(w, h, {0, 0, 0});
-    for (int pass = 0; pass < 2; ++pass)
-        for (const auto& d : level->draws) {
-            const auto& m = level->meshes[d.mesh];
-            if (m.blend == unreal::BlendMode::Modulated) continue;
-            if ((m.blend == unreal::BlendMode::Opaque) != (pass == 0)) continue;
-            raster.draw(m.vertices, m.indices, m.texture >= 0 ? &level->textures[static_cast<std::size_t>(m.texture)].image : nullptr,
-                        render::multiply(vp, d.transform));
-        }
+    auto draw_level = [&](const render::Mat4& view) {
+        for (int pass = 0; pass < 2; ++pass)
+            for (const auto& d : level->draws) {
+                const auto& m = level->meshes[d.mesh];
+                if (m.blend == unreal::BlendMode::Modulated) continue;
+                if ((m.blend == unreal::BlendMode::Opaque || m.blend == unreal::BlendMode::Masked) != (pass == 0)) continue;
+                raster.draw(m.vertices, m.indices, m.texture >= 0 ? &level->textures[static_cast<std::size_t>(m.texture)].image : nullptr,
+                            render::multiply(view, d.transform), scene::render_blend(m.blend));
+            }
+    };
+    // The sky zone first, as the eye would see it from there, then the level over it.
+    if (const auto sky = scene::sky_eye(*level, v.location)) {
+        draw_level(render::multiply(projection, render::unreal_view(*sky, v.rotation[1], v.rotation[0])));
+        raster.clear_depth();
+    }
+    draw_level(vp);
     std::map<vm::Object*, std::optional<scene::ActorModel>> models;
     std::map<std::tuple<const unreal::Package*, unreal::ObjectRef, std::uint32_t>, std::optional<scene::ActorMaterial>> materials;
     std::vector<std::vector<render::Vertex>> posed;
