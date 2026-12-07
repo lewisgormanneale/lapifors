@@ -322,11 +322,14 @@ void GameEngine::tick(float dt) {
             ++i;
             continue;
         }
-        Object* obj = m.object;
-        movies_.erase(movies_.begin() + static_cast<std::ptrdiff_t>(i));
-        rt_.prop(obj, "FMovie") = Value::integer(0);
-        rt_.call(obj, "MovieEnded", {});
+        end_movie(m.object);
     }
+}
+
+void GameEngine::end_movie(Object* obj) {
+    movies_.erase(std::remove_if(movies_.begin(), movies_.end(), [&](const auto& m) { return m->object == obj; }), movies_.end());
+    rt_.prop(obj, "FMovie") = Value::integer(0);
+    rt_.call(obj, "MovieEnded", {});
 }
 
 GameEngine::PlayingMovie* GameEngine::playing(Object* movie_object) {
@@ -377,6 +380,45 @@ void GameEngine::draw_movie(Object* hud, DrawList& out) {
     out.items.push_back(frame);
 }
 
+// The player's screen flash, under the HUD: the view is scaled by
+// FlashScale and FlashFog added to it. Scripts fade to and from black this
+// way (cutscene fades, and the black a level starts in before it fades up).
+void GameEngine::draw_screen_flash(DrawList& out) {
+    const Value& scale = rt_.prop(player_, "FlashScale");
+    const Value& fog = rt_.prop(player_, "FlashFog");
+    const float s = scale.elems.empty() ? 1.0f : std::clamp(scale.elems[0].as_float(), 0.0f, 1.0f);
+    DrawItem dim;
+    dim.w = static_cast<float>(out.width), dim.h = static_cast<float>(out.height);
+    if (s < 1.0f) {
+        dim.color = {0, 0, 0, static_cast<std::uint8_t>(std::lround((1.0f - s) * 255.0f))};
+        dim.style = kStyleAlpha;
+        out.items.push_back(dim);
+    }
+    std::array<std::uint8_t, 4> add{0, 0, 0, 255};
+    bool any = false;
+    for (std::size_t k = 0; k < 3 && k < fog.elems.size(); ++k) {
+        add[k] = static_cast<std::uint8_t>(std::lround(std::clamp(fog.elems[k].as_float(), 0.0f, 1.0f) * 255.0f));
+        any = any || add[k];
+    }
+    if (any) {
+        dim.color = add;
+        dim.style = kStyleAdditive;
+        out.items.push_back(dim);
+    }
+}
+
+bool GameEngine::world_hidden() {
+    if (!player_) return false;
+    if (Object* hud = rt_.prop(player_, "myHUD").o)
+        if (Object* movie = rt_.prop(hud, "Movie").o; movie && playing(movie)) return true;
+    const Value& scale = rt_.prop(player_, "FlashScale");
+    const Value& fog = rt_.prop(player_, "FlashFog");
+    if (scale.elems.empty() || scale.elems[0].as_float() > 0.001f) return false;
+    for (const Value& c : fog.elems)
+        if (c.as_float() > 0.001f) return false;
+    return true;
+}
+
 void GameEngine::draw(int width, int height, DrawList& out) {
     gui_.res_x = static_cast<float>(width);
     gui_.res_y = static_cast<float>(height);
@@ -387,6 +429,7 @@ void GameEngine::draw(int width, int height, DrawList& out) {
         rt_.call(master_, "Process_PreRender", {rt_.prop(master_, "GlobalInteractions"), canvas});
     }
     if (player_) {
+        draw_screen_flash(out);
         if (Object* hud = rt_.prop(player_, "myHUD").o) {
             rt_.call(hud, "PostRender", {canvas});
             draw_movie(hud, out);
@@ -403,6 +446,16 @@ void GameEngine::draw(int width, int height, DrawList& out) {
 void GameEngine::key_event(int key, int action, float delta) {
     // A key let go is always forgotten, wherever its press went.
     if (action == 3) held_keys_.erase(std::remove(held_keys_.begin(), held_keys_.end(), key), held_keys_.end());
+    // A full-screen movie (the splash screens) takes all input: Enter, Escape
+    // or Space skips it, and nothing reaches the game underneath (a held mouse
+    // button would start charging a spell).
+    if (Object* hud = player_ ? rt_.prop(player_, "myHUD").o : nullptr) {
+        Object* obj = rt_.prop(hud, "Movie").o;
+        if (obj && playing(obj)) {
+            if (action == 1 && (key == 13 || key == 27 || key == 32)) end_movie(obj);
+            return;
+        }
+    }
     if (gui_.key_event(key, action, delta)) return;
     if (std::getenv("LAPIFORS_INPUT_LOG")) std::fprintf(stderr, "input: key %d action %d past menus\n", key, action);
     if (!master_ || !viewport_) return;

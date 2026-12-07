@@ -260,7 +260,7 @@ public:
             else std::fprintf(stderr, "lapifors run: cannot draw %s: %s\n", path_to_utf8(loaded_).c_str(), error.c_str());
         }
         const auto v = engine.view();
-        if (!scene_ || !v.valid) return render::Mat4{};
+        if (!scene_ || !v.valid || engine.world_hidden()) return render::Mat4{};
         place_movers(engine.world());
         queue_scene(r_, *scene_, uploaded_);
         queue_actors(engine.world());
