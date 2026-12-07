@@ -21,6 +21,9 @@ struct ResolvedMaterial {
     // TexPanner scrolling, in whole textures per second along U and V (the
     // scenery outside the train's windows slides past this way).
     float pan_u = 0, pan_v = 0;
+    // A MovieTexture's Bink file (in the game's Movies folder): the texture
+    // shows the movie, looping; its stored pixels are the still before it.
+    std::string movie;
 };
 
 // Follows the material graph from `ref` in `pkg` to its diffuse texture.

@@ -21,6 +21,7 @@
 #include <SDL3/SDL.h>
 
 #include "app/scene_gpu.h"
+#include "media/movie.h"
 #include "platform/paths.h"
 #include "platform/png.h"
 #include "platform/text.h"
@@ -257,6 +258,7 @@ public:
             models_.clear();
             actors_.clear();
             materials_.clear();
+            movie_players_.clear();
             movers_.clear();
             movers_found_ = false;
         }
@@ -266,6 +268,7 @@ public:
             models_.clear();  // the old level's objects are gone
             actors_.clear();
             materials_.clear();
+            movie_players_.clear();
             movers_.clear();
             movers_found_ = false;
             std::string error;
@@ -279,6 +282,7 @@ public:
         pan_scene_textures(r_, *scene_, uploaded_, engine.world().rt.time);
         queue_scene(r_, *scene_, uploaded_);
         queue_actors(engine.world());
+        play_movie_textures(engine.world().rt.time);
         set_scene_fog(r_, *scene_, v.location);
         const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
         // Unreal's field of view is horizontal.
@@ -489,7 +493,45 @@ private:
     struct GpuMaterial {
         render::TextureId texture;
         unreal::BlendMode blend = unreal::BlendMode::Opaque;
+        // A movie texture's Bink file, playing in a loop (shared, so copies
+        // of this entry show the same frame).
+        std::shared_ptr<media::Movie> movie;
+        int width = 0, height = 0;
+        std::uint64_t serial = 0;
     };
+    // Moves every movie texture on by the game time since the last frame.
+    void play_movie_textures(double now) {
+        const double dt = last_time_ < 0 ? 0 : std::clamp(now - last_time_, 0.0, 0.25);
+        last_time_ = now;
+        for (auto& [name, movie] : movie_players_) {
+            if (!movie || movie->advance(dt) || !movie->finished()) continue;
+            movie->rewind();
+            movie->advance(0);
+        }
+        for (auto& [key, m] : materials_) {
+            if (!m.movie) continue;
+            if (m.movie->frame_serial() == m.serial || m.movie->frame().empty()) continue;
+            m.serial = m.movie->frame_serial();
+            if (m.movie->width() == m.width && m.movie->height() == m.height) {
+                r_.update_texture(m.texture, m.movie->frame(), m.width, m.height);
+            } else {
+                m.width = m.movie->width(), m.height = m.movie->height();
+                m.texture = r_.add_texture(m.movie->frame(), m.width, m.height);
+            }
+        }
+    }
+    fs::path find_movie(const std::string& name) const {
+        const std::string file = to_lower(path_to_utf8(path_from_utf8(name).filename()));
+        std::error_code ec;
+        const fs::path game = loaded_.parent_path().parent_path();
+        for (const auto& dir : {game / "Movies", game / "movies"}) {
+            for (const auto& e : fs::directory_iterator(dir, ec))
+                if (to_lower(path_to_utf8(e.path().filename())) == file) return e.path();
+            if (!ec) break;
+        }
+        return {};
+    }
+    double last_time_ = -1;
     const GpuMaterial& material(unreal::PackageSet& set, unreal::ObjectHandle source, std::uint32_t poly_flags) {
         const auto key = std::make_tuple(source.pkg, source.ref, poly_flags);
         if (auto it = materials_.find(key); it != materials_.end()) return it->second;
@@ -499,6 +541,18 @@ private:
             if (auto mat = scene::load_actor_material(set, source, poly_flags, error)) {
                 m.texture = r_.add_texture(mat->image.rgba, mat->image.width, mat->image.height);
                 m.blend = mat->blend;
+                m.width = mat->image.width, m.height = mat->image.height;
+                if (!mat->movie.empty()) {
+                    // Every material showing this movie shares one player.
+                    auto [player, fresh] = movie_players_.try_emplace(to_lower(mat->movie));
+                    if (fresh) {
+                        const fs::path file = find_movie(mat->movie);
+                        if (!file.empty()) player->second = media::Movie::open(file, error);
+                        if (!player->second)
+                            std::fprintf(stderr, "lapifors run: movie texture %s: %s\n", mat->movie.c_str(), file.empty() ? "not found" : error.c_str());
+                    }
+                    m.movie = player->second;
+                }
             } else {
                 std::fprintf(stderr, "lapifors run: material %s: %s\n", source.pkg->object_path(source.ref).c_str(), error.c_str());
             }
@@ -518,6 +572,7 @@ private:
     std::map<vm::Object*, std::shared_ptr<scene::ActorModel>> models_;
     std::map<vm::Object*, UploadedActor> actors_;
     std::map<std::tuple<const unreal::Package*, unreal::ObjectRef, std::uint32_t>, GpuMaterial> materials_;
+    std::map<std::string, std::shared_ptr<media::Movie>> movie_players_;  // by lower-case file name
     std::vector<std::vector<render::Vertex>> posed_;
 
     render::Renderer& r_;

@@ -40,7 +40,8 @@ std::optional<ObjectData> load_object(const Package& pkg, ObjectRef ref, std::st
         return std::nullopt;
     }
     const auto& e = pkg.exports()[static_cast<std::size_t>(ref - 1)];
-    if (pkg.export_class(e) != cls) {
+    // A MovieTexture is a Texture (its stored pixels follow the same layout).
+    if (pkg.export_class(e) != cls && !(cls == "Texture" && pkg.export_class(e) == "MovieTexture")) {
         error = "object is a " + pkg.export_class(e) + ", not a " + std::string(cls);
         return std::nullopt;
     }

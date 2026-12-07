@@ -38,6 +38,7 @@ struct ActorMaterial {
     std::string name;
     unreal::RgbaImage image;
     unreal::BlendMode blend = unreal::BlendMode::Opaque;
+    std::string movie;  // a MovieTexture's Bink file, played on the texture
 };
 std::optional<ActorMaterial> load_actor_material(unreal::PackageSet& set, unreal::ObjectHandle material,
                                                  std::uint32_t poly_flags, std::string& error);

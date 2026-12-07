@@ -42,8 +42,9 @@ std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package&
             return std::nullopt;
         }
         if (props->get_bool("TwoSided")) out.two_sided = true;
-        if (iequals(cls, "Texture")) {
+        if (iequals(cls, "Texture") || iequals(cls, "MovieTexture")) {
             out.texture = h;
+            if (iequals(cls, "MovieTexture")) out.movie = props->get_string("MovieFilename");
             if (props->get_bool("bMasked") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Masked;
             if (props->get_bool("bAlphaTexture") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Translucent;
             return out;
