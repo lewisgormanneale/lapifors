@@ -1072,11 +1072,26 @@ void register_engine_natives(Runtime& rt) {
         const World::Anim* an = W(rt).anim(self, channel);
         r = Value::boolean(an && an->playing);
     });
+    // HasAnim(Sequence): whether the actor's mesh (or an animation set linked
+    // to it) has the sequence. None is never an animation: KWPawn's
+    // ChangeAnimation picks RunAnims[0] over the default MovementAnims only
+    // when HasAnim says so, and Harry's RunAnims are None. An actor with no
+    // readable animation set is taken to have any named sequence.
     A(HasAnim) {
         USE;
         if (!rt.world) return;
-        // An actor with no readable animation set is taken to have it.
-        r = Value::boolean(true);
+        const NameId seq = static_cast<NameId>(a[0]->i);
+        if (!seq) {
+            r = Value::boolean(false);
+            return;
+        }
+        World& w = W(rt);
+        if (w.find_sequence(self, seq)) {
+            r = Value::boolean(true);
+            return;
+        }
+        Object* mesh = w.prop(self, "Mesh").o;
+        r = Value::boolean(!w.mesh_has_sequences(mesh));
     });
     A(StopAnimating) {
         USE;
@@ -1103,15 +1118,18 @@ void register_engine_natives(Runtime& rt) {
     A(FreezeAnimAt) { USE; });
     A(SetAnimFrame) { USE; });
     A(LockRootMotion) { USE; });
-    // AttachToBone(Attachment, BoneName): the attachment rides on this actor
-    // (a wand in Harry's hand). Bones are not posed here, so it is held at a
-    // hand's place in front of the actor (World::place_bone_attachments).
+    // AttachToBone(Attachment, BoneName): the attachment rides on this actor's
+    // bone. Its Base and AttachmentBone record it: the renderer draws it at the
+    // posed bone (plus RelativeLocation/RelativeRotation). Bones are not posed
+    // here, so for scripts it is held at a hand's place in front of the actor
+    // (World::place_bone_attachments).
     A(AttachToBone) {
         USE;
         r = Value::boolean(false);
         if (!rt.world || !a[0]->o || a[0]->o == self) return;
         W(rt).bone_attachments[a[0]->o] = self;
         W(rt).prop(a[0]->o, "Base") = Value::object(self);
+        W(rt).prop(a[0]->o, "AttachmentBone") = Value::name(static_cast<NameId>(a[1]->i));
         W(rt).place_bone_attachments();
         r = Value::boolean(true);
     });
@@ -1130,7 +1148,10 @@ void register_engine_natives(Runtime& rt) {
     A(SetBoneRotation) { USE; });
     A(DetachFromBone) {
         USE;
-        if (rt.world && a[0]->o && W(rt).bone_attachments.erase(a[0]->o)) W(rt).prop(a[0]->o, "Base") = Value::object(nullptr);
+        if (rt.world && a[0]->o && W(rt).bone_attachments.erase(a[0]->o)) {
+            W(rt).prop(a[0]->o, "Base") = Value::object(nullptr);
+            W(rt).prop(a[0]->o, "AttachmentBone") = Value::name(0);
+        }
         r = Value::boolean(true);
     });
     // PlaySound(Sound, Slot, Volume, bNoOverride, Radius, Pitch, Attenuate,

@@ -65,7 +65,8 @@ int usage() {
                  "the player sees them, drawn on the CPU (no GPU needed); --actors lists\n"
                  "the skeletal meshes and the material each of their parts draws with.\n"
                  "--look-at (repeatable) also saves FILE-ACTOR.png, from in front of that actor.\n"
-                 "LAPIFORS_REFERENCE_POSE=1 draws world shots' meshes unposed.\n"
+                 "LAPIFORS_REFERENCE_POSE=1 draws world shots' meshes unposed; LAPIFORS_ATTACH_LOG=1\n"
+                 "prints where actors attached to bones are drawn.\n"
                  "Testing aids: --track prints where the player is twice a second, --warp\n"
                  "puts the player's pawn at X,Y,Z at time T, --look moves the mouse DX,DY\n"
                  "pixels a tick from FROM to TO seconds, --exec runs a console command at T.\n"
@@ -175,23 +176,45 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
     std::map<std::tuple<const unreal::Package*, unreal::ObjectRef, std::uint32_t>, std::optional<scene::ActorMaterial>> materials;
     std::vector<std::vector<render::Vertex>> posed;
     std::size_t drawn = 0;
-    for (vm::Object* a : engine.world().actors) {
-        if (rt.prop(a, "bDeleteMe").as_bool() || rt.prop(a, "bHidden").as_bool()) continue;
-        if (rt.prop(a, "DrawType").as_int() != 2) continue;
+    std::map<vm::Object*, std::pair<render::Mat4, std::vector<unreal::BoneTransform>>> placed;
+    std::vector<unreal::BoneTransform> bones;
+    const auto draw_actor = [&](vm::Object* a) {
+        if (rt.prop(a, "bDeleteMe").as_bool() || rt.prop(a, "bHidden").as_bool()) return;
+        if (rt.prop(a, "DrawType").as_int() != 2) return;
         vm::Object* mesh = rt.prop(a, "Mesh").o;
-        if (!mesh || !mesh->source) continue;
+        if (!mesh || !mesh->source) return;
         auto mit = models.find(mesh);
         if (mit == models.end()) {
             std::string merr;
             mit = models.emplace(mesh, scene::build_actor_model(rt.packages(), mesh->source, merr)).first;
         }
-        if (!mit->second) continue;
+        if (!mit->second) return;
         const scene::ActorModel& model = *mit->second;
         bool is_posed = false;
         static const bool reference_pose = std::getenv("LAPIFORS_REFERENCE_POSE") != nullptr;
         if (auto anim = engine.world().anims.find(a); !reference_pose && anim != engine.world().anims.end() && anim->second.sequence)
-            is_posed = scene::pose_actor_model(model, vm::name_text(anim->second.sequence), anim->second.frame, posed);
-        const render::Mat4 mvp = render::multiply(vp, actor_mesh_transform(rt, a, model.drawable));
+            is_posed = scene::pose_actor_model(model, vm::name_text(anim->second.sequence), anim->second.frame, posed, bones);
+        if (!is_posed) bones = unreal::reference_pose(model.mesh);
+        render::Mat4 to_world;
+        vm::NameId bone_name = 0;
+        if (vm::Object* base = attachment_base(rt, a, bone_name)) {
+            const auto bp = placed.find(base);
+            if (bp == placed.end()) return;
+            const scene::ActorModel& base_model = *models.at(rt.prop(base, "Mesh").o);
+            const int bone = scene::find_bone(base_model, vm::name_text(bone_name));
+            if (bone < 0 || static_cast<std::size_t>(bone) >= bp->second.second.size()) return;
+            to_world = attached_mesh_transform(rt, a, model.drawable, bp->second.first, bp->second.second[static_cast<std::size_t>(bone)]);
+            if (std::getenv("LAPIFORS_ATTACH_LOG")) {
+                const auto at = render::transform_point(to_world, {0, 0, 0});
+                const auto bl = render::transform_point(bp->second.first, bp->second.second[static_cast<std::size_t>(bone)].translation);
+                std::printf("attached %s on %s.%s: at %.0f %.0f %.0f (bone at %.0f %.0f %.0f)\n", rt.describe(vm::Value::object(a)).c_str(),
+                            rt.describe(vm::Value::object(base)).c_str(), vm::name_text(bone_name).c_str(), at[0], at[1], at[2], bl[0], bl[1], bl[2]);
+            }
+        } else {
+            to_world = actor_mesh_transform(rt, a, model.drawable);
+        }
+        placed[a] = {to_world, bones};
+        const render::Mat4 mvp = render::multiply(vp, to_world);
         for (std::size_t p = 0; p < model.drawable.meshes.size(); ++p) {
             const unreal::ObjectHandle source = actor_part_material(rt, a, model.drawable, p);
             const std::uint32_t flags = model.drawable.poly_flags[p];
@@ -206,6 +229,21 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
             raster.draw(verts, model.drawable.meshes[p].indices, it->second ? &it->second->image : nullptr, mvp);
         }
         ++drawn;
+    };
+    std::vector<vm::Object*> attached;
+    for (vm::Object* a : engine.world().actors) {
+        vm::NameId bone = 0;
+        if (attachment_base(rt, a, bone)) attached.push_back(a);
+        else draw_actor(a);
+    }
+    for (int round = 0; round < 3 && !attached.empty(); ++round) {
+        std::vector<vm::Object*> waiting;
+        for (vm::Object* a : attached) {
+            vm::NameId bone = 0;
+            if (placed.count(attachment_base(rt, a, bone))) draw_actor(a);
+            else waiting.push_back(a);
+        }
+        attached.swap(waiting);
     }
     std::printf("world shot: %zu skeletal-mesh actors drawn\n", drawn);
     if (!write_png(path_from_utf8(file), raster.rgba(), w, h)) {

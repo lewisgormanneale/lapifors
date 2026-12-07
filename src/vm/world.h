@@ -138,6 +138,8 @@ struct World {
     // Actors attached to another's bone (AttachToBone), and placing them.
     std::map<Object*, Object*> bone_attachments;
     void place_bone_attachments();
+    // Whether Lapifors could read any animation sequences for a mesh.
+    bool mesh_has_sequences(Object* mesh) { return mesh && !sequences(mesh).empty(); }
     // A mover's bounds where it is now (for the native GetMoverCollision).
     bool mover_bounds(Object* mover, unreal::Vec3& min, unreal::Vec3& max) const;
 

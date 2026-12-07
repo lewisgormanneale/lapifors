@@ -5,6 +5,7 @@
 // puts the mesh, and which material each part of the mesh uses.
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 
 #include "render/types.h"
@@ -41,6 +42,47 @@ inline render::Mat4 actor_mesh_transform(vm::Runtime& rt, vm::Object* a, const s
     if (pivot == std::array<float, 3>{0, 0, 0} && pawn && a->is_a(pawn)) pivot[2] = -rt.prop(a, "CollisionHeight").as_float();
     for (std::size_t i = 0; i < 3; ++i) location[i] += pivot[i];
     return render::multiply(render::unreal_transform(location, rotation, scale), mesh.local);
+}
+
+// An actor attached to another's bone (AttachToBone): the bone in the
+// base's mesh it rides on (None when not attached to a bone).
+inline vm::Object* attachment_base(vm::Runtime& rt, vm::Object* a, vm::NameId& bone) {
+    bone = static_cast<vm::NameId>(rt.prop(a, "AttachmentBone").i);
+    vm::Object* base = rt.prop(a, "Base").o;
+    return bone && base && base != a ? base : nullptr;
+}
+
+// Mesh space to world space for an attached actor: the base's mesh-to-world,
+// then the posed bone, then the attachment's RelativeLocation/Rotation and
+// its own draw scale and mesh transform.
+inline render::Mat4 attached_mesh_transform(vm::Runtime& rt, vm::Object* a, const scene::ActorMesh& mesh,
+                                            const render::Mat4& base_mesh_to_world, const unreal::BoneTransform& bone) {
+    constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
+    const auto vec = [&](const char* name) {
+        const vm::Value& v = rt.prop(a, name);
+        std::array<float, 3> out{};
+        for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
+        return out;
+    };
+    const vm::Value& rot = rt.prop(a, "RelativeRotation");
+    std::array<float, 3> rotation{};
+    for (std::size_t i = 0; i < 3 && i < rot.elems.size(); ++i) rotation[i] = static_cast<float>(rot.elems[i].as_int()) * kRotToRad;
+    const float draw_scale = rt.prop(a, "DrawScale").as_float();
+    std::array<float, 3> scale = vec("DrawScale3D");
+    if (scale == std::array<float, 3>{0, 0, 0}) scale = {1, 1, 1};
+    for (auto& c : scale) c *= draw_scale;
+    const render::Mat4 relative = render::unreal_transform(vec("RelativeLocation"), rotation, scale);
+    // The bone's place and turn in the world, without the base's scale (bone
+    // coordinates have unit axes, as UE2's GetBoneCoords gives them).
+    render::Mat4 at_bone = render::multiply(base_mesh_to_world, scene::bone_matrix(bone));
+    for (std::size_t c = 0; c < 3; ++c) {
+        float len = 0;
+        for (std::size_t r = 0; r < 3; ++r) len += at_bone.m[c * 4 + r] * at_bone.m[c * 4 + r];
+        len = std::sqrt(len);
+        if (len > 0)
+            for (std::size_t r = 0; r < 3; ++r) at_bone.m[c * 4 + r] /= len;
+    }
+    return render::multiply(render::multiply(at_bone, relative), mesh.local);
 }
 
 // The material for one part: the actor's Skins entry for the part's texture

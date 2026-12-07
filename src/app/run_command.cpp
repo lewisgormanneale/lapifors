@@ -398,44 +398,80 @@ private:
     // part with the actor's Skins material for its slot or the mesh's own.
     void queue_actors(vm::World& world) {
         vm::Runtime& rt = world.rt;
+        // Actors on another's bone go second, once their base is placed and posed.
+        placed_.clear();
+        attached_.clear();
         for (vm::Object* a : world.actors) {
-            if (rt.prop(a, "bDeleteMe").as_bool() || rt.prop(a, "bHidden").as_bool()) continue;
-            if (rt.prop(a, "DrawType").as_int() != 2) continue;
-            vm::Object* mesh = rt.prop(a, "Mesh").o;
-            if (!mesh || !mesh->source) continue;
-            auto mit = models_.find(mesh);
-            if (mit == models_.end()) {
-                std::string error;
-                auto model = scene::build_actor_model(rt.packages(), mesh->source, error);
-                if (!model) std::fprintf(stderr, "lapifors run: cannot draw mesh %s: %s\n", rt.describe(vm::Value::object(mesh)).c_str(), error.c_str());
-                mit = models_.emplace(mesh, model ? std::make_shared<scene::ActorModel>(std::move(*model)) : nullptr).first;
+            vm::NameId bone = 0;
+            if (attachment_base(rt, a, bone)) attached_.push_back(a);
+            else queue_actor(world, a);
+        }
+        // An attachment can carry attachments of its own (a wand's tip): a
+        // few rounds place those after their bases.
+        for (int round = 0; round < 3 && !attached_.empty(); ++round) {
+            std::vector<vm::Object*> waiting;
+            for (vm::Object* a : attached_) {
+                vm::NameId bone = 0;
+                vm::Object* base = attachment_base(rt, a, bone);
+                if (placed_.count(base)) queue_actor(world, a);
+                else waiting.push_back(a);
             }
-            const auto& model = mit->second;
-            if (!model) continue;
-            // Each actor has its own copy of the geometry on the GPU, since each is posed.
-            auto it = actors_.find(a);
-            if (it == actors_.end() || it->second.model != model) {
-                UploadedActor up;
-                up.model = model;
-                for (const auto& m : model->drawable.meshes) up.parts.push_back(r_.add_mesh(m.vertices, m.indices));
-                it = actors_.insert_or_assign(a, std::move(up)).first;
+            attached_.swap(waiting);
+        }
+    }
+
+    void queue_actor(vm::World& world, vm::Object* a) {
+        vm::Runtime& rt = world.rt;
+        if (rt.prop(a, "bDeleteMe").as_bool() || rt.prop(a, "bHidden").as_bool()) return;
+        if (rt.prop(a, "DrawType").as_int() != 2) return;
+        vm::Object* mesh = rt.prop(a, "Mesh").o;
+        if (!mesh || !mesh->source) return;
+        auto mit = models_.find(mesh);
+        if (mit == models_.end()) {
+            std::string error;
+            auto model = scene::build_actor_model(rt.packages(), mesh->source, error);
+            if (!model) std::fprintf(stderr, "lapifors run: cannot draw mesh %s: %s\n", rt.describe(vm::Value::object(mesh)).c_str(), error.c_str());
+            mit = models_.emplace(mesh, model ? std::make_shared<scene::ActorModel>(std::move(*model)) : nullptr).first;
+        }
+        const auto& model = mit->second;
+        if (!model) return;
+        // Each actor has its own copy of the geometry on the GPU, since each is posed.
+        auto it = actors_.find(a);
+        if (it == actors_.end() || it->second.model != model) {
+            UploadedActor up;
+            up.model = model;
+            for (const auto& m : model->drawable.meshes) up.parts.push_back(r_.add_mesh(m.vertices, m.indices));
+            up.bones = unreal::reference_pose(model->mesh);
+            it = actors_.insert_or_assign(a, std::move(up)).first;
+        }
+        UploadedActor& up = it->second;
+        if (auto anim = world.anims.find(a); anim != world.anims.end() && anim->second.sequence) {
+            const std::pair<vm::NameId, float> pose{anim->second.sequence, anim->second.frame};
+            if (pose != up.pose && scene::pose_actor_model(*model, vm::name_text(pose.first), pose.second, posed_, bones_)) {
+                for (std::size_t p = 0; p < up.parts.size() && p < posed_.size(); ++p)
+                    r_.update_mesh(up.parts[p], posed_[p]);
+                up.bones = bones_;
+                up.pose = pose;
             }
-            UploadedActor& up = it->second;
-            if (auto anim = world.anims.find(a); anim != world.anims.end() && anim->second.sequence) {
-                const std::pair<vm::NameId, float> pose{anim->second.sequence, anim->second.frame};
-                if (pose != up.pose && scene::pose_actor_model(*model, vm::name_text(pose.first), pose.second, posed_)) {
-                    for (std::size_t p = 0; p < up.parts.size() && p < posed_.size(); ++p)
-                        r_.update_mesh(up.parts[p], posed_[p]);
-                    up.pose = pose;
-                }
-            }
-            const render::Mat4 t = actor_mesh_transform(rt, a, model->drawable);
-            for (std::size_t p = 0; p < up.parts.size(); ++p) {
-                const unreal::ObjectHandle source = actor_part_material(rt, a, model->drawable, p);
-                const GpuMaterial& mat = material(rt.packages(), source, model->drawable.poly_flags[p]);
-                if (mat.blend == unreal::BlendMode::Modulated) continue;  // shadows and decals: not yet
-                r_.draw(up.parts[p], mat.texture, t);
-            }
+        }
+        render::Mat4 t;
+        vm::NameId bone_name = 0;
+        if (vm::Object* base = attachment_base(rt, a, bone_name)) {
+            const auto bp = placed_.find(base);
+            const auto bu = actors_.find(base);
+            if (bp == placed_.end() || bu == actors_.end()) return;
+            const int bone = scene::find_bone(*bu->second.model, vm::name_text(bone_name));
+            if (bone < 0 || static_cast<std::size_t>(bone) >= bu->second.bones.size()) return;
+            t = attached_mesh_transform(rt, a, model->drawable, bp->second, bu->second.bones[static_cast<std::size_t>(bone)]);
+        } else {
+            t = actor_mesh_transform(rt, a, model->drawable);
+        }
+        placed_[a] = t;
+        for (std::size_t p = 0; p < up.parts.size(); ++p) {
+            const unreal::ObjectHandle source = actor_part_material(rt, a, model->drawable, p);
+            const GpuMaterial& mat = material(rt.packages(), source, model->drawable.poly_flags[p]);
+            if (mat.blend == unreal::BlendMode::Modulated) continue;  // shadows and decals: not yet
+            r_.draw(up.parts[p], mat.texture, t);
         }
     }
 
@@ -464,8 +500,12 @@ private:
     struct UploadedActor {
         std::shared_ptr<scene::ActorModel> model;
         std::vector<render::MeshId> parts;
+        std::vector<unreal::BoneTransform> bones;  // as last posed (mesh space)
         std::pair<vm::NameId, float> pose{0, -1};
     };
+    std::map<vm::Object*, render::Mat4> placed_;  // this frame: actor -> mesh to world
+    std::vector<vm::Object*> attached_;
+    std::vector<unreal::BoneTransform> bones_;
     std::map<vm::Object*, std::shared_ptr<scene::ActorModel>> models_;
     std::map<vm::Object*, UploadedActor> actors_;
     std::map<std::tuple<const unreal::Package*, unreal::ObjectRef, std::uint32_t>, GpuMaterial> materials_;

@@ -149,6 +149,12 @@ std::optional<ActorModel> build_actor_model(PackageSet& set, ObjectHandle handle
 
 bool pose_actor_model(const ActorModel& model, std::string_view sequence, float frame,
                       std::vector<std::vector<render::Vertex>>& parts) {
+    std::vector<BoneTransform> bones;
+    return pose_actor_model(model, sequence, frame, parts, bones);
+}
+
+bool pose_actor_model(const ActorModel& model, std::string_view sequence, float frame,
+                      std::vector<std::vector<render::Vertex>>& parts, std::vector<BoneTransform>& bones_out) {
     if (!model.animation) return false;
     const auto& seqs = model.animation->sequences;
     std::size_t index = seqs.size();
@@ -170,7 +176,25 @@ bool pose_actor_model(const ActorModel& model, std::string_view sequence, float 
             for (int c = 0; c < 3; ++c) parts[p][v].position[c] = points[point][static_cast<std::size_t>(c)];
         }
     }
+    bones_out = std::move(*bones);
     return true;
+}
+
+int find_bone(const ActorModel& model, std::string_view name) {
+    for (std::size_t i = 0; i < model.mesh.bones.size(); ++i)
+        if (iequals(model.mesh.bones[i].name, name)) return static_cast<int>(i);
+    return -1;
+}
+
+render::Mat4 bone_matrix(const BoneTransform& bone) {
+    const float x = bone.rotation[0], y = bone.rotation[1], z = bone.rotation[2], w = bone.rotation[3];
+    render::Mat4 m;
+    // Column-major: column k is where the bone's axis k points.
+    m.m = {1 - 2 * (y * y + z * z), 2 * (x * y + z * w),     2 * (x * z - y * w),     0,
+           2 * (x * y - z * w),     1 - 2 * (x * x + z * z), 2 * (y * z + x * w),     0,
+           2 * (x * z + y * w),     2 * (y * z - x * w),     1 - 2 * (x * x + y * y), 0,
+           bone.translation[0],     bone.translation[1],     bone.translation[2],     1};
+    return m;
 }
 
 }  // namespace lapifors::scene

@@ -12,6 +12,7 @@
 #include "render/types.h"
 #include "scene/level_scene.h"
 #include "unreal/package_set.h"
+#include "unreal/pose.h"
 #include "unreal/skeletal.h"
 
 namespace lapifors::scene {
@@ -58,5 +59,13 @@ std::optional<ActorModel> build_actor_model(unreal::PackageSet& set, unreal::Obj
 // sequence); false when the sequence is not in the mesh's animation.
 bool pose_actor_model(const ActorModel& model, std::string_view sequence, float frame,
                       std::vector<std::vector<render::Vertex>>& parts);
+// The same, also giving the posed bones (mesh space), for attachments.
+bool pose_actor_model(const ActorModel& model, std::string_view sequence, float frame,
+                      std::vector<std::vector<render::Vertex>>& parts, std::vector<unreal::BoneTransform>& bones);
+
+// A bone's index by name (case ignored), or -1.
+int find_bone(const ActorModel& model, std::string_view name);
+// A bone transform as a matrix (bone space to mesh space).
+render::Mat4 bone_matrix(const unreal::BoneTransform& bone);
 
 }  // namespace lapifors::scene
