@@ -187,6 +187,7 @@ bool World::destroy(Object* a) {
     anim_notifies.erase(a);
     std::erase_if(channel_anims, [a](const auto& e) { return e.first.first == a; });
     std::erase_if(channel_blends, [a](const auto& e) { return e.first.first == a; });
+    speech.erase(a);
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
     actors.erase(std::remove(actors.begin(), actors.end(), a), actors.end());
@@ -355,6 +356,16 @@ void World::fire_anim_notify(Object* actor, const AnimNotifyEntry& e) {
     }
 }
 
+void World::start_speech(Object* actor, Object* sound) {
+    auto [it, fresh] = lip_syncs.try_emplace(sound);
+    if (fresh && sound->source) {
+        std::string error;
+        if (auto snd = unreal::read_sound(*sound->source.pkg, sound->source.ref, error))
+            if (auto lip = unreal::read_lip_sync(*snd)) it->second = std::make_shared<unreal::LipSync>(std::move(*lip));
+    }
+    if (it->second) speech[actor] = Speech{sound, it->second, 0};
+}
+
 void World::tick_anims(float dt) {
     std::vector<std::pair<Object*, int>> ended;
     std::vector<std::pair<Object*, AnimNotifyEntry>> fired;
@@ -388,6 +399,12 @@ void World::tick_anims(float dt) {
     };
     for (auto& [actor, a] : anims) advance(actor, 0, a);
     for (auto& [key, a] : channel_anims) advance(key.first, key.second, a);
+    for (auto it = speech.begin(); it != speech.end();) {
+        it->second.time += dt;
+        const auto& lip = *it->second.lip;
+        if (it->second.time * static_cast<float>(lip.fps) > static_cast<float>(lip.frames() + lip.first_frame)) it = speech.erase(it);
+        else ++it;
+    }
     for (auto& [key, b] : channel_blends) {
         if (b.rate == 0) continue;
         const float step = b.rate * dt;
@@ -1205,15 +1222,22 @@ void register_engine_natives(Runtime& rt) {
     // (SLOT_Misc for the slot); PlayOwnedSound does not attenuate unless asked.
     A(PlaySound) {
         USE;
+        if (rt.world && a[0]->o) W(rt).start_speech(self, a[0]->o);
         if (rt.play_sound && a[0]->o) rt.play_sound(sound_request(rt, f, self, a, false));
     });
     A(PlayOwnedSound) {
         USE;
+        if (rt.world && a[0]->o) W(rt).start_speech(self, a[0]->o);
         if (rt.play_sound && a[0]->o) rt.play_sound(sound_request(rt, f, self, a, true));
     });
     // KW: StopSound(optional Sound) stops the actor's sounds (that one, or all).
     A(StopSound) {
         USE;
+        if (rt.world) {
+            auto it = W(rt).speech.find(self);
+            if (it != W(rt).speech.end() && (a.empty() || (f.omitted & 1) || !a[0]->o || a[0]->o == it->second.sound))
+                W(rt).speech.erase(it);
+        }
         if (rt.stop_sound) rt.stop_sound(self, a.empty() || (f.omitted & 1) ? nullptr : a[0]->o);
     });
     // PlayMusic(Song, FadeInTime, optional bLoop, optional bStab). Without

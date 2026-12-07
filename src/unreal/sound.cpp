@@ -1,5 +1,8 @@
 #include "unreal/sound.h"
 
+#include <algorithm>
+#include <cstring>
+
 #include "platform/text.h"
 #include "unreal/archive.h"
 #include "unreal/properties.h"
@@ -54,6 +57,45 @@ std::optional<Sound> read_sound(const Package& pkg, ObjectRef ref, std::string& 
     s.data.assign(begin, begin + size);
     s.extra.assign(begin + size, bytes.end());
     return s;
+}
+
+std::optional<LipSync> read_lip_sync(const Sound& sound) {
+    if (sound.extra.size() < 24) return std::nullopt;
+    MemoryByteSource src(sound.extra);
+    Archive ar(src);
+    const std::int32_t version = static_cast<std::int32_t>(ar.u32());
+    ar.u32();  // length in milliseconds
+    const std::int32_t fps = static_cast<std::int32_t>(ar.u32());
+    const std::int32_t first = static_cast<std::int32_t>(ar.u32());
+    ar.u32();  // voiced frames
+    const std::int32_t count = ar.compact_index();
+    constexpr int kChannels = 26;
+    if (!ar.ok() || version != 2 || fps <= 0 || fps > 240 || count <= 0 || count % kChannels != 0 ||
+        ar.tell() + static_cast<std::uint64_t>(count) * 4 > sound.extra.size())
+        return std::nullopt;
+    LipSync lip;
+    lip.fps = fps;
+    lip.first_frame = first;
+    lip.channels = kChannels;
+    lip.values.resize(static_cast<std::size_t>(count));
+    for (auto& v : lip.values) {
+        const std::uint32_t bits = ar.u32();
+        std::memcpy(&v, &bits, 4);
+    }
+    if (!ar.ok()) return std::nullopt;
+    return lip;
+}
+
+float LipSync::at(int channel, float seconds) const {
+    const int n = frames();
+    if (n == 0 || channel < 0 || channel >= channels) return 0;
+    const float f = seconds * static_cast<float>(fps) - static_cast<float>(first_frame);
+    if (f < 0 || f > static_cast<float>(n - 1)) return 0;
+    const int i = std::min(static_cast<int>(f), n - 1);
+    const int j = std::min(i + 1, n - 1);
+    const float t = f - static_cast<float>(i);
+    const auto v = [&](int k) { return values[static_cast<std::size_t>(k * channels + channel)]; };
+    return v(i) + (v(j) - v(i)) * t;
 }
 
 }  // namespace lapifors::unreal

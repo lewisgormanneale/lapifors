@@ -255,8 +255,20 @@ bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& la
             if (!over || over->size() != n) continue;
             const std::vector<BoneTransform> over_local = to_local(model.mesh, *over);
             // The bones the channel moves: the named bone and everything under it.
-            std::vector<char> moved(n, layer.bone.empty() ? 1 : 0);
-            if (!layer.bone.empty()) {
+            std::vector<char> moved(n, layer.bone.empty() && !layer.changed_only ? 1 : 0);
+            if (layer.changed_only) {
+                auto rest = sequence_pose(model, layer.sequence, 0);
+                if (!rest || rest->size() != n) continue;
+                const std::vector<BoneTransform> rest_local = to_local(model.mesh, *rest);
+                for (std::size_t i = 0; i < n; ++i) {
+                    const BoneTransform& x = rest_local[i];
+                    const BoneTransform& y = over_local[i];
+                    float d = 0;
+                    for (int c = 0; c < 3; ++c) d = std::max(d, std::fabs(x.translation[static_cast<std::size_t>(c)] - y.translation[static_cast<std::size_t>(c)]));
+                    for (int c = 0; c < 4; ++c) d = std::max(d, std::fabs(x.rotation[static_cast<std::size_t>(c)] - y.rotation[static_cast<std::size_t>(c)]));
+                    if (d > 1e-3f) moved[i] = 1;
+                }
+            } else if (!layer.bone.empty()) {
                 const int start = find_bone(model, layer.bone);
                 if (start < 0) continue;
                 moved[static_cast<std::size_t>(start)] = 1;

@@ -72,6 +72,9 @@ struct AnimLayer {
     float frame = 0;  // 0..1 through the sequence
     float alpha = 1;
     std::string bone;
+    // Move only the bones the sequence moves away from its first frame (a
+    // face shape such as a mouth position, kept as rest and target frames).
+    bool changed_only = false;
 };
 // Poses with the layers (a base layer whose sequence is missing leaves the
 // reference pose); false when no layer could be posed.
