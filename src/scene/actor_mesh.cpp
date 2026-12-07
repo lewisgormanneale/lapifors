@@ -101,6 +101,7 @@ std::optional<ActorMaterial> load_actor_material(PackageSet& set, ObjectHandle m
     ActorMaterial out;
     out.name = r->texture.pkg->object_path(r->texture.ref);
     out.blend = r->blend;
+    out.movie = r->movie;
     if (out.blend == BlendMode::Opaque) {
         if (poly_flags & kPfModulated) out.blend = BlendMode::Modulated;
         else if (poly_flags & kPfTranslucent) out.blend = BlendMode::Translucent;

@@ -46,6 +46,19 @@ bool PropertyList::get_bool(std::string_view name, bool fallback) const {
     return p ? p->bool_value : fallback;
 }
 
+std::string PropertyList::get_string(std::string_view name) const {
+    const Property* p = find(name);
+    if (!p || p->size == 0 || p->type != PropertyType::Str) return {};
+    MemoryByteSource src(data_.subspan(p->value_offset, p->size));
+    Archive ar(src);
+    const std::int32_t len = ar.compact_index();
+    const std::uint64_t start = ar.tell();
+    if (!ar.ok() || len <= 0 || start + static_cast<std::uint64_t>(len) > p->size) return {};
+    std::string s(reinterpret_cast<const char*>(data_.data() + p->value_offset + start), static_cast<std::size_t>(len));
+    while (!s.empty() && s.back() == '\0') s.pop_back();
+    return s;
+}
+
 ObjectRef PropertyList::get_object(std::string_view name) const {
     const Property* p = find(name);
     if (!p || p->size == 0) return 0;

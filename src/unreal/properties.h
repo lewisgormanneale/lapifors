@@ -44,6 +44,8 @@ public:
     // A struct of three floats (Vector) or three ints (Rotator: pitch, yaw, roll).
     std::array<float, 3> get_vector(std::string_view name, std::array<float, 3> fallback = {}) const;
     std::array<std::int32_t, 3> get_rotator(std::string_view name) const;
+    // A Str property (a length-prefixed, NUL-terminated ANSI string).
+    std::string get_string(std::string_view name) const;
 
     // A Struct property's own tagged properties (for structs stored that way).
     std::optional<PropertyList> struct_value(const Package& pkg, std::string_view name, std::int32_t index = 0) const;
