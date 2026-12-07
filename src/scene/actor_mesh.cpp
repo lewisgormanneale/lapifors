@@ -1,6 +1,7 @@
 #include "scene/actor_mesh.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 #include "unreal/material.h"
@@ -177,6 +178,113 @@ bool pose_actor_model(const ActorModel& model, std::string_view sequence, float 
         }
     }
     bones_out = std::move(*bones);
+    return true;
+}
+
+namespace {
+
+std::optional<std::vector<BoneTransform>> sequence_pose(const ActorModel& model, std::string_view sequence, float frame) {
+    if (!model.animation) return std::nullopt;
+    const auto& seqs = model.animation->sequences;
+    for (std::size_t i = 0; i < seqs.size(); ++i)
+        if (iequals(seqs[i].name, sequence)) {
+            std::string error;
+            return animated_pose(model.mesh, *model.animation, i,
+                                 std::clamp(frame, 0.0f, 1.0f) * static_cast<float>(seqs[i].num_frames), error);
+        }
+    return std::nullopt;
+}
+
+// Bone transforms relative to their parents (the root's is its own).
+std::vector<BoneTransform> to_local(const SkeletalMesh& mesh, const std::vector<BoneTransform>& world) {
+    std::vector<BoneTransform> local(world.size());
+    for (std::size_t i = 0; i < world.size(); ++i) {
+        const auto parent = static_cast<std::size_t>(i < mesh.bones.size() ? mesh.bones[i].parent : 0);
+        local[i] = i == 0 || parent >= world.size() ? world[i] : compose(inverse(world[parent]), world[i]);
+    }
+    return local;
+}
+
+std::vector<BoneTransform> to_world(const SkeletalMesh& mesh, const std::vector<BoneTransform>& local) {
+    std::vector<BoneTransform> world(local.size());
+    for (std::size_t i = 0; i < local.size(); ++i) {
+        const auto parent = static_cast<std::size_t>(i < mesh.bones.size() ? mesh.bones[i].parent : 0);
+        world[i] = i == 0 || parent >= i ? local[i] : compose(world[parent], local[i]);
+    }
+    return world;
+}
+
+BoneTransform blend(const BoneTransform& a, const BoneTransform& b, float t) {
+    BoneTransform out;
+    Quat q = b.rotation;
+    const float dot = a.rotation[0] * q[0] + a.rotation[1] * q[1] + a.rotation[2] * q[2] + a.rotation[3] * q[3];
+    if (dot < 0)
+        for (auto& c : q) c = -c;
+    float len = 0;
+    for (std::size_t k = 0; k < 4; ++k) {
+        out.rotation[k] = a.rotation[k] + (q[k] - a.rotation[k]) * t;
+        len += out.rotation[k] * out.rotation[k];
+    }
+    len = std::sqrt(len);
+    if (len > 0)
+        for (auto& c : out.rotation) c /= len;
+    for (std::size_t k = 0; k < 3; ++k) out.translation[k] = a.translation[k] + (b.translation[k] - a.translation[k]) * t;
+    return out;
+}
+
+}  // namespace
+
+bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& layers,
+                       std::vector<std::vector<render::Vertex>>& parts, std::vector<BoneTransform>& bones_out) {
+    if (layers.empty()) return false;
+    bool posed = false;
+    std::vector<BoneTransform> world;
+    if (auto base = sequence_pose(model, layers[0].sequence, layers[0].frame)) {
+        world = std::move(*base);
+        posed = true;
+    } else {
+        world = reference_pose(model.mesh);
+    }
+    if (layers.size() > 1) {
+        std::vector<BoneTransform> local = to_local(model.mesh, world);
+        const std::size_t n = local.size();
+        for (std::size_t li = 1; li < layers.size(); ++li) {
+            const AnimLayer& layer = layers[li];
+            if (layer.alpha <= 0) continue;
+            auto over = sequence_pose(model, layer.sequence, layer.frame);
+            if (!over || over->size() != n) continue;
+            const std::vector<BoneTransform> over_local = to_local(model.mesh, *over);
+            // The bones the channel moves: the named bone and everything under it.
+            std::vector<char> moved(n, layer.bone.empty() ? 1 : 0);
+            if (!layer.bone.empty()) {
+                const int start = find_bone(model, layer.bone);
+                if (start < 0) continue;
+                moved[static_cast<std::size_t>(start)] = 1;
+                for (std::size_t i = 1; i < n; ++i) {
+                    const auto parent = static_cast<std::size_t>(model.mesh.bones[i].parent);
+                    if (parent < i && moved[parent]) moved[i] = 1;
+                }
+            }
+            const float alpha = std::min(layer.alpha, 1.0f);
+            for (std::size_t i = 0; i < n; ++i)
+                if (moved[i]) local[i] = blend(local[i], over_local[i], alpha);
+            posed = true;
+        }
+        world = to_world(model.mesh, local);
+    }
+    if (!posed) return false;
+    const std::vector<Vec3> points = skin(model.mesh, world);
+    parts.resize(model.drawable.meshes.size());
+    for (std::size_t p = 0; p < model.drawable.meshes.size(); ++p) {
+        parts[p] = model.drawable.meshes[p].vertices;
+        const auto& wedges = model.part_wedges[p];
+        for (std::size_t v = 0; v < parts[p].size() && v < wedges.size(); ++v) {
+            const auto point = model.mesh.wedges[wedges[v]].point;
+            if (point >= points.size()) continue;
+            for (int c = 0; c < 3; ++c) parts[p][v].position[c] = points[point][static_cast<std::size_t>(c)];
+        }
+    }
+    bones_out = std::move(world);
     return true;
 }
 

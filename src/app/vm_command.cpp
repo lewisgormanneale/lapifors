@@ -193,8 +193,10 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
         const scene::ActorModel& model = *mit->second;
         bool is_posed = false;
         static const bool reference_pose = std::getenv("LAPIFORS_REFERENCE_POSE") != nullptr;
-        if (auto anim = engine.world().anims.find(a); !reference_pose && anim != engine.world().anims.end() && anim->second.sequence)
-            is_posed = scene::pose_actor_model(model, vm::name_text(anim->second.sequence), anim->second.frame, posed, bones);
+        if (!reference_pose) {
+            const auto layers = actor_anim_layers(engine.world(), a);
+            if (!layers.empty()) is_posed = scene::pose_actor_layers(model, layers, posed, bones);
+        }
         if (!is_posed) bones = unreal::reference_pose(model.mesh);
         render::Mat4 to_world;
         vm::NameId bone_name = 0;
@@ -681,6 +683,10 @@ int run_vm(std::span<char*> args) {
                                 anim.looping ? " (loop)" : "", moved, posed_low,
                                 (rt.prop(a, "Location").elems.size() > 2 ? rt.prop(a, "Location").elems[2].as_float() : 0.0f) -
                                     rt.prop(a, "CollisionHeight").as_float());
+                    const auto layers = actor_anim_layers(engine.world(), a);
+                    for (std::size_t li = 1; li < layers.size(); ++li)
+                        std::printf("    channel layer: %s at %.2f, weight %.2f, from bone %s\n", layers[li].sequence.c_str(), layers[li].frame,
+                                    layers[li].alpha, layers[li].bone.empty() ? "(all)" : layers[li].bone.c_str());
                 }
             }
             if (const auto v = engine.view(); v.valid)

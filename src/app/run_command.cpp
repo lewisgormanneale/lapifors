@@ -449,14 +449,19 @@ private:
             it = actors_.insert_or_assign(a, std::move(up)).first;
         }
         UploadedActor& up = it->second;
-        if (auto anim = world.anims.find(a); anim != world.anims.end() && anim->second.sequence) {
-            const std::pair<vm::NameId, float> pose{anim->second.sequence, anim->second.frame};
-            if (pose != up.pose && scene::pose_actor_model(*model, vm::name_text(pose.first), pose.second, posed_, bones_)) {
-                for (std::size_t p = 0; p < up.parts.size() && p < posed_.size(); ++p)
-                    r_.update_mesh(up.parts[p], posed_[p]);
-                up.bones = bones_;
-                up.pose = pose;
-            }
+        // Posed by every animation channel playing on it, when any changed.
+        std::vector<scene::AnimLayer> layers = actor_anim_layers(world, a);
+        const auto same = [](const std::vector<scene::AnimLayer>& x, const std::vector<scene::AnimLayer>& y) {
+            if (x.size() != y.size()) return false;
+            for (std::size_t i = 0; i < x.size(); ++i)
+                if (x[i].sequence != y[i].sequence || x[i].frame != y[i].frame || x[i].alpha != y[i].alpha || x[i].bone != y[i].bone)
+                    return false;
+            return true;
+        };
+        if (!layers.empty() && !same(layers, up.layers) && scene::pose_actor_layers(*model, layers, posed_, bones_)) {
+            for (std::size_t p = 0; p < up.parts.size() && p < posed_.size(); ++p) r_.update_mesh(up.parts[p], posed_[p]);
+            up.bones = bones_;
+            up.layers = std::move(layers);
         }
         render::Mat4 t;
         vm::NameId bone_name = 0;
@@ -505,7 +510,7 @@ private:
         std::shared_ptr<scene::ActorModel> model;
         std::vector<render::MeshId> parts;
         std::vector<unreal::BoneTransform> bones;  // as last posed (mesh space)
-        std::pair<vm::NameId, float> pose{0, -1};
+        std::vector<scene::AnimLayer> layers;      // what it was last posed with
     };
     std::map<vm::Object*, render::Mat4> placed_;  // this frame: actor -> mesh to world
     std::vector<vm::Object*> attached_;
