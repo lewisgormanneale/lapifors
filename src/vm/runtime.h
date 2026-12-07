@@ -222,6 +222,14 @@ public:
     // read from the system folder; config properties take their values from them
     // as classes link. "System" or "User" picks one.
     unreal::IniFile& config(std::string_view which = "System");
+    // The game's System folder (the scripts name files relative to it).
+    const std::filesystem::path& system_dir() const;
+    // A setting the player changed (options menu, key bindings): set in the
+    // config and kept in Lapifors<System|User>.ini in the game data folder
+    // (beside the Save folder), which is read over the game's own next run.
+    void set_setting(std::string_view which, std::string_view section, std::string_view key, std::string value);
+    // A setting the player changed in Lapifors (not the game's default).
+    std::optional<std::string> player_setting(std::string_view which, std::string_view section, std::string_view key) const;
     // Localized text from <package>.int (the current language's file).
     std::string localize(std::string_view section, std::string_view key, std::string_view package);
     std::string language = "int";

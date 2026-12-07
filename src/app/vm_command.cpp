@@ -49,6 +49,7 @@ int usage() {
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
                  "                                     [--look-at ACTOR[,DISTANCE]] [--sounds]\n"
+                 "                                     [--shot-at SECONDS,FILE] [--menu-tree]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -393,6 +394,10 @@ int run_vm(std::span<char*> args) {
         // Mouse look: pixels per tick from t0 to t1.
         struct Look { float dx, dy, t0, t1; };
         std::vector<Look> looks;
+        // Pictures taken during the run ("--shot-at 20,menu.png"), each with
+        // the open menu's controls listed when --menu-tree is given.
+        std::vector<std::pair<float, std::string>> shots_at;
+        bool menu_tree = false;
         for (std::size_t i = 3; i < args.size(); i += 2) {
             const std::string_view opt = args[i];
             if (opt == "--list") { list = true; --i; continue; }
@@ -401,6 +406,7 @@ int run_vm(std::span<char*> args) {
             if (opt == "--skip-cutscenes") { skip_cutscenes = true; --i; continue; }
             if (opt == "--sounds") { sounds = true; --i; continue; }
             if (opt == "--track") { track = true; --i; continue; }
+            if (opt == "--menu-tree") { menu_tree = true; --i; continue; }
             if (i + 1 >= args.size()) return usage();
             if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
             else if (opt == "--screenshot") shot = args[i + 1];
@@ -436,6 +442,11 @@ int run_vm(std::span<char*> args) {
                 const auto comma = text.find(',');
                 if (comma == std::string::npos) return usage();
                 execs.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
+            } else if (opt == "--shot-at") {
+                const std::string text = args[i + 1];
+                const auto comma = text.find(',');
+                if (comma == std::string::npos) return usage();
+                shots_at.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
             } else if (opt == "--click") {
                 Click c{};
                 if (std::sscanf(args[i + 1], "%f,%f,%f", &c.x, &c.y, &c.t) == 3) clicks.push_back(c);
@@ -539,6 +550,24 @@ int run_vm(std::span<char*> args) {
                                 state ? vm::name_text(pawn->state->name).c_str() : "None", v.rotation[1] * 57.2958f,
                                 v.rotation[0] * 57.2958f);
                 }
+                for (auto& [when, file] : shots_at)
+                    if (when >= 0 && t + dt > when) {
+                        when = -1;
+                        vm::DrawList shot_frame;
+                        engine.draw(w, h, shot_frame);
+                        vm::SoftwareCanvas soft(rt);
+                        const bool ok = write_png(path_from_utf8(file), soft.draw(shot_frame), w, h);
+                        vm::Object* page = engine.gui().controller ? rt.prop(engine.gui().controller, "ActivePage").o : nullptr;
+                        std::printf("shot:      %s at %.2f s%s; menu %s\n", file.c_str(), t + dt, ok ? "" : " (cannot write)",
+                                    page ? page->cls->path.c_str() : "none");
+                        if (menu_tree && engine.gui().controller) {
+                            std::printf("  menu stack:");
+                            for (const vm::Value& v : rt.prop(engine.gui().controller, "MenuStack").elems)
+                                std::printf(" %s", v.o ? v.o->cls->path.c_str() : "None");
+                            std::printf("\n");
+                        }
+                        if (menu_tree && page) std::fputs(engine.gui().describe(page).c_str(), stdout);
+                    }
                 if (engine.quit_requested()) break;
             }
             for (auto [x, y] : mouse) engine.mouse_move(x, y);

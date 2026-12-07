@@ -138,6 +138,7 @@ std::optional<TextureInfo> read_texture(const Package& pkg, ObjectRef ref, std::
     tex.width = props.get_int("USize");
     tex.height = props.get_int("VSize");
     tex.masked = props.get_bool("bMasked");
+    tex.alpha = props.get_bool("bAlphaTexture");
     tex.palette = props.get_object("Palette");
     if (const Property* p = props.find("MipZero"); p && p->size == 4) {
         // Color is declared as B, G, R, A.

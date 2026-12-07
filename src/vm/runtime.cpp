@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <set>
 #include <stdexcept>
 
+#include "platform/paths.h"
 #include "platform/text.h"
 #include "unreal/archive.h"
 #include "unreal/properties.h"
@@ -126,6 +128,7 @@ struct Runtime::Impl {
     std::map<std::pair<Class*, NameId>, Property*> prop_cache;
     Value scratch;
     unreal::IniFile system_ini, user_ini;
+    unreal::IniFile system_settings, user_settings;  // what the player changed
     std::map<std::string, std::optional<unreal::IniFile>> localization;  // lower-case package name
 
     explicit Impl(Runtime& r) : rt(r) {}
@@ -743,7 +746,35 @@ Runtime::Runtime(std::filesystem::path system)
             if (auto ini = unreal::IniFile::load(e.path())) impl_->user_ini = std::move(*ini);
         }
     }
+    // Then what the player changed on earlier runs.
+    for (const char* which : {"System", "User"}) {
+        const bool user = std::string_view(which) == "User";
+        if (auto ini = unreal::IniFile::load(system.parent_path() / (std::string("Lapifors") + which + ".ini"))) {
+            (user ? impl_->user_ini : impl_->system_ini).apply(*ini);
+            (user ? impl_->user_settings : impl_->system_settings) = std::move(*ini);
+        }
+    }
 }
+
+std::optional<std::string> Runtime::player_setting(std::string_view which, std::string_view section,
+                                                    std::string_view key) const {
+    return (iequals(which, "User") ? impl_->user_settings : impl_->system_settings).get(section, key);
+}
+
+void Runtime::set_setting(std::string_view which, std::string_view section, std::string_view key, std::string value) {
+    const bool user = iequals(which, "User");
+    (user ? impl_->user_ini : impl_->system_ini).set(section, key, value);
+    unreal::IniFile& settings = user ? impl_->user_settings : impl_->system_settings;
+    settings.set(section, key, std::move(value));
+    // Never written into the source tree (game data placed there for testing).
+    const std::filesystem::path file = impl_->system_dir.parent_path() / (std::string("Lapifors") + (user ? "User" : "System") + ".ini");
+    if (is_inside_lapifors_repo(file)) return;
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    if (out) out << "; Settings changed in Lapifors (the options menu); read over the game's own ini files.\n" << settings.text();
+    else if (log) log("cannot save settings to " + path_to_utf8(file));
+}
+
+const std::filesystem::path& Runtime::system_dir() const { return impl_->system_dir; }
 
 unreal::IniFile& Runtime::config(std::string_view which) {
     return iequals(which, "User") ? impl_->user_ini : impl_->system_ini;

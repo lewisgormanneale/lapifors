@@ -65,6 +65,11 @@ std::vector<std::uint8_t> SoftwareCanvas::draw(const DrawList& list, Rgba clear)
                         break;
                     }
                     case kStyleMasked: case kStyleNormal: default:
+                        if (it.style != kStyleMasked && img && img->alpha) {  // an alpha texture blends even when drawn plainly
+                            const float al = a * it.color[3] / 255.0f;
+                            dr = r * al + dr * (1 - al), dg = g * al + dg * (1 - al), db = b * al + db * (1 - al);
+                            break;
+                        }
                         if (img && img->masked && a < 0.5f) continue;
                         if (it.style == kStyleMasked && a < 0.5f) continue;
                         dr = r, dg = g, db = b;

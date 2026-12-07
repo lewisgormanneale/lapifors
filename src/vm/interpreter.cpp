@@ -114,7 +114,15 @@ public:
                 return ref(f, e.args[0], ctx);
             case 0x1A: {  // ArrayElement: index, variable (consecutive slots)
                 const std::int32_t index = eval(f, e.args[0], f.self).as_int();
-                const Expr& var = e.args[1];
+                const Expr* varp = &e.args[1];
+                // Another object's static array (a.Links[i]): the element of
+                // that object's array, found the same way.
+                while (varp->token == 0x19 || varp->token == 0x12) {
+                    ctx = context_object(f, *varp, ctx);
+                    if (!ctx) return &(dummy_ = Value());
+                    varp = &varp->args[1];
+                }
+                const Expr& var = *varp;
                 Value* base = ref(f, var, ctx);
                 // The array may sit behind a context (Other.Array[i]) or be a struct's member
                 // (S.Array[i]): its size is the member's.
@@ -233,7 +241,12 @@ public:
                 const bool first = callee.locals[static_cast<std::size_t>(fn->params[0]->slot)].as_bool();
                 if ((fn->native_index == 130 && !first) || (fn->native_index == 132 && first)) return Value::boolean(first);
             }
-            if (p->flags & kOutParm) {
+            // Natives took dynamic arrays by reference whether or not they
+            // were declared out (LoadStringArray fills the caller's array).
+            const int tok = arg_exprs[i].token;
+            const bool array_ref = fn->is(kFuncNative) && p->kind == PropKind::Array &&
+                                   (tok <= 0x02 || tok == 0x10 || tok == 0x1A || tok == 0x36 || tok == 0x19 || tok == 0x12);
+            if ((p->flags & kOutParm) || array_ref) {
                 Value* r = ref(f, arg_exprs[i], ctx);
                 out_refs[i] = r;
                 assign(slot, *r);
