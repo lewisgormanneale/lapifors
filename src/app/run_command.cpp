@@ -21,6 +21,7 @@
 #include <SDL3/SDL.h>
 
 #include "app/particle_draw.h"
+#include "vm/fluid.h"
 #include "app/scene_gpu.h"
 #include "media/movie.h"
 #include "platform/paths.h"
@@ -267,6 +268,7 @@ public:
             particle_meshes_.clear();
             particle_textures_.clear();
             particle_mesh_parts_.clear();
+            fluid_meshes_.clear();
         }
         if (engine.map_path() != loaded_) {
             serial_ = engine.level_serial();
@@ -282,6 +284,7 @@ public:
             particle_meshes_.clear();
             particle_textures_.clear();
             particle_mesh_parts_.clear();
+            fluid_meshes_.clear();
             std::string error;
             scene_ = scene::build_level_scene(loaded_, error);
             if (scene_) uploaded_ = upload_scene(r_, *scene_);
@@ -298,6 +301,7 @@ public:
         const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
         // Unreal's field of view is horizontal.
         const float fov_y = 2.0f * std::atan(std::tan(v.fov * 3.14159265f / 360.0f) / aspect);
+        queue_fluids(engine.world());
         queue_particles(engine.world(), v.location, v.rotation[1], v.rotation[0]);
         const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);
         queue_sky(r_, *scene_, uploaded_, projection, v.location, v.rotation[1], v.rotation[0]);
@@ -380,6 +384,35 @@ private:
         }
         ++frame_;
     }
+    // Water: each fluid surface's grid, refilled every frame as it ripples.
+    void queue_fluids(vm::World& world) {
+        if (!world.fluids) return;
+        for (vm::Object* fluid : world.fluids->surfaces()) {
+            auto& fm = fluid_meshes_[fluid];
+            if (!world.fluids->mesh(fluid, particle_vertices_, fm.indices)) continue;
+            if (fm.vertex_count != particle_vertices_.size()) {
+                fm.mesh = r_.add_mesh(particle_vertices_, fm.indices);
+                fm.vertex_count = particle_vertices_.size();
+                const vm::Value& skins = world.rt.prop(fluid, "Skins");
+                vm::Object* skin = skins.elems.empty() ? nullptr : skins.elems[0].o;
+                const GpuMaterial& mat = material(world.rt.packages(), skin ? skin->source : unreal::ObjectHandle{}, 0);
+                fm.texture = mat.texture;
+                fm.blend = scene::render_blend(mat.blend);
+            } else {
+                r_.update_mesh(fm.mesh, particle_vertices_);
+            }
+            r_.draw(fm.mesh, fm.texture, render::Mat4{}, fm.blend);
+        }
+    }
+    struct FluidMesh {
+        render::MeshId mesh = 0;
+        std::size_t vertex_count = 0;
+        render::TextureId texture = 0;
+        render::Blend blend = render::Blend::Opaque;
+        std::vector<std::uint32_t> indices;
+    };
+    std::map<vm::Object*, FluidMesh> fluid_meshes_;
+
     // A mesh emitter's static mesh on the GPU, part by part.
     struct MeshPart {
         render::MeshId mesh;

@@ -20,6 +20,7 @@
 namespace lapifors::vm {
 
 class ParticleSystem;
+class FluidSystem;
 
 struct World {
     explicit World(Runtime& r);
@@ -151,6 +152,8 @@ struct World {
 
     // Particle emitters (particles.cpp).
     std::shared_ptr<ParticleSystem> particles;
+    // Fluid surfaces: rippling water (fluid.cpp).
+    std::shared_ptr<FluidSystem> fluids;
 
     // A property by name (cached per class); a dummy if the class has none.
     Value& prop(Object* o, std::string_view name);
