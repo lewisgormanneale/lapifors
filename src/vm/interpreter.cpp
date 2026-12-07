@@ -131,6 +131,11 @@ public:
                     return &(dummy_ = Value());
                 if (var.token == 0x00 && static_cast<std::size_t>(prop(f, var)->slot + index) >= f.locals.size())
                     return &(dummy_ = Value());
+                // A struct's static array member: its elements are consecutive members.
+                if (var.token == 0x36 && index > 0) {
+                    Value* owner = ref(f, var.args[0], ctx);
+                    if (static_cast<std::size_t>(prop(f, var)->slot + index) >= owner->elems.size()) return &(dummy_ = Value());
+                }
                 return base + index;
             }
             case 0x10: {  // DynArrayElement: index, array

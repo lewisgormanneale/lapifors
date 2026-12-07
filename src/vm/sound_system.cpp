@@ -26,6 +26,12 @@ constexpr float kOcclusionSeconds = 0.3f;
 constexpr float kOcclusionInterval = 0.1f;
 // A sound closer than this is hardly panned (it is all around the listener).
 constexpr float kPanDistance = 48;
+// Doppler: the speed of sound in Unreal units (about 52.5 to a metre) and the
+// game's DopplerFactor; listener jumps faster than this many units per
+// second are camera cuts, not motion.
+constexpr float kSpeedOfSound = 343.3f * 52.5f;
+constexpr float kDopplerFactor = 1;
+constexpr float kMaxListenerSpeed = 3000;
 // Looping ambient sounds start and stop with a short fade.
 constexpr float kAmbientFade = 0.1f;
 
@@ -102,6 +108,22 @@ bool SoundSystem::occluded(const Voice& v) const {
     return world_->model && unreal::bsp_line_trace(*world_->model, s, e).has_value();
 }
 
+// The pitch factor for a moving sound and listener (OpenAL's formula).
+float SoundSystem::doppler(const Voice& v) const {
+    if (!listener_.valid || v.distance < 1) return 1;
+    std::array<float, 3> dir{};
+    for (std::size_t i = 0; i < 3; ++i) dir[i] = (v.location[i] - listener_.location[i]) / v.distance;
+    float vl = 0, vs = 0;  // towards the source / away from the listener
+    for (std::size_t i = 0; i < 3; ++i) {
+        vl += listener_velocity_[i] * dir[i];
+        vs += v.velocity[i] * dir[i];
+    }
+    const float c = kSpeedOfSound / kDopplerFactor;
+    vl = std::clamp(vl, -c * 0.5f, c * 0.5f);
+    vs = std::clamp(vs, -c * 0.5f, c * 0.5f);
+    return std::clamp((c + vl) / (c + vs), 0.5f, 2.0f);
+}
+
 media::Mixer::Gains SoundSystem::gains_for(Voice& v) {
     float gain = v.volume, pan = 0;
     if (listener_.valid) {
@@ -121,7 +143,7 @@ media::Mixer::Gains SoundSystem::gains_for(Voice& v) {
     media::Mixer::Gains g;
     g.left = gain * std::min(1.0f, std::cos(angle) * 1.41421356f);
     g.right = gain * std::min(1.0f, std::sin(angle) * 1.41421356f);
-    g.pitch = v.pitch;
+    g.pitch = v.pitch * (v.spatial && !v.stereo ? doppler(v) : 1.0f);
     return g;
 }
 
@@ -189,6 +211,19 @@ void SoundSystem::update(World* world, const Listener& listener, float dt,
     world_ = world;
     listener_ = listener;
     time_ += dt;
+    // The listener's velocity, from how far the camera moved.
+    listener_velocity_ = {};
+    if (listener.valid && have_last_listener_ && dt > 0) {
+        std::array<float, 3> vel{};
+        float speed2 = 0;
+        for (std::size_t i = 0; i < 3; ++i) {
+            vel[i] = (listener.location[i] - last_listener_[i]) / dt;
+            speed2 += vel[i] * vel[i];
+        }
+        if (speed2 < kMaxListenerSpeed * kMaxListenerSpeed) listener_velocity_ = vel;
+    }
+    have_last_listener_ = listener.valid;
+    last_listener_ = listener.location;
     read_settings();
     for (auto& [id, gain] : music_) {
         (void)gain;
@@ -271,7 +306,8 @@ void SoundSystem::update(World* world, const Listener& listener, float dt,
             it = voices_.erase(it);
             continue;
         }
-        actor_location(v.actor, v.location);
+        if (actor_location(v.actor, v.location)) vec3(rt_.prop(v.actor, "Velocity"), v.velocity);
+        else v.velocity = {};
         if (time_ >= v.next_occlusion_check) {
             v.occlusion_target = occluded(v) ? kOccludedRadius : 1.0f;
             v.next_occlusion_check = time_ + kOcclusionInterval;
@@ -290,6 +326,7 @@ void SoundSystem::clear_level() {
     slots_.clear();
     ambients_.clear();
     world_ = nullptr;
+    have_last_listener_ = false;
 }
 
 int SoundSystem::play_music(media::Mixer::Clip clip, float fade_in, bool loop) {

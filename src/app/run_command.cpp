@@ -247,7 +247,17 @@ public:
 
     // Queues the level as the player sees it; returns its view-projection.
     render::Mat4 queue(vm::GameEngine& engine, int width, int height) {
+        if (engine.level_serial() != serial_ && engine.map_path() == loaded_) {
+            // The same map again (a saved game of it): new objects, same geometry.
+            serial_ = engine.level_serial();
+            models_.clear();
+            actors_.clear();
+            materials_.clear();
+            movers_.clear();
+            movers_found_ = false;
+        }
         if (engine.map_path() != loaded_) {
+            serial_ = engine.level_serial();
             loaded_ = engine.map_path();
             models_.clear();  // the old level's objects are gone
             actors_.clear();
@@ -463,6 +473,7 @@ private:
 
     render::Renderer& r_;
     fs::path loaded_;
+    int serial_ = 0;
     std::optional<scene::Scene> scene_;
     UploadedScene uploaded_;
 };

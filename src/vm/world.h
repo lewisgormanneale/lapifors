@@ -48,12 +48,25 @@ struct World {
     std::optional<unreal::BspHit> trace_level(const unreal::Vec3& start, const unreal::Vec3& end) const;
     // Whether two actors' collision cylinders overlap (as of the last tick).
     bool touching(Object* a, Object* b) const { return touching_.count(a < b ? std::make_pair(a, b) : std::make_pair(b, a)) > 0; }
+    // The material a trace hit (a static mesh section's or BSP surface's), if known.
+    Object* hit_material(const unreal::BspHit& hit);
     bool begun_play = false;       // spawning runs begin-play events only after this
 
 
     // Loads a map's actors from its package and starts play (BeginPlay events).
     // `options` is the URL's options ("?Name=Harry?GameState=..."), for InitGame.
     bool load_map(const std::filesystem::path& map, std::string& error, const std::string& options = "");
+    // Saved games (save_game.cpp): the whole level as it is now (its actors and
+    // every object they refer to, their states and state code, animations),
+    // written to a file. Objects that belong to the engine rather than the
+    // level (the viewport, console, menus) are written as names from
+    // `engine_objects` and found again by those names when loading.
+    bool save_game(const std::filesystem::path& file, const std::map<Object*, std::string>& engine_objects, std::string& error);
+    // Restores a saved level into this (new, empty) World: the map is read
+    // afresh from `maps_dir` and its objects take the saved values; then
+    // every actor gets PostLoadGame(true).
+    bool load_game(const std::filesystem::path& file, const std::filesystem::path& maps_dir,
+                   const std::map<std::string, Object*>& engine_objects, std::string& error);
     // Advances time: timers, Tick events and state code.
     void tick(float dt);
 
@@ -136,6 +149,8 @@ private:
     std::map<Object*, std::map<std::string, std::pair<float, float>>> sequences_;
     const std::map<std::string, std::pair<float, float>>& sequences(Object* mesh);
     std::map<Object*, std::map<std::string, std::pair<float, float>>> anim_sets_;
+    const unreal::Package* level_pkg_ = nullptr;
+    std::vector<Object*> collision_materials_;  // static mesh materials by triangle tag - 1
     void tick_anims(float dt);
     std::set<Object*> notifies_asked_;
     void ask_anim_notifys(Object* actor);

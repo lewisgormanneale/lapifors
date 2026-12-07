@@ -731,6 +731,7 @@ struct Runtime::Impl {
 Runtime::Runtime(std::filesystem::path system)
     : impl_(std::make_unique<Impl>(*this)), packages_(system.parent_path()) {
     impl_->system_dir = system;
+    save_dir = system.parent_path() / "Save";
     // The game's own settings, then the player's: the original game copies these
     // to its own ini files on first run.
     std::error_code ec;
@@ -877,6 +878,12 @@ Object* Runtime::new_object(Class* cls, Object* outer, NameId name) {
     }
     if (cls) impl_->instance_subobjects(o, !(impl_->actor_class && cls->is_a(impl_->actor_class)));
     return o;
+}
+
+Object* Runtime::new_bare_object(Class* cls, Object* outer, NameId name) { return impl_->new_object(cls, outer, name); }
+
+void Runtime::forget_package_objects(const unreal::Package& pkg) {
+    std::erase_if(impl_->objects, [&](const auto& e) { return e.first.pkg == &pkg && !e.second->as_class; });
 }
 
 Struct* Runtime::field(const unreal::Package& pkg, unreal::ObjectRef ref) { return impl_->field(pkg, ref); }
