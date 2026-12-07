@@ -116,6 +116,23 @@ std::vector<std::string> IniFile::get_all(std::string_view section, std::string_
 
 bool IniFile::has_section(std::string_view section) const { return sections_.count(to_lower(section)) != 0; }
 
+void IniFile::apply(const IniFile& other) {
+    for (const auto& [section, entries] : other.sections_)
+        for (const Entry& e : entries)
+            if (e.index <= 0) set(section, e.key, e.value);
+}
+
+std::string IniFile::text() const {
+    std::string out;
+    for (const auto& [section, entries] : sections_) {
+        out += "[" + section + "]\n";
+        for (const Entry& e : entries)
+            out += e.key + (e.index >= 0 ? "[" + std::to_string(e.index) + "]" : std::string()) + "=" + e.value + "\n";
+        out += "\n";
+    }
+    return out;
+}
+
 void IniFile::set(std::string_view section, std::string_view key, std::string value) {
     auto& entries = sections_[to_lower(section)];
     for (Entry& e : entries) {

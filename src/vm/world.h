@@ -172,7 +172,8 @@ private:
     bool controlled_by_player(Object* pawn);
     bool collides_as_cylinder(Object* o);
     std::set<std::pair<Object*, Object*>> touching_;
-    std::map<Object*, unreal::Vec3> last_location_;  // for touch tests: who moved
+    std::map<Object*, unreal::Vec3> last_location_;
+    bool touching_primed_ = false;  // update_touching has run once in this level  // for touch tests: who moved
     std::set<std::pair<Object*, Object*>> bumped_;  // pairs in blocking contact
     // Movers (see mover.cpp): their collision in their own space, the ones in
     // the level, pawns walking into one this tick and last tick, and the

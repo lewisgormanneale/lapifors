@@ -119,6 +119,7 @@ std::optional<RgbaImage> load_texture(PackageSet& set, ObjectHandle texture, std
     img.height = tex->mips[level].height;
     img.rgba = std::move(*rgba);
     img.masked = tex->masked;
+    img.alpha = tex->alpha;
     return img;
 }
 

@@ -1,6 +1,7 @@
 #include "vm/game_engine.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -621,6 +622,7 @@ void GameEngine::key_event(int key, int action, float delta) {
         }
     }
     if (gui_.key_event(key, action, delta)) return;
+    const bool menu_was_open = gui_.active();
     if (std::getenv("LAPIFORS_INPUT_LOG")) std::fprintf(stderr, "input: key %d action %d past menus\n", key, action);
     if (!master_ || !viewport_) return;
     if (Function* fn = rt_.find_function(master_, intern("Process_KeyEvent"))) {
@@ -634,6 +636,9 @@ void GameEngine::key_event(int key, int action, float delta) {
     }
     if (action == 4) bound_axis(key, delta);
     else bound_key(key, action);
+    // A key that opened a menu (Escape, Tab for the map) reaches that menu
+    // too, as in the original engine; its pages expect to see it.
+    if (!menu_was_open && gui_.active()) gui_.key_event(key, action, delta, true);
 }
 
 // ---- Key bindings ----
@@ -645,14 +650,19 @@ void GameEngine::key_event(int key, int action, float delta) {
 // "OnRelease C" runs C when the key comes up, and anything else is a console
 // command run when the key goes down.
 
-std::string GameEngine::key_binding(int key) {
+std::string GameEngine::key_name(int key) {
     static const Enum* keys = nullptr;
     if (!keys)
         if (Object* e = rt_.load_object("Engine.EInputKey", nullptr)) keys = rt_.enum_for(e);
     if (!keys || key < 0 || static_cast<std::size_t>(key) >= keys->values.size()) return "";
     std::string name = name_text(keys->values[static_cast<std::size_t>(key)]);
     if (name.size() > 3 && iequals(std::string_view(name).substr(0, 3), "IK_")) name = name.substr(3);
-    return rt_.config("User").get("Engine.Input", name).value_or("");
+    return name;
+}
+
+std::string GameEngine::key_binding(int key) {
+    const std::string name = key_name(key);
+    return name.empty() ? "" : rt_.config("User").get("Engine.Input", name).value_or("");
 }
 
 // An alias's own name inside its command list is a command, not the alias
@@ -872,9 +882,17 @@ std::string GameEngine::exec(std::string_view command) {
                 return rt_.describe(cls->defaults->props[static_cast<std::size_t>(p->slot)]);
         return "";
     }
+    // The controls page: key names by number, what a key is bound to, and
+    // "set Input KEY COMMANDS" to bind it.
+    if (iequals(verb, "keyname")) return key_name(std::atoi(rest.c_str()));
+    if (iequals(verb, "keybinding")) return rt_.config("User").get("Engine.Input", trim(rest)).value_or("");
     if (iequals(verb, "set")) {
         auto [where, assignment] = split_word(rest);
         auto [key, value] = split_word(assignment);
+        if (iequals(where, "input")) {
+            rt_.set_setting("User", "Engine.Input", key, value);
+            return "";
+        }
         if (where.size() > 4 && iequals(where.substr(0, 4), "ini:")) {
             // As "get ini:" reads it (the options menu sets the sound volumes
             // this way); kept in memory for this run.
@@ -883,16 +901,50 @@ std::string GameEngine::exec(std::string_view command) {
             std::string section = ref;
             if (dot != std::string::npos)
                 if (auto cls = rt_.config().get(ref.substr(0, dot), ref.substr(dot + 1))) section = *cls;
-            rt_.config().set(section, key, value);
+            rt_.set_setting("System", section, key, value);
             return "";
         }
         Class* cls = rt_.find_class(where);
+        if (!cls) cls = rt_.find_class(std::string("Engine.") + where);
         if (cls && cls->defaults)
-            if (Property* p = cls->find_property(intern(key)))
+            if (Property* p = cls->find_property(intern(key))) {
                 rt_.import_text(*p, value, cls->defaults->props[static_cast<std::size_t>(p->slot)]);
+                // A config variable is saved, as the original engine did
+                // ("set PlayerInput MouseSensitivity 3" from the options).
+                if (p->flags & kConfig) {
+                    rt_.set_setting(iequals(name_text(cls->config_name), "User") ? "User" : "System",
+                                    name_text(cls->package_name) + "." + name_text(cls->name), key, value);
+                }
+            }
         return "";
     }
     if (iequals(verb, "isfullscreen")) return fullscreen ? "1" : "0";
+    // Every screen size the options menu offers can be shown: the game is
+    // drawn at that size and scaled to the window.
+    if (iequals(verb, "supportedresolution")) return "1";
+    if (iequals(verb, "setres")) {
+        int w = 0, h = 0, depth = 32;
+        char mode = 0;
+        const int n = std::sscanf(rest.c_str(), "%dx%dx%d%c", &w, &h, &depth, &mode);
+        if (n < 2 || w < 320 || h < 240 || w > 8192 || h > 8192) return "0";
+        const bool full = n >= 4 ? (mode == 'f' || mode == 'F') : fullscreen;
+        fullscreen = full;
+        const char* prefix = full ? "Fullscreen" : "Windowed";
+        rt_.set_setting("System", "WinDrv.WindowsClient", std::string(prefix) + "ViewportX", std::to_string(w));
+        rt_.set_setting("System", "WinDrv.WindowsClient", std::string(prefix) + "ViewportY", std::to_string(h));
+        rt_.set_setting("System", "WinDrv.WindowsClient", "StartupFullscreen", full ? "True" : "False");
+        if (on_set_resolution) on_set_resolution(w, h, full);
+        return "1";
+    }
+    // Picture settings from the options menu: kept, so that the menu shows
+    // them again ("get ini:Engine.Engine.ViewportManager Gamma").
+    if (iequals(verb, "gamma") || iequals(verb, "brightness") || iequals(verb, "contrast")) {
+        std::string key = to_lower(verb);
+        key[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(key[0])));
+        const std::string section = rt_.config().get("Engine.Engine", "ViewportManager").value_or("WinDrv.WindowsClient");
+        rt_.set_setting("System", section, key, trim(rest));
+        return "";
+    }
     // Saved games: "SaveGame N" saves to slot N after this tick; "CopySavedGame
     // A B" copies slot A's save to slot B; "LoadGame N" loads one.
     if (iequals(verb, "savegame")) {

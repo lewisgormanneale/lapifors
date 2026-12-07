@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <set>
 #include <stdexcept>
 
+#include "platform/paths.h"
 #include "platform/text.h"
 #include "unreal/archive.h"
 #include "unreal/properties.h"
@@ -126,6 +128,7 @@ struct Runtime::Impl {
     std::map<std::pair<Class*, NameId>, Property*> prop_cache;
     Value scratch;
     unreal::IniFile system_ini, user_ini;
+    unreal::IniFile system_settings, user_settings;  // what the player changed
     std::map<std::string, std::optional<unreal::IniFile>> localization;  // lower-case package name
 
     explicit Impl(Runtime& r) : rt(r) {}
@@ -388,6 +391,7 @@ struct Runtime::Impl {
             cls->functions[f->name] = f;
     }
 
+    std::vector<std::pair<State*, ObjectHandle>> pending_state_supers;
     void link_state(const Package& pkg, ObjectRef ref, const unreal::ScriptState& data, Class* cls) {
         ObjectHandle h{&pkg, ref};
         if (fields.count(h)) return;
@@ -401,7 +405,13 @@ struct Runtime::Impl {
         s->ignore_mask = data.ignore_mask;
         s->state_flags = data.state_flags;
         s->label_table_offset = data.label_table_offset;
-        if (data.super) s->super = field(pkg, data.super);
+        if (data.super) {
+            s->super = field(pkg, data.super);
+            // A state that extends another state of the same class, linked
+            // later (StateFirstPuzzle extends StatePuzzle): found when the
+            // class is done.
+            if (!s->super) pending_state_supers.push_back({s, ObjectHandle{&pkg, data.super}});
+        }
         link_children(pkg, data.children, *s, cls, s);
         set_code(*s, pkg, data.code);
         cls->states[s->name] = s;
@@ -437,6 +447,14 @@ struct Runtime::Impl {
         linking.insert(c);
         link_children(pkg, data->children, *c, c, nullptr);
         linking.erase(c);
+        for (auto it = pending_state_supers.begin(); it != pending_state_supers.end();) {
+            if (it->first->owner != c) {
+                ++it;
+                continue;
+            }
+            it->first->super = field(*it->second.pkg, it->second.ref);
+            it = pending_state_supers.erase(it);
+        }
         set_code(*c, pkg, data->code);
         if (data->within) c->within = as_class(field(pkg, data->within));
         // Defaults: the super class's, then this class's own.
@@ -743,7 +761,35 @@ Runtime::Runtime(std::filesystem::path system)
             if (auto ini = unreal::IniFile::load(e.path())) impl_->user_ini = std::move(*ini);
         }
     }
+    // Then what the player changed on earlier runs.
+    for (const char* which : {"System", "User"}) {
+        const bool user = std::string_view(which) == "User";
+        if (auto ini = unreal::IniFile::load(system.parent_path() / (std::string("Lapifors") + which + ".ini"))) {
+            (user ? impl_->user_ini : impl_->system_ini).apply(*ini);
+            (user ? impl_->user_settings : impl_->system_settings) = std::move(*ini);
+        }
+    }
 }
+
+std::optional<std::string> Runtime::player_setting(std::string_view which, std::string_view section,
+                                                    std::string_view key) const {
+    return (iequals(which, "User") ? impl_->user_settings : impl_->system_settings).get(section, key);
+}
+
+void Runtime::set_setting(std::string_view which, std::string_view section, std::string_view key, std::string value) {
+    const bool user = iequals(which, "User");
+    (user ? impl_->user_ini : impl_->system_ini).set(section, key, value);
+    unreal::IniFile& settings = user ? impl_->user_settings : impl_->system_settings;
+    settings.set(section, key, std::move(value));
+    // Never written into the source tree (game data placed there for testing).
+    const std::filesystem::path file = impl_->system_dir.parent_path() / (std::string("Lapifors") + (user ? "User" : "System") + ".ini");
+    if (is_inside_lapifors_repo(file)) return;
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    if (out) out << "; Settings changed in Lapifors (the options menu); read over the game's own ini files.\n" << settings.text();
+    else if (log) log("cannot save settings to " + path_to_utf8(file));
+}
+
+const std::filesystem::path& Runtime::system_dir() const { return impl_->system_dir; }
 
 unreal::IniFile& Runtime::config(std::string_view which) {
     return iequals(which, "User") ? impl_->user_ini : impl_->system_ini;

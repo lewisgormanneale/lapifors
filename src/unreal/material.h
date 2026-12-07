@@ -32,6 +32,7 @@ struct RgbaImage {
     int height = 0;
     std::vector<std::uint8_t> rgba;
     bool masked = false;
+    bool alpha = false;  // the texture is blended by its alpha (bAlphaTexture)
 };
 
 // Decodes a texture's largest available mip, finding its palette in another
