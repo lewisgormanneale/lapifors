@@ -1072,11 +1072,26 @@ void register_engine_natives(Runtime& rt) {
         const World::Anim* an = W(rt).anim(self, channel);
         r = Value::boolean(an && an->playing);
     });
+    // HasAnim(Sequence): whether the actor's mesh (or an animation set linked
+    // to it) has the sequence. None is never an animation: KWPawn's
+    // ChangeAnimation picks RunAnims[0] over the default MovementAnims only
+    // when HasAnim says so, and Harry's RunAnims are None. An actor with no
+    // readable animation set is taken to have any named sequence.
     A(HasAnim) {
         USE;
         if (!rt.world) return;
-        // An actor with no readable animation set is taken to have it.
-        r = Value::boolean(true);
+        const NameId seq = static_cast<NameId>(a[0]->i);
+        if (!seq) {
+            r = Value::boolean(false);
+            return;
+        }
+        World& w = W(rt);
+        if (w.find_sequence(self, seq)) {
+            r = Value::boolean(true);
+            return;
+        }
+        Object* mesh = w.prop(self, "Mesh").o;
+        r = Value::boolean(!w.mesh_has_sequences(mesh));
     });
     A(StopAnimating) {
         USE;
