@@ -391,6 +391,7 @@ struct Runtime::Impl {
             cls->functions[f->name] = f;
     }
 
+    std::vector<std::pair<State*, ObjectHandle>> pending_state_supers;
     void link_state(const Package& pkg, ObjectRef ref, const unreal::ScriptState& data, Class* cls) {
         ObjectHandle h{&pkg, ref};
         if (fields.count(h)) return;
@@ -404,7 +405,13 @@ struct Runtime::Impl {
         s->ignore_mask = data.ignore_mask;
         s->state_flags = data.state_flags;
         s->label_table_offset = data.label_table_offset;
-        if (data.super) s->super = field(pkg, data.super);
+        if (data.super) {
+            s->super = field(pkg, data.super);
+            // A state that extends another state of the same class, linked
+            // later (StateFirstPuzzle extends StatePuzzle): found when the
+            // class is done.
+            if (!s->super) pending_state_supers.push_back({s, ObjectHandle{&pkg, data.super}});
+        }
         link_children(pkg, data.children, *s, cls, s);
         set_code(*s, pkg, data.code);
         cls->states[s->name] = s;
@@ -440,6 +447,14 @@ struct Runtime::Impl {
         linking.insert(c);
         link_children(pkg, data->children, *c, c, nullptr);
         linking.erase(c);
+        for (auto it = pending_state_supers.begin(); it != pending_state_supers.end();) {
+            if (it->first->owner != c) {
+                ++it;
+                continue;
+            }
+            it->first->super = field(*it->second.pkg, it->second.ref);
+            it = pending_state_supers.erase(it);
+        }
         set_code(*c, pkg, data->code);
         if (data->within) c->within = as_class(field(pkg, data->within));
         // Defaults: the super class's, then this class's own.
