@@ -51,6 +51,8 @@ public:
     bool start(const std::filesystem::path& map, std::string& error, const std::string& options = "",
                const TravelInfo* travel = nullptr);
     void tick(float dt);
+    // Nothing of the level shows: a full-screen movie plays or the screen is faded to black.
+    bool world_hidden();
     // Draws the frame's 2D layer (HUD, console, menus) into `out`.
     void draw(int width, int height, DrawList& out);
 
@@ -195,7 +197,9 @@ private:
     };
     void play_movie_sound(PlayingMovie& m);
     PlayingMovie* playing(Object* movie_object);
+    void end_movie(Object* movie_object);  // stopped or done: MovieEnded
     void draw_movie(Object* hud, DrawList& out);
+    void draw_screen_flash(DrawList& out);
     std::filesystem::path find_movie(const std::string& name) const;
     std::vector<std::unique_ptr<PlayingMovie>> movies_;
     bool quit_ = false;

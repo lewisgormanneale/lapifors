@@ -92,7 +92,16 @@ public:
             }
             case 0x01: {  // InstanceVariable
                 Property* p = prop(f, e);
-                if (!ctx || static_cast<std::size_t>(p->slot) >= ctx->props.size()) return &(dummy_ = Value());
+                if (!ctx || static_cast<std::size_t>(p->slot) >= ctx->props.size()) {
+                    // Class objects carry no property slots, but scripts still read
+                    // Core.Object's Name and Outer on them (PickupClass.Name, say).
+                    if (ctx && ctx->as_class) {
+                        static const NameId kName = intern("Name"), kOuter = intern("Outer");
+                        if (p->name == kName) return &(dummy_ = Value::name(ctx->name));
+                        if (p->name == kOuter) return &(dummy_ = Value::object(ctx->outer));
+                    }
+                    return &(dummy_ = Value());
+                }
                 return &ctx->props[static_cast<std::size_t>(p->slot)];
             }
             case 0x02: {  // DefaultVariable
@@ -107,8 +116,12 @@ public:
                 const std::int32_t index = eval(f, e.args[0], f.self).as_int();
                 const Expr& var = e.args[1];
                 Value* base = ref(f, var, ctx);
+                // The array may sit behind a context (Other.Array[i]) or be a struct's member
+                // (S.Array[i]): its size is the member's.
+                const Expr* member = &var;
+                while ((member->token == 0x19 || member->token == 0x12) && member->args.size() > 1) member = &member->args[1];
                 int dim = 1;
-                if (var.token <= 0x02 || var.token == 0x36) dim = prop(f, var)->array_dim;
+                if (member->token <= 0x02 || member->token == 0x36) dim = prop(f, *member)->array_dim;
                 if (index < 0 || index >= dim) {
                     warn(f, "array index " + std::to_string(index) + " out of bounds");
                     return base;
