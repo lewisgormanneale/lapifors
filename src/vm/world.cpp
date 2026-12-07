@@ -186,6 +186,7 @@ bool World::destroy(Object* a) {
     forget_navigation(a);
     anim_notifies.erase(a);
     std::erase_if(channel_anims, [a](const auto& e) { return e.first.first == a; });
+    std::erase_if(channel_blends, [a](const auto& e) { return e.first.first == a; });
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
     actors.erase(std::remove(actors.begin(), actors.end(), a), actors.end());
@@ -387,6 +388,16 @@ void World::tick_anims(float dt) {
     };
     for (auto& [actor, a] : anims) advance(actor, 0, a);
     for (auto& [key, a] : channel_anims) advance(key.first, key.second, a);
+    for (auto& [key, b] : channel_blends) {
+        if (b.rate == 0) continue;
+        const float step = b.rate * dt;
+        if (std::fabs(b.target - b.alpha) <= std::fabs(step)) {
+            b.alpha = b.target;
+            b.rate = 0;
+        } else {
+            b.alpha += step;
+        }
+    }
     // After the loops: handlers can start animations or add notifies.
     for (const auto& [actor, e] : fired) fire_anim_notify(actor, e);
     // AnimEnd names the channel that finished. A pawn's goes to its
@@ -1099,8 +1110,31 @@ void register_engine_natives(Runtime& rt) {
         W(rt).anims.erase(self);
         std::erase_if(W(rt).channel_anims, [self](const auto& e) { return e.first.first == self; });
     });
-    A(AnimBlendParams) { USE; });
-    A(AnimBlendToAlpha) { USE; });
+    // AnimBlendParams(Stage, BlendAlpha, InTime, OutTime, BoneName, bGlobalPose):
+    // how channel Stage blends over the channels below it.
+    A(AnimBlendParams) {
+        USE;
+        if (!rt.world || a[0]->as_int() <= 0) return;
+        World::ChannelBlend& b = W(rt).channel_blends[{self, a[0]->as_int()}];
+        b.alpha = std::clamp((f.omitted & 2) ? 0.0f : a[1]->as_float(), 0.0f, 1.0f);
+        b.bone = (f.omitted & 16) ? 0 : static_cast<NameId>(a[4]->i);
+        b.rate = 0;
+        b.target = b.alpha;
+    });
+    // AnimBlendToAlpha(Stage, TargetAlpha, TimeInterval): fades a channel's weight.
+    A(AnimBlendToAlpha) {
+        USE;
+        if (!rt.world || a[0]->as_int() <= 0) return;
+        World::ChannelBlend& b = W(rt).channel_blends[{self, a[0]->as_int()}];
+        b.target = std::clamp(a[1]->as_float(), 0.0f, 1.0f);
+        const float time = a[2]->as_float();
+        if (time <= 0) {
+            b.alpha = b.target;
+            b.rate = 0;
+        } else {
+            b.rate = (b.target - b.alpha) / time;
+        }
+    });
     A(GetAnimParams) {
         USE;
         *a[1] = Value::name(0);

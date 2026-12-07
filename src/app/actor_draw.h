@@ -7,12 +7,35 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <string>
+#include <vector>
 
 #include "render/types.h"
 #include "scene/actor_mesh.h"
+#include "vm/names.h"
 #include "vm/runtime.h"
+#include "vm/world.h"
 
 namespace lapifors {
+
+// The animation channels playing on an actor, for posing: channel 0, then
+// each higher channel with a weight above zero, in channel order. Empty when
+// nothing plays on channel 0 or above.
+inline std::vector<scene::AnimLayer> actor_anim_layers(vm::World& world, vm::Object* a) {
+    std::vector<scene::AnimLayer> layers;
+    auto base = world.anims.find(a);
+    const bool have_base = base != world.anims.end() && base->second.sequence;
+    layers.push_back(have_base ? scene::AnimLayer{vm::name_text(base->second.sequence), base->second.frame, 1, ""} : scene::AnimLayer{});
+    for (auto it = world.channel_anims.lower_bound({a, 1}); it != world.channel_anims.end() && it->first.first == a; ++it) {
+        if (!it->second.sequence) continue;
+        auto b = world.channel_blends.find(it->first);
+        if (b == world.channel_blends.end() || b->second.alpha <= 0) continue;
+        layers.push_back({vm::name_text(it->second.sequence), it->second.frame, b->second.alpha,
+                          b->second.bone ? vm::name_text(b->second.bone) : std::string()});
+    }
+    if (!have_base && layers.size() == 1) layers.clear();
+    return layers;
+}
 
 // Mesh space to world space: the actor's location, rotation and draw scale,
 // after the mesh's own transform.

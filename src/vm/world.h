@@ -83,6 +83,15 @@ struct World {
     };
     std::map<Object*, Anim> anims;  // channel 0
     std::map<std::pair<Object*, int>, Anim> channel_anims;  // the other channels
+    // How a channel above 0 blends over the ones below (AnimBlendParams): its
+    // weight, the bone whose subtree it moves (None: the whole skeleton), and
+    // a fade toward a target weight (AnimBlendToAlpha).
+    struct ChannelBlend {
+        float alpha = 0;
+        NameId bone = 0;
+        float target = 0, rate = 0;  // weight per second while fading
+    };
+    std::map<std::pair<Object*, int>, ChannelBlend> channel_blends;
     // Starts `sequence` on an actor (play_rate 1 is the sequence's own speed);
     // false when the actor's mesh has no such sequence.
     bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel = 0);

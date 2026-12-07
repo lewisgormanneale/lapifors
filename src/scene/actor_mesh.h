@@ -63,6 +63,21 @@ bool pose_actor_model(const ActorModel& model, std::string_view sequence, float 
 bool pose_actor_model(const ActorModel& model, std::string_view sequence, float frame,
                       std::vector<std::vector<render::Vertex>>& parts, std::vector<unreal::BoneTransform>& bones);
 
+// One animation channel for layered posing: channel 0 first (its alpha and
+// bone are ignored), then each higher channel blended over the result for
+// the bones under `bone` (all bones when empty) by `alpha`, as UE2's
+// AnimBlendParams channels are.
+struct AnimLayer {
+    std::string sequence;
+    float frame = 0;  // 0..1 through the sequence
+    float alpha = 1;
+    std::string bone;
+};
+// Poses with the layers (a base layer whose sequence is missing leaves the
+// reference pose); false when no layer could be posed.
+bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& layers,
+                       std::vector<std::vector<render::Vertex>>& parts, std::vector<unreal::BoneTransform>& bones);
+
 // A bone's index by name (case ignored), or -1.
 int find_bone(const ActorModel& model, std::string_view name);
 // A bone transform as a matrix (bone space to mesh space).
