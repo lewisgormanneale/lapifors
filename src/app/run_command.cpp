@@ -20,6 +20,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "app/particle_draw.h"
 #include "app/scene_gpu.h"
 #include "media/movie.h"
 #include "platform/paths.h"
@@ -261,6 +262,11 @@ public:
             movie_players_.clear();
             movers_.clear();
             movers_found_ = false;
+            for (const auto& [o, pm] : particle_meshes_)
+                if (pm.capacity > 0) spare_particle_meshes_.emplace(pm.capacity, pm.mesh);
+            particle_meshes_.clear();
+            particle_textures_.clear();
+            particle_mesh_parts_.clear();
         }
         if (engine.map_path() != loaded_) {
             serial_ = engine.level_serial();
@@ -271,6 +277,11 @@ public:
             movie_players_.clear();
             movers_.clear();
             movers_found_ = false;
+            for (const auto& [o, pm] : particle_meshes_)
+                if (pm.capacity > 0) spare_particle_meshes_.emplace(pm.capacity, pm.mesh);
+            particle_meshes_.clear();
+            particle_textures_.clear();
+            particle_mesh_parts_.clear();
             std::string error;
             scene_ = scene::build_level_scene(loaded_, error);
             if (scene_) uploaded_ = upload_scene(r_, *scene_);
@@ -287,6 +298,7 @@ public:
         const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
         // Unreal's field of view is horizontal.
         const float fov_y = 2.0f * std::atan(std::tan(v.fov * 3.14159265f / 360.0f) / aspect);
+        queue_particles(engine.world(), v.location, v.rotation[1], v.rotation[0]);
         const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);
         queue_sky(r_, *scene_, uploaded_, projection, v.location, v.rotation[1], v.rotation[0]);
         return render::multiply(projection, render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
@@ -317,6 +329,93 @@ public:
     }
 
 private:
+    // Each emitter's particles as camera-facing quads, in a mesh of its own
+    // refilled every frame.
+    void queue_particles(vm::World& world, const std::array<float, 3>& eye, float yaw, float pitch) {
+        if (!world.particles) return;
+        std::array<float, 3> right{}, up{};
+        vm::camera_axes(yaw, pitch, right, up);
+        for (const auto& d : world.particles->draws()) {
+            if (d.particles.empty() || d.capacity <= 0) continue;
+            if (d.static_mesh) {
+                for (const auto& part : particle_mesh_parts(world, d.static_mesh))
+                    for (const auto& p : d.particles) r_.draw(part.mesh, part.texture, mesh_particle_transform(d, p), part.blend);
+                continue;
+            }
+            auto tex = particle_textures_.find({d.texture, d.blend});
+            if (tex == particle_textures_.end()) {
+                std::string error;
+                const auto m = particle_texture(world.rt.packages(), d, error);
+                const render::TextureId id = m ? r_.add_texture(m->image.rgba, m->image.width, m->image.height) : r_.white_texture();
+                tex = particle_textures_.emplace(std::make_pair(d.texture, d.blend), id).first;
+            }
+            auto& pm = particle_meshes_[d.emitter];
+            if (pm.capacity != d.capacity) {
+                // Meshes of emitters that are gone are used again (spells make new ones all the time).
+                if (pm.capacity > 0) spare_particle_meshes_.emplace(pm.capacity, pm.mesh);
+                pm.capacity = d.capacity;
+                pm.indices.clear();
+                vm::particle_quads(d, eye, right, up, particle_vertices_, pm.indices);
+                if (auto spare = spare_particle_meshes_.find(d.capacity); spare != spare_particle_meshes_.end()) {
+                    pm.mesh = spare->second;
+                    spare_particle_meshes_.erase(spare);
+                    r_.update_mesh(pm.mesh, particle_vertices_);
+                } else {
+                    pm.mesh = r_.add_mesh(particle_vertices_, pm.indices);
+                }
+            } else {
+                vm::particle_quads(d, eye, right, up, particle_vertices_, pm.indices);
+                r_.update_mesh(pm.mesh, particle_vertices_);
+            }
+            pm.seen = frame_;
+            r_.draw(pm.mesh, tex->second, render::Mat4{}, d.blend);
+        }
+        for (auto it = particle_meshes_.begin(); it != particle_meshes_.end();) {
+            if (it->second.seen == frame_) {
+                ++it;
+                continue;
+            }
+            if (it->second.capacity > 0) spare_particle_meshes_.emplace(it->second.capacity, it->second.mesh);
+            it = particle_meshes_.erase(it);
+        }
+        ++frame_;
+    }
+    // A mesh emitter's static mesh on the GPU, part by part.
+    struct MeshPart {
+        render::MeshId mesh;
+        render::TextureId texture;
+        render::Blend blend;
+    };
+    const std::vector<MeshPart>& particle_mesh_parts(vm::World& world, vm::Object* mesh) {
+        auto it = particle_mesh_parts_.find(mesh);
+        if (it != particle_mesh_parts_.end()) return it->second;
+        std::vector<MeshPart> parts;
+        std::string error;
+        if (auto built = mesh->source ? scene::build_static_mesh_parts(world.rt.packages(), mesh->source, error) : std::nullopt) {
+            for (const auto& part : *built) {
+                const GpuMaterial& mat = material(world.rt.packages(), part.material, 0);
+                if (mat.blend == unreal::BlendMode::Modulated) continue;
+                parts.push_back({r_.add_mesh(part.vertices, part.indices), mat.texture, scene::render_blend(mat.blend)});
+            }
+        } else {
+            std::fprintf(stderr, "lapifors run: particle mesh %s: %s\n", world.rt.describe(vm::Value::object(mesh)).c_str(), error.c_str());
+        }
+        return particle_mesh_parts_.emplace(mesh, std::move(parts)).first->second;
+    }
+    std::map<vm::Object*, std::vector<MeshPart>> particle_mesh_parts_;
+
+    struct ParticleMesh {
+        render::MeshId mesh = 0;
+        int capacity = -1;
+        std::uint64_t seen = 0;
+        std::vector<std::uint32_t> indices;
+    };
+    std::multimap<int, render::MeshId> spare_particle_meshes_;  // by capacity
+    std::uint64_t frame_ = 0;
+    std::map<vm::Object*, ParticleMesh> particle_meshes_;
+    std::map<std::pair<vm::Object*, render::Blend>, render::TextureId> particle_textures_;
+    std::vector<render::Vertex> particle_vertices_;
+
     // A cylinder of radius 1 from z -1 to 1, drawn from both sides, with
     // shading baked into its colour and (for characters) a nose along +X.
     render::MeshId cylinder_mesh(std::array<std::uint8_t, 4> c, bool nose) {

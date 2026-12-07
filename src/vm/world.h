@@ -19,6 +19,8 @@
 
 namespace lapifors::vm {
 
+class ParticleSystem;
+
 struct World {
     explicit World(Runtime& r);
 
@@ -146,6 +148,9 @@ struct World {
     std::map<Object*, std::vector<AnimNotifyEntry>> anim_notifies;
     void add_anim_notify(Object* actor, const AnimNotifyEntry& e) { anim_notifies[actor].push_back(e); }
     void add_notify_object(Object* actor, Object* notify);
+
+    // Particle emitters (particles.cpp).
+    std::shared_ptr<ParticleSystem> particles;
 
     // A property by name (cached per class); a dummy if the class has none.
     Value& prop(Object* o, std::string_view name);
