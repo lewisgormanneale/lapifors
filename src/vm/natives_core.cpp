@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <random>
 
 #include "platform/paths.h"
@@ -47,6 +49,71 @@ void axes(const Value& r, Value& x, Value& y, Value& z) {
     x = vec(cp * cy, cp * sy, sp);
     y = vec(sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp);
     z = vec(-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp);
+}
+
+// A file the scripts name relative to the System folder ("..\\System\\credits.txt"),
+// matching each part of the path without regard to case.
+std::filesystem::path game_file(const std::filesystem::path& system, std::string_view name) {
+    std::filesystem::path at = system;
+    std::string part;
+    const auto step = [&](const std::string& p) {
+        if (p.empty() || p == ".") return;
+        if (p == "..") {
+            at = at.parent_path();
+            return;
+        }
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(at, ec))
+            if (iequals(path_to_utf8(e.path().filename()), p)) {
+                at = e.path();
+                return;
+            }
+        at /= path_from_utf8(p);
+    };
+    for (char c : name) {
+        if (c == '\\' || c == '/') {
+            step(part);
+            part.clear();
+        } else {
+            part += c;
+        }
+    }
+    step(part);
+    return at;
+}
+
+// Text file contents as UTF-8 lines: UTF-16LE with a byte order mark, else
+// UTF-8 or Latin-1.
+std::vector<std::string> text_lines(const std::string& bytes) {
+    std::string text;
+    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF && static_cast<unsigned char>(bytes[1]) == 0xFE) {
+        for (std::size_t i = 2; i + 1 < bytes.size(); i += 2) {
+            const unsigned cp = static_cast<unsigned char>(bytes[i]) | (static_cast<unsigned char>(bytes[i + 1]) << 8);
+            if (cp < 0x80) {
+                text += static_cast<char>(cp);
+            } else if (cp < 0x800) {
+                text += static_cast<char>(0xC0 | (cp >> 6));
+                text += static_cast<char>(0x80 | (cp & 0x3F));
+            } else {
+                text += static_cast<char>(0xE0 | (cp >> 12));
+                text += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                text += static_cast<char>(0x80 | (cp & 0x3F));
+            }
+        }
+    } else {
+        text = bytes.size() >= 3 && bytes.compare(0, 3, "\xEF\xBB\xBF") == 0 ? bytes.substr(3) : bytes;
+    }
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        lines.push_back(std::move(line));
+        start = end + 1;
+    }
+    return lines;
 }
 
 float dot(const Value& a, const Value& b) { return vx(a, 0) * vx(b, 0) + vx(a, 1) * vx(b, 1) + vx(a, 2) * vx(b, 2); }
@@ -332,6 +399,22 @@ void register_core_natives(Runtime& rt) {
     N(Disable) { UNUSED; });
     // Configuration and localization
     N(Localize) { UNUSED; r = Value::string(rt.localize(a[0]->s, a[1]->s, a[2]->s)); });
+    // KW's: a text file's lines into a string array (the credits).
+    N(LoadStringArray) {
+        UNUSED;
+        std::ifstream in(game_file(rt.system_dir(), a[1]->s), std::ios::binary);
+        Value& out = *a[0];
+        out.type = ValueType::Array;
+        out.elems.clear();
+        if (!in) {
+            r = Value::string("cannot open " + a[1]->s);
+            return;
+        }
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        for (auto& line : text_lines(bytes)) out.elems.push_back(Value::string(std::move(line)));
+        r = Value::string("");
+    });
+    N(SaveStringArray) { UNUSED; r = Value::string(""); });
     N(GetLanguage) { UNUSED; r = Value::string(rt.language); });
     N(GetIniEntry) { UNUSED; r = Value::string(rt.localize(a[0]->s, a[1]->s, a[2]->s)); });
     N(NeedSAPFont) { UNUSED; r = Value::boolean(false); });

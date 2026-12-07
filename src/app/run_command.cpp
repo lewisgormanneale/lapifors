@@ -77,7 +77,7 @@ public:
         for (const vm::DrawItem& it : list.items) {
             if (it.w <= 0 || it.h <= 0 || it.style == vm::kStyleNone) continue;
             render::TextureId tex = r_.white_texture();
-            bool masked = false;
+            bool masked = false, alpha = false;
             float tw = 1, th = 1;
             if (it.image) {
                 tex = movie_texture(it);
@@ -86,6 +86,7 @@ public:
                 const Texture& t = texture(it.material);
                 tex = t.id;
                 masked = t.masked;
+                alpha = t.alpha;
                 tw = t.width, th = t.height;
             }
             render::Blend blend = render::Blend::Opaque;
@@ -95,7 +96,8 @@ public:
                 case vm::kStyleModulated: blend = render::Blend::Modulated; break;
                 case vm::kStyleAlpha: case vm::kStyleParticle: case vm::kStyleAlphaZ: blend = render::Blend::Alpha; break;
                 case vm::kStyleAdditive: blend = render::Blend::Additive; break;
-                default: blend = masked ? render::Blend::Masked : render::Blend::Opaque; break;
+                // A texture with bAlphaTexture blends by its alpha even when drawn plainly.
+                default: blend = alpha ? render::Blend::Alpha : masked ? render::Blend::Masked : render::Blend::Opaque; break;
             }
             const float u0 = it.u / tw, v0 = it.v / th, u1 = (it.u + it.ul) / tw, v1 = (it.v + it.vl) / th;
             const float x0 = it.x, y0 = it.y, x1 = it.x + it.w, y1 = it.y + it.h;
@@ -112,6 +114,7 @@ private:
     struct Texture {
         render::TextureId id = 0;
         bool masked = false;
+        bool alpha = false;
         float width = 1, height = 1;  // in the units the scripts use (USize, VSize)
     };
 
@@ -126,6 +129,7 @@ private:
                 if (auto img = unreal::load_texture(rt_.packages(), m->texture, error)) {
                     t.id = r_.add_texture(img->rgba, img->width, img->height);
                     t.masked = img->masked;
+                    t.alpha = img->alpha;
                     t.width = static_cast<float>(img->width), t.height = static_cast<float>(img->height);
                 }
             }
@@ -639,9 +643,15 @@ int run_run(std::span<char*> args) {
             return 1;
         }
     }
+    // Full screen when the player chose it in Lapifors' options (the game's
+    // own default is full screen; a window is Lapifors' default; a --size
+    // asks for a window).
+    const bool start_fullscreen =
+        !width && iequals(rt.player_setting("System", "WinDrv.WindowsClient", "StartupFullscreen").value_or(""), "True");
     if (!width || !height) {
-        width = std::atoi(rt.config().get("WinDrv.WindowsClient", "WindowedViewportX").value_or("640").c_str());
-        height = std::atoi(rt.config().get("WinDrv.WindowsClient", "WindowedViewportY").value_or("480").c_str());
+        const char* prefix = start_fullscreen ? "Fullscreen" : "Windowed";
+        width = std::atoi(rt.config().get("WinDrv.WindowsClient", std::string(prefix) + "ViewportX").value_or("640").c_str());
+        height = std::atoi(rt.config().get("WinDrv.WindowsClient", std::string(prefix) + "ViewportY").value_or("480").c_str());
         if (width < 320 || height < 240) width = 640, height = 480;
     }
 
@@ -659,6 +669,7 @@ int run_run(std::span<char*> args) {
             return kNoGpu;
         }
         window = SDL_CreateWindow("Lapifors", width * 2, height * 2, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        if (window && start_fullscreen) SDL_SetWindowFullscreen(window, true);
         if (window) renderer = render::Renderer::create_for_window(window, error);
         else error = SDL_GetError();
     }
@@ -682,6 +693,19 @@ int run_run(std::span<char*> args) {
         vm::GameEngine engine(rt);
         if (debug_console) engine.enable_debug_console();
         if (skip_cutscenes) engine.allow_any_cutscene_skip();
+        // A new screen size from the options menu: the game lays itself out
+        // at that size; the window keeps its scale (or goes full screen).
+        engine.on_set_resolution = [&](int w, int h, bool full) {
+            if (!window) return;
+            int ww = 0, wh = 0;
+            SDL_GetWindowSize(window, &ww, &wh);
+            const float scale = static_cast<float>(ww) / static_cast<float>(std::max(1, width));
+            width = w;
+            height = h;
+            SDL_SetWindowFullscreen(window, full);
+            if (!full) SDL_SetWindowSize(window, static_cast<int>(static_cast<float>(w) * scale), static_cast<int>(static_cast<float>(h) * scale));
+        };
+        engine.fullscreen = start_fullscreen;
         // After the engine, so that it stops before the mixer goes.
         std::optional<SoundOut> sound;
         if (!headless) sound.emplace(engine.mixer());

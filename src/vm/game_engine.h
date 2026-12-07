@@ -113,6 +113,9 @@ public:
     // mixer either way).
     std::function<void(int handle, const media::AudioClip&, float fade_in, bool loop)> on_music_play;
     std::function<void(int handle, float fade_out)> on_music_stop;
+    // The options menu asks for another screen size ("setres 800x600x32f"):
+    // the size the game lays itself out at, and full screen or a window.
+    std::function<void(int width, int height, bool fullscreen)> on_set_resolution;
 
 private:
     void create_viewport();
@@ -171,6 +174,7 @@ private:
     int input_key(std::string_view name);  // an EInputKey value by name ("MouseX"), -1 if none
     void bound_axis(int key, float delta);
     std::string key_binding(int key);
+    std::string key_name(int key);  // EInputKey name without IK_ ("W", "LeftMouse")
     std::vector<std::string> expand_aliases(std::string_view commands, std::vector<std::string> open = {});
     void bound_key(int key, int action);
     void apply_held_axes();

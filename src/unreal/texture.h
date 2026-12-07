@@ -30,6 +30,7 @@ struct TextureInfo {
     std::int32_t width = 0;
     std::int32_t height = 0;
     bool masked = false;
+    bool alpha = false;  // bAlphaTexture: blended by its alpha channel wherever it is drawn
     ObjectRef palette = 0;
     bool has_average = false;
     std::uint8_t average[4] = {};  // MipZero: the editor's average colour, as RGBA

@@ -25,6 +25,10 @@ public:
     std::vector<std::string> get_all(std::string_view section, std::string_view key) const;
     bool has_section(std::string_view section) const;
     void set(std::string_view section, std::string_view key, std::string value);
+    // Every value of `other` set over this file's (its plain keys).
+    void apply(const IniFile& other);
+    // The file as text, "[section]" then "Key=Value" lines.
+    std::string text() const;
 
 private:
     struct Entry {

@@ -69,3 +69,10 @@ if(LAPIFORS_HAVE_FFMPEG AND NOT WIN32)
     # lapifors_core links FFmpeg's shared libraries; find them as lapifors does.
     set_property(TARGET test_audio_mix APPEND PROPERTY BUILD_RPATH ${LAPIFORS_FFMPEG_LIBRARY_DIR})
 endif()
+
+add_executable(test_ini_settings test_ini_settings.cpp)
+target_link_libraries(test_ini_settings PRIVATE lapifors_core lapifors_warnings)
+add_test(NAME ini_settings COMMAND test_ini_settings)
+if(LAPIFORS_HAVE_FFMPEG AND NOT WIN32)
+    set_property(TARGET test_ini_settings APPEND PROPERTY BUILD_RPATH ${LAPIFORS_FFMPEG_LIBRARY_DIR})
+endif()
