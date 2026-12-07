@@ -174,6 +174,9 @@ int print_scene(const fs::path& path) {
                         weight * 100);
         }
     std::printf("textures:  %zu (%.1f megatexels)\n", s->textures.size(), static_cast<double>(texels) / 1e6);
+    for (const auto& t : s->textures)
+        if (t.pan_u != 0 || t.pan_v != 0)
+            std::printf("           %s pans %.2f, %.2f textures/s\n", t.name.c_str(), t.pan_u, t.pan_v);
     std::printf("draws:     %zu of %zu meshes\n", s->draws.size(), s->meshes.size());
     std::printf("start:     (%.0f, %.0f, %.0f) facing %.0f degrees\n", s->start[0], s->start[1], s->start[2],
                 s->start_yaw * 180.0 / 3.14159265358979);

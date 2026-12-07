@@ -542,6 +542,12 @@ int run_vm(std::span<char*> args) {
                 if (engine.quit_requested()) break;
             }
             for (auto [x, y] : mouse) engine.mouse_move(x, y);
+            {
+                // The game draws every frame and some HUD items size themselves from the
+                // previous frame's canvas scale, so draw once before the frame we keep.
+                vm::DrawList warmup;
+                engine.draw(w, h, warmup);
+            }
             engine.draw(w, h, frame);
             if (!dump.empty())
                 for (vm::Object* a : engine.world().actors)

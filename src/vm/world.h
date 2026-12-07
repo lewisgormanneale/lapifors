@@ -34,6 +34,16 @@ struct World {
     // movers where they are now; `hit_actor` gets the mover hit (nullptr for
     // the level's own geometry).
     std::optional<unreal::BspHit> trace(const unreal::Vec3& start, const unreal::Vec3& end, Object** hit_actor = nullptr) const;
+    // Everything a segment (grown by an extent) meets, nearest first: actors'
+    // collision cylinders, then the level (as the LevelInfo, or the mover it
+    // hit), where tracing stops. `source` is left out.
+    struct ActorHit {
+        Object* actor = nullptr;
+        float time = 1;
+        unreal::Vec3 location{}, normal{};
+    };
+    std::vector<ActorHit> trace_actors(const unreal::Vec3& start, const unreal::Vec3& end, const unreal::Vec3& extent,
+                                       Object* source);
     // The same against the level's own geometry only (BSP, meshes, terrain).
     std::optional<unreal::BspHit> trace_level(const unreal::Vec3& start, const unreal::Vec3& end) const;
     // Whether two actors' collision cylinders overlap (as of the last tick).
@@ -46,6 +56,17 @@ struct World {
     // Loads a map's actors from its package and starts play (BeginPlay events).
     // `options` is the URL's options ("?Name=Harry?GameState=..."), for InitGame.
     bool load_map(const std::filesystem::path& map, std::string& error, const std::string& options = "");
+    // Saved games (save_game.cpp): the whole level as it is now (its actors and
+    // every object they refer to, their states and state code, animations),
+    // written to a file. Objects that belong to the engine rather than the
+    // level (the viewport, console, menus) are written as names from
+    // `engine_objects` and found again by those names when loading.
+    bool save_game(const std::filesystem::path& file, const std::map<Object*, std::string>& engine_objects, std::string& error);
+    // Restores a saved level into this (new, empty) World: the map is read
+    // afresh from `maps_dir` and its objects take the saved values; then
+    // every actor gets PostLoadGame(true).
+    bool load_game(const std::filesystem::path& file, const std::filesystem::path& maps_dir,
+                   const std::map<std::string, Object*>& engine_objects, std::string& error);
     // Advances time: timers, Tick events and state code.
     void tick(float dt);
 
@@ -114,6 +135,9 @@ struct World {
     // Latent FinishInterpolation: the actor's state code waits until its
     // keyframe move ends.
     void wait_for_interpolation(Object* mover);
+    // Actors attached to another's bone (AttachToBone), and placing them.
+    std::map<Object*, Object*> bone_attachments;
+    void place_bone_attachments();
     // A mover's bounds where it is now (for the native GetMoverCollision).
     bool mover_bounds(Object* mover, unreal::Vec3& min, unreal::Vec3& max) const;
 
@@ -137,6 +161,7 @@ private:
     bool controlled_by_player(Object* pawn);
     bool collides_as_cylinder(Object* o);
     std::set<std::pair<Object*, Object*>> touching_;
+    std::map<Object*, unreal::Vec3> last_location_;  // for touch tests: who moved
     std::set<std::pair<Object*, Object*>> bumped_;  // pairs in blocking contact
     // Movers (see mover.cpp): their collision in their own space, the ones in
     // the level, pawns walking into one this tick and last tick, and the
@@ -156,6 +181,11 @@ private:
     void note_mover_contact(Object* pawn, Object* mover) { mover_contacts_now_.insert({pawn, mover}); }
     void set_floor_base(Object* pawn, Object* floor_actor);
     void walk_or_fall(Object* a, float dt);
+    // traces.cpp: the simple physics modes.
+    static constexpr int kPhysRotating = 5, kPhysProjectile = 6, kPhysTrailer = 10;
+    void move_projectile(Object* a, float dt);
+    void rotate_actor(Object* a, float dt);
+    void trail_owner(Object* a);
     // Navigation (navigation.cpp)
     struct Move {
         Object* target = nullptr;  // MoveToward's goal (nullptr: MoveTo a point)

@@ -110,10 +110,12 @@ add_library(lapifors_core STATIC
     src/vm/raster.cpp
     src/vm/natives_core.cpp
     src/vm/navigation.cpp
+    src/vm/save_game.cpp
     src/vm/runtime.cpp
     src/vm/sound_system.cpp
     src/vm/world.cpp
-    src/vm/mover.cpp)
+    src/vm/mover.cpp
+    src/vm/traces.cpp)
 target_include_directories(lapifors_core PUBLIC src)
 target_link_libraries(lapifors_core PUBLIC lapifors_miniz PRIVATE lapifors_stb_vorbis lapifors_warnings)
 if(LAPIFORS_HAVE_FFMPEG)

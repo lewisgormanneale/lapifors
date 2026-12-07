@@ -18,6 +18,9 @@ struct ResolvedMaterial {
     ObjectHandle texture;  // the base (diffuse) texture
     BlendMode blend = BlendMode::Opaque;
     bool two_sided = false;
+    // TexPanner scrolling, in whole textures per second along U and V (the
+    // scenery outside the train's windows slides past this way).
+    float pan_u = 0, pan_v = 0;
 };
 
 // Follows the material graph from `ref` in `pkg` to its diffuse texture.

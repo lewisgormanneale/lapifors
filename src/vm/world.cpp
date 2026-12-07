@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <map>
 
 #include "platform/text.h"
@@ -55,6 +56,8 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
         std::string merr;
         model = unreal::read_model(*pkg, lvl->model, merr);
     }
+    // A level entered again starts from the map, not from how it was left.
+    rt.forget_package_objects(*pkg);
     for (auto ref : lvl->actors) {
         if (ref <= 0) continue;
         Object* a = rt.object_for(*pkg, ref);
@@ -762,8 +765,26 @@ void World::update_touching() {
     // Movers touch by their shape, not a cylinder: left out for now.
     for (Object* a : actors)
         if (!prop(a, "bDeleteMe").as_bool() && prop(a, "bCollideActors").as_bool() && !is_mover(a)) colliders.push_back(a);
+    // Actors that moved this tick, by physics or by SetLocation (the spell
+    // cursor), are tested against everything; pairs where neither moved keep
+    // touching as they were.
+    std::set<Object*> moved;
     for (Object* m : colliders) {
-        if (prop(m, "Physics").as_int() == 0 || prop(m, "bStatic").as_bool()) continue;
+        if (prop(m, "bStatic").as_bool()) continue;
+        const unreal::Vec3 l = vec_of(prop(m, "Location"));
+        auto [it, fresh] = last_location_.try_emplace(m, l);
+        // (An actor first seen here has not moved: overlaps saved in the map
+        // do not touch anew.)
+        if (prop(m, "Physics").as_int() != 0 || (!fresh && it->second != l)) moved.insert(m);
+        it->second = l;
+    }
+    for (const auto& pair : touching_)
+        if (!moved.count(pair.first) && !moved.count(pair.second) && !prop(pair.first, "bDeleteMe").as_bool() &&
+            !prop(pair.second, "bDeleteMe").as_bool() && prop(pair.first, "bCollideActors").as_bool() &&
+            prop(pair.second, "bCollideActors").as_bool())
+            now.insert(pair);
+    for (Object* m : colliders) {
+        if (!moved.count(m)) continue;
         const unreal::Vec3 ml = vec_of(prop(m, "Location"));
         const float mr = prop(m, "CollisionRadius").as_float(), mh = prop(m, "CollisionHeight").as_float();
         for (Object* o : colliders) {
@@ -795,9 +816,12 @@ void World::tick_physics(float dt) {
     tick_movers(dt);
     mover_contacts_now_.clear();
     for (Object* a : std::vector<Object*>(actors)) {
-        if (prop(a, "bDeleteMe").as_bool() || !prop(a, "bCollideWorld").as_bool()) continue;
+        if (prop(a, "bDeleteMe").as_bool()) continue;
         const int physics = prop(a, "Physics").as_int();
-        if (physics == kPhysWalking || physics == kPhysFalling) walk_or_fall(a, dt);
+        if (physics == kPhysProjectile) move_projectile(a, dt);
+        else if (physics == kPhysRotating) rotate_actor(a, dt);
+        else if (physics == kPhysTrailer) trail_owner(a);
+        else if ((physics == kPhysWalking || physics == kPhysFalling) && prop(a, "bCollideWorld").as_bool()) walk_or_fall(a, dt);
     }
     // Bump once when an actor walks into a mover (not every tick it pushes).
     for (const auto& [pawn, mover] : mover_contacts_now_) {
@@ -808,6 +832,7 @@ void World::tick_physics(float dt) {
         rt.call(pawn, "Bump", {Value::object(mover)});
     }
     mover_contacts_ = mover_contacts_now_;
+    place_bone_attachments();
     update_touching();
     // Pairs that have moved apart can bump again.
     std::erase_if(bumped_, [&](const std::pair<Object*, Object*>& p) {
@@ -989,8 +1014,10 @@ void register_engine_natives(Runtime& rt) {
     A(GetAnimSequence) {
         USE;
         if (!rt.world) return;
-        auto it = W(rt).anims.find(self);
-        r = Value::name(it == W(rt).anims.end() ? 0 : it->second.sequence);
+        // GetAnimSequence(optional Channel): casting checks its own channel.
+        const int channel = (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int();
+        const World::Anim* an = W(rt).anim(self, channel);
+        r = Value::name(an ? an->sequence : 0);
     });
     // GetAnimNumFrames(optional Channel): the playing sequence's frame count.
     A(GetAnimNumFrames) {
@@ -1076,16 +1103,19 @@ void register_engine_natives(Runtime& rt) {
     A(FreezeAnimAt) { USE; });
     A(SetAnimFrame) { USE; });
     A(LockRootMotion) { USE; });
-    // AttachToBone(Attachment, BoneName): the attachment rides on this
-    // actor's bone. Its Base and AttachmentBone record it; the renderer
-    // places it at the posed bone (plus RelativeLocation/RelativeRotation).
+    // AttachToBone(Attachment, BoneName): the attachment rides on this actor's
+    // bone. Its Base and AttachmentBone record it: the renderer draws it at the
+    // posed bone (plus RelativeLocation/RelativeRotation). Bones are not posed
+    // here, so for scripts it is held at a hand's place in front of the actor
+    // (World::place_bone_attachments).
     A(AttachToBone) {
         USE;
         r = Value::boolean(false);
         if (!rt.world || !a[0]->o || a[0]->o == self) return;
-        World& w = W(rt);
-        w.prop(a[0]->o, "Base") = Value::object(self);
-        w.prop(a[0]->o, "AttachmentBone") = Value::name(static_cast<NameId>(a[1]->i));
+        W(rt).bone_attachments[a[0]->o] = self;
+        W(rt).prop(a[0]->o, "Base") = Value::object(self);
+        W(rt).prop(a[0]->o, "AttachmentBone") = Value::name(static_cast<NameId>(a[1]->i));
+        W(rt).place_bone_attachments();
         r = Value::boolean(true);
     });
     // Bone queries for scripts: no skeleton is posed here, so a bone is at
@@ -1103,12 +1133,10 @@ void register_engine_natives(Runtime& rt) {
     A(SetBoneRotation) { USE; });
     A(DetachFromBone) {
         USE;
-        r = Value::boolean(false);
-        if (!rt.world || !a[0]->o) return;
-        World& w = W(rt);
-        if (w.prop(a[0]->o, "Base").o != self) return;
-        w.prop(a[0]->o, "Base") = Value::object(nullptr);
-        w.prop(a[0]->o, "AttachmentBone") = Value::name(0);
+        if (rt.world && a[0]->o && W(rt).bone_attachments.erase(a[0]->o)) {
+            W(rt).prop(a[0]->o, "Base") = Value::object(nullptr);
+            W(rt).prop(a[0]->o, "AttachmentBone") = Value::name(0);
+        }
         r = Value::boolean(true);
     });
     // PlaySound(Sound, Slot, Volume, bNoOverride, Radius, Pitch, Attenuate,
@@ -1199,7 +1227,11 @@ void register_engine_natives(Runtime& rt) {
     A(Error) { USE; if (rt.log) rt.log("ScriptError: " + a[0]->s); });
     A(Clock) { USE; });
     A(UnClock) { USE; });
-    A(SaveGameExists) { USE; r = Value::boolean(false); });
+    A(SaveGameExists) {
+        USE;
+        std::error_code ec;
+        r = Value::boolean(!rt.save_dir.empty() && std::filesystem::is_regular_file(rt.save_file(a[0]->as_int()), ec));
+    });
     // AddNotify(AnimSet, Sequence, Frame, EventName)
     A(AddNotify) {
         USE;
@@ -1336,9 +1368,10 @@ void register_engine_natives(Runtime& rt) {
         });
     });
     // TraceActors(BaseClass, out Actor, out HitLoc, out HitNorm, End, optional
-    // Start, optional Extent): the level's geometry (BSP, meshes, terrain) as
-    // the LevelInfo, where the line first meets it. Actors are not hit yet.
-    // The game's camera uses this to stay out of walls.
+    // Start, optional Extent): every colliding actor the line meets, nearest
+    // first, then the level's geometry (as the LevelInfo, or a mover) where it
+    // stops (traces.cpp). The camera uses it to stay out of walls, the spell
+    // cursor to find what Harry aims at.
     iter("Actor", "TraceActors", [&rt](Frame& f, Object* self, Args& a) {
         std::vector<std::vector<Value>> out;
         if (!rt.world || !W(rt).level || a.size() < 5) return out;
@@ -1346,20 +1379,17 @@ void register_engine_natives(Runtime& rt) {
         const Value start = (f.omitted & 32) || a.size() < 6 ? W(rt).prop(self, "Location") : *a[5];
         if (start.elems.size() < 3 || end.elems.size() < 3) return out;
         Class* base = class_arg(a[0]);
-        if (base && !W(rt).level->is_a(base)) return out;
-        const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
-        const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
-        auto hit = W(rt).trace(s3, e3);
-        if (!hit) return out;
-        std::vector<Value> step(a.size());
-        step[1] = Value::object(W(rt).level);
-        step[2] = end;
-        step[3] = end;
-        for (std::size_t k = 0; k < 3; ++k) {
-            step[2].elems[k] = Value::flt(hit->location[k]);
-            step[3].elems[k] = Value::flt(hit->normal[k]);
+        const unreal::Vec3 extent = (f.omitted & 64) || a.size() < 7 ? unreal::Vec3{} : vec_of(*a[6]);
+        for (const auto& hit : W(rt).trace_actors(vec_of(start), vec_of(end), extent, self)) {
+            if (base && !hit.actor->is_a(base)) continue;
+            std::vector<Value> step(a.size());
+            step[1] = Value::object(hit.actor);
+            step[2] = end;
+            step[3] = end;
+            set_vec(step[2], hit.location);
+            set_vec(step[3], hit.normal);
+            out.push_back(std::move(step));
         }
-        out.push_back(std::move(step));
         return out;
     });
     for (const char* name : {"RadiusActors", "VisibleActors", "VisibleCollidingActors", "CollidingActors"}) {

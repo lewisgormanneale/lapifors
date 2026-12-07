@@ -247,7 +247,17 @@ public:
 
     // Queues the level as the player sees it; returns its view-projection.
     render::Mat4 queue(vm::GameEngine& engine, int width, int height) {
+        if (engine.level_serial() != serial_ && engine.map_path() == loaded_) {
+            // The same map again (a saved game of it): new objects, same geometry.
+            serial_ = engine.level_serial();
+            models_.clear();
+            actors_.clear();
+            materials_.clear();
+            movers_.clear();
+            movers_found_ = false;
+        }
         if (engine.map_path() != loaded_) {
+            serial_ = engine.level_serial();
             loaded_ = engine.map_path();
             models_.clear();  // the old level's objects are gone
             actors_.clear();
@@ -260,8 +270,9 @@ public:
             else std::fprintf(stderr, "lapifors run: cannot draw %s: %s\n", path_to_utf8(loaded_).c_str(), error.c_str());
         }
         const auto v = engine.view();
-        if (!scene_ || !v.valid) return render::Mat4{};
+        if (!scene_ || !v.valid || engine.world_hidden()) return render::Mat4{};
         place_movers(engine.world());
+        pan_scene_textures(r_, *scene_, uploaded_, engine.world().rt.time);
         queue_scene(r_, *scene_, uploaded_);
         queue_actors(engine.world());
         set_scene_fog(r_, *scene_, v.location);
@@ -502,6 +513,7 @@ private:
 
     render::Renderer& r_;
     fs::path loaded_;
+    int serial_ = 0;
     std::optional<scene::Scene> scene_;
     UploadedScene uploaded_;
 };

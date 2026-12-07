@@ -15,6 +15,8 @@
 // - Occlusion: a sound whose actor is behind level geometry (BSP; static
 //   meshes too for OCCLUSION_StaticMeshes) has its radius cut to 35%,
 //   changing smoothly.
+// - Doppler (DopplerFactor 1 in the game's ini): a sound's pitch rises as
+//   it and the listener approach each other and falls as they part.
 // - The player's volume settings ([ALAudio.ALAudioSubsystem] SoundVolume,
 //   AmbientVolume, MusicVolume, ReverseStereo), which the options menu sets.
 //
@@ -97,12 +99,17 @@ private:
         float occlusion = 1, occlusion_target = 1;  // radius scale
         float next_occlusion_check = 0;
         float distance = 0;
+        std::array<float, 3> velocity{};  // its actor's
         media::Mixer::Gains gains;
     };
     Runtime& rt_;
     media::Mixer& mixer_;
     Settings settings_;
     Listener listener_;
+    std::array<float, 3> listener_velocity_{};
+    std::array<float, 3> last_listener_{};
+    bool have_last_listener_ = false;
+    float doppler(const Voice& v) const;
     World* world_ = nullptr;
     float time_ = 0;
     std::map<int, Voice> voices_;                    // effects and ambient loops, by voice id
