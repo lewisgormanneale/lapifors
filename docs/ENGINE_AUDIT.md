@@ -27,7 +27,9 @@ the event gaps below were found.
 
 ## Priority 1: breaks gameplay in many places
 
-1. **Volumes are not volumes.** Actors keep the level's default
+Items marked *(fixed)* are done; the text says what the gap was.
+
+1. *(fixed: src/vm/volumes.cpp)* **Volumes are not volumes.** Actors keep the level's default
    PhysicsVolume for ever; volumes take part in Touch as if they were small
    cylinders at their origin instead of by their brush shape; none of these
    events is sent: `PhysicsVolumeChange`, `ActorEnteredVolume`,
@@ -63,19 +65,18 @@ the event gaps below were found.
    would overlap blocking geometry or actors (returns false) and updates
    Touching and the actor's volume at once. KWPawn's mount code, the spell
    cursor's gestures, FlyToDelegate, Retractum and the fire crabs use them.
-6. **Pause and time dilation are ignored.** The game pauses with
+6. *(fixed)* **Pause and time dilation are ignored.** The game pauses with
    `Level.Pauser` (the Marauder's Map, the debug pause button, menus through
    `SetPause`); UE2 then stops game time and ticks only the player's
    controller. `Level.TimeDilation` (slow motion) should scale every tick.
 
 ## Priority 2: specific features or visible differences
 
-7. **Animation natives simplified:** `TweenAnim` and `SetAnimFrame` do
-   nothing (so a following `FinishAnim` does not wait), `AnimIsInGroup` is
-   always false, `SetAnimTime` does nothing, `GetAnimFrame`, `GetAnimRate`,
-   `SetAnimRate` are missing (Lapifor pawn's walk/hop, Avifors flapping,
-   Dementor boss, gnome controller). `FinishAnim` sleeps for the time left
-   when called instead of waiting for the channel's end each tick.
+7. **Animation natives simplified:** `TweenAnim` does nothing (so a
+   following `FinishAnim` does not wait) and `AnimIsInGroup` is always
+   false. `FinishAnim` sleeps for the time left when called instead of
+   waiting for the channel's end each tick. (`SetAnimFrame`, `SetAnimTime`,
+   `GetAnimFrame`, `GetAnimRate`, `SetAnimRate` fixed.)
 8. **Collision changes apply a tick late.** UE2's `SetCollision`,
    `SetCollisionSize` and `SetLocation` update Touching immediately (Touch
    and UnTouch run inside the call); `SetBase` should send `Attach`/`Detach`
@@ -83,12 +84,13 @@ the event gaps below were found.
 9. **Perception:** `PlayerCanSeeMe` always says yes; `MakeNoise` does
    nothing, so `HearNoise`/`AIHearSound` never run; `EnemyNotVisible`,
    `SeeMonster`, `MayFall`, `LongFall` are never sent.
-10. **Missing natives the game calls:** `Object.Copy` (cutscene action
-    lists), `PlayerController.ClientTravel` (`?restart` after Harry dies),
-    `Controller.EndClimbLadder`, `Actor.SetBoneScale` (BoneScaleTrigger),
+10. **Missing natives the game calls:** (`Object.Copy`,
+    `PlayerController.ClientTravel` and `IsUTracing/SetUTracing` fixed)
+    `Controller.EndClimbLadder`, `GUIMultiColumnList.SortList` (bookmarks tab), `Actor.SetBoneScale` (BoneScaleTrigger),
     `LevelInfo.DetailChange` (advanced options), `KWBeamSegment.UpdateChain`
-    (beam effects), `Object.IsUTracing/SetUTracing` (debug).
-11. **Brush scale ignored** for BlockingVolume collision (MainScale,
+    (beam effects).
+11. `Pawn.Floor` (the floor normal, read by KW's sliding) is now set by
+    walking physics. **Brush scale ignored** for BlockingVolume collision (MainScale,
     PostScale), and movers do not take part in Touch.
 12. **Tick order.** UE2 runs, per actor, state code and timers, then `Tick`,
     then that actor's physics; Lapifors runs every actor's script first and

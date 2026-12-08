@@ -73,12 +73,22 @@ bool enter_cylinder(const Vec3& s, const Vec3& e, const Vec3& c, float r, float 
 
 std::vector<World::ActorHit> World::trace_actors(const Vec3& start, const Vec3& end, const Vec3& extent, Object* source) {
     std::vector<ActorHit> hits;
+    if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");
     Object* mover = nullptr;
     const auto level_hit = trace(start, end, &mover);
     const float stop = level_hit ? level_hit->time : 1.0f;
     const bool zero_extent = extent[0] == 0 && extent[1] == 0 && extent[2] == 0;
     for (Object* a : actors) {
         if (a == source || a == level || prop(a, "bDeleteMe").as_bool() || !prop(a, "bCollideActors").as_bool()) continue;
+        // Volumes are met by their brush (KW finds water surfaces this way).
+        if (volume_class_ && a->is_a(volume_class_)) {
+            ActorHit hit;
+            if (!zero_extent || !volume_line(a, start, end, hit.time, hit.normal) || hit.time >= stop) continue;
+            hit.actor = a;
+            for (std::size_t k = 0; k < 3; ++k) hit.location[k] = start[k] + (end[k] - start[k]) * hit.time;
+            hits.push_back(hit);
+            continue;
+        }
         if (!collides_as_cylinder(a) || is_mover(a)) continue;
         if (!prop(a, zero_extent ? "bBlockZeroExtentTraces" : "bBlockNonZeroExtentTraces").as_bool()) continue;
         const float r = prop(a, "CollisionRadius").as_float() + std::max(extent[0], extent[1]);
@@ -117,11 +127,13 @@ void World::move_projectile(Object* a, float dt) {
     std::optional<unreal::BspHit> level_hit;
     if (prop(a, "bCollideWorld").as_bool()) level_hit = trace(start, end, &wall);
     const float stop = level_hit ? level_hit->time : 1.0f;
+    if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");
     if (prop(a, "bCollideActors").as_bool()) {
         const float pr = prop(a, "CollisionRadius").as_float(), ph = prop(a, "CollisionHeight").as_float();
         std::vector<std::pair<float, Object*>> met;
         for (Object* o : actors) {
             if (o == a || o == level || prop(o, "bDeleteMe").as_bool() || !prop(o, "bCollideActors").as_bool() || is_mover(o)) continue;
+            if (volume_class_ && o->is_a(volume_class_)) continue;  // volumes touch by shape (update_touching)
             const float r = prop(o, "CollisionRadius").as_float() + pr, h = prop(o, "CollisionHeight").as_float() + ph;
             if (r <= 0 || h <= 0) continue;
             float t = 0;

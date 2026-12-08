@@ -58,6 +58,19 @@ GameEngine::GameEngine(Runtime& rt) : rt_(rt), sound_(rt, mixer_), canvas_(rt), 
     rt.register_native("Actor", "FindCurrentMusic", [this](Frame&, Object*, Args& a, Value&) {
         *a[0] = Value::string(music_playing_.count(current_song_handle_) ? current_song_ : std::string());
     });
+    // ClientTravel(URL, TravelType, bItems): go to another level; "?restart"
+    // plays the current one again from its start (after Harry dies).
+    rt.register_native("PlayerController", "ClientTravel", [this](Frame&, Object*, Args& a, Value&) {
+        std::string url = a[0]->s;
+        if (url.empty()) return;
+        if (url[0] == '?') {
+            if (!world_) return;
+            const std::string lower = to_lower(url);
+            if (lower.find("?restart") == 0) url = url.substr(8);
+            url = world_->map_name + url;
+        }
+        pending_travel_ = url;
+    });
     rt.register_native("Movie", "Play", [this](Frame&, Object* self, Args& a, Value&) {
         movies_.erase(std::remove_if(movies_.begin(), movies_.end(), [&](const auto& m) { return m->object == self; }),
                       movies_.end());

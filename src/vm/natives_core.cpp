@@ -122,6 +122,17 @@ float dot(const Value& a, const Value& b) { return vx(a, 0) * vx(b, 0) + vx(a, 1
 
 void register_core_natives(Runtime& rt) {
     auto reg = [&](const char* name, NativeFn fn) { rt.register_native("Object", name, std::move(fn)); };
+    // Copy(Outer): a new object of the same class with the same values.
+    reg("Copy", [&rt](Frame&, Object* self, Args& a, Value& r) {
+        if (!self || !self->cls) return;
+        Object* o = rt.new_object(self->cls, a[0]->o);
+        o->props = self->props;
+        r = Value::object(o);
+    });
+    // Script tracing (a debugging switch): kept, but nothing is traced.
+    static bool utracing = false;
+    reg("SetUTracing", [](Frame&, Object*, Args& a, Value&) { utracing = a[0]->as_bool(); });
+    reg("IsUTracing", [](Frame&, Object*, Args&, Value& r) { r = Value::boolean(utracing); });
 #define N(name) reg(#name, [&rt](Frame & f, Object * self, Args & a, Value & r)
 #define UNUSED (void)f, (void)self, (void)a, (void)r, (void)rt
     // Integers

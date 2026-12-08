@@ -78,6 +78,7 @@ int usage() {
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
+                 "       lapifors vm <system folder> --audit\n"
                  "\n"
                  "--link-all links every script class (properties, functions, states and\n"
                  "default properties) and reports any that fail.\n"
@@ -103,7 +104,9 @@ int usage() {
                  "(load_object logs object loading).\n"
                  "--sounds prints, each second, the sounds playing: distance, radius and the\n"
                  "gain in each ear, as heard from the camera.\n"
-                 "--decompile prints a class, function or state's compiled script as text.\n");
+                 "--decompile prints a class, function or state's compiled script as text.\n"
+                 "--audit lists every native and event the packages declare and marks the\n"
+                 "natives Lapifors does not implement (see docs/ENGINE_AUDIT.md).\n");
     return 1;
 }
 

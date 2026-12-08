@@ -98,6 +98,9 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
                 if (!a->is_a(volume) && a->cls->find_property(intern("PhysicsVolume")) && !prop(a, "PhysicsVolume").o)
                     prop(a, "PhysicsVolume") = Value::object(dpv);
     build_mesh_collision(*pkg, lvl->actors);
+    // Every actor's volumes and zone, before play begins (no events).
+    zone_locations_.clear();
+    start_zones();
     // The persistent world info (game states and such), shared by all levels.
     if (level) {
         if (!world_info) {
@@ -183,10 +186,12 @@ Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* locatio
     if (rotation) prop(a, "Rotation") = *rotation;
     else if (spawner) prop(a, "Rotation") = prop(spawner, "Rotation");
     if (spawner && prop(spawner, "Instigator").o) prop(a, "Instigator") = prop(spawner, "Instigator");
-    // Every actor is in a physics volume from the start (the level's default
-    // one; volumes placed in the map are not looked up yet).
+    // Every actor is in a physics volume and a zone from the start (those
+    // where it is spawned, with no events).
     if (a->cls->find_property(intern("PhysicsVolume")) && !prop(a, "PhysicsVolume").o && !cls->is_a(rt.find_class("Engine", "Volume")))
         if (Object* v = default_physics_volume()) prop(a, "PhysicsVolume") = Value::object(v);
+    note_spawned_volume(a);
+    update_zone(a, true);
     // Engine-made parts of some actors: a HUD's movie player.
     if (Property* movie = cls->find_property(intern("Movie")); movie && movie->kind == PropKind::Object && !prop(a, "Movie").o)
         if (Class* mc = rt.find_class("Engine", "Movie")) prop(a, "Movie") = Value::object(rt.new_object(mc, a, intern("Movie")));
@@ -833,6 +838,7 @@ void World::walk_or_fall(Object* a, float dt) {
         // them (between its MINFLOORDIST 1.9 and MAXFLOORDIST 2.4).
         target[2] = floor->location[2] + height + kFloorGap;
         set_floor_base(a, floor_actor);
+        set_vec(prop(a, "Floor"), floor->normal);  // Pawn.Floor: what it stands on (KW's sliding reads it)
         if (physics == kPhysFalling) {
             vel[2] = 0;
             prop(a, "Physics") = Value::byte(kPhysWalking);
@@ -897,8 +903,17 @@ void World::update_touching() {
     std::set<std::pair<Object*, Object*>> now;
     std::vector<Object*> colliders;
     // Movers touch by their shape, not a cylinder: left out for now.
-    for (Object* a : actors)
-        if (!prop(a, "bDeleteMe").as_bool() && prop(a, "bCollideActors").as_bool() && !is_mover(a)) colliders.push_back(a);
+    // Volumes touch by their brush's shape (below), not a cylinder.
+    if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");
+    std::vector<Object*> volumes;
+    for (Object* a : actors) {
+        if (prop(a, "bDeleteMe").as_bool() || !prop(a, "bCollideActors").as_bool() || is_mover(a)) continue;
+        if (volume_class_ && a->is_a(volume_class_)) {
+            if (volume_shape(a)) volumes.push_back(a);
+            continue;
+        }
+        colliders.push_back(a);
+    }
     // Actors that moved this tick, by physics or by SetLocation (the spell
     // cursor), are tested against everything; pairs where neither moved keep
     // touching as they were.
@@ -1020,6 +1035,19 @@ void World::update_touching() {
                 if (auto it = grid.find(key_of(x, y)); it != grid.end())
                     for (std::uint32_t oi : it->second) test(mi, oi);
     }
+    // Moved actors against the volumes; a moved volume (a script's
+    // SetLocation) against every collider.
+    for (Object* v : volumes) {
+        const bool v_moved = moved.count(v) > 0;
+        for (Object* o : colliders) {
+            if (!v_moved && !moved.count(o)) continue;  // kept as it was, above
+            // An actor the volume blocks bumps it rather than touching it.
+            const bool o_blocks = prop(o, "bBlockActors").as_bool();
+            if ((o_blocks && prop(v, "bBlockActors").as_bool()) || (prop(v, "bBlockPlayers").as_bool() && controlled_by_player(o)))
+                continue;
+            if (volume_overlaps(v, o)) now.insert(v < o ? std::make_pair(v, o) : std::make_pair(o, v));
+        }
+    }
     static const bool log = std::getenv("LAPIFORS_TOUCH_LOG") != nullptr;
     for (const auto& pair : now)
         if (!touching_.count(pair)) {
@@ -1068,6 +1096,7 @@ void World::tick_physics(float dt) {
     mover_contacts_ = mover_contacts_now_;
     place_bone_attachments();
     update_touching();
+    update_zones();
     // Pairs that have moved apart can bump again.
     std::erase_if(bumped_, [&](const std::pair<Object*, Object*>& p) {
         if (prop(p.first, "bDeleteMe").as_bool() || prop(p.second, "bDeleteMe").as_bool()) return true;
@@ -1078,12 +1107,27 @@ void World::tick_physics(float dt) {
 }
 
 void World::tick(float dt) {
+    if (!player_controller_class_) player_controller_class_ = rt.find_class("Engine", "PlayerController");
+    if (level) {
+        // Slow motion: the level's TimeDilation scales every tick.
+        const float dilation = prop(level, "TimeDilation").as_float();
+        if (dilation > 0) dt *= dilation;
+        // Paused (Level.Pauser, set by GameInfo.SetPause) or players-only: as
+        // Unreal's LEVELTICK_ViewportsOnly, game time stands still and only
+        // the local player's controller gets PlayerTick (its input).
+        if (prop(level, "Pauser").o || prop(level, "bPlayersOnly").as_bool()) {
+            for (Object* a : std::vector<Object*>(actors))
+                if (!prop(a, "bDeleteMe").as_bool() && player_controller_class_ && a->is_a(player_controller_class_) &&
+                    prop(a, "Player").o)
+                    rt.call(a, "PlayerTick", {Value::flt(dt)});
+            return;
+        }
+    }
     rt.time += dt;
     if (level) prop(level, "TimeSeconds") = Value::flt(static_cast<float>(rt.time));
     tick_anims(dt);
     std::vector<Object*> now = actors;
     ticked_ = !ticked_;
-    if (!player_controller_class_) player_controller_class_ = rt.find_class("Engine", "PlayerController");
     for (Object* a : now) {
         if (prop(a, "bDeleteMe").as_bool()) continue;
         // The engine flips every actor's bTicked each frame (scripts compare it
@@ -1181,7 +1225,13 @@ void register_engine_natives(Runtime& rt) {
         W(rt).prop(self, "TimerCounter") = Value::flt(0);
         W(rt).prop(self, "bTimerLoop") = Value::boolean(a[1]->as_bool());
     });
-    A(SetLocation) { USE; if (rt.world) W(rt).prop(self, "Location") = *a[0]; r = Value::boolean(true); });
+    A(SetLocation) {
+        USE;
+        if (!rt.world) return;
+        W(rt).prop(self, "Location") = *a[0];
+        W(rt).update_zone(self);
+        r = Value::boolean(true);
+    });
     A(SetRotation) { USE; if (rt.world) W(rt).prop(self, "Rotation") = *a[0]; r = Value::boolean(true); });
     A(SetRelativeLocation) { USE; if (rt.world) W(rt).prop(self, "RelativeLocation") = *a[0]; r = Value::boolean(true); });
     A(SetRelativeRotation) { USE; if (rt.world) W(rt).prop(self, "RelativeRotation") = *a[0]; r = Value::boolean(true); });
@@ -1417,7 +1467,45 @@ void register_engine_natives(Runtime& rt) {
         an->frame = std::clamp(a[0]->as_float(), 0.0f, 1.0f);
         an->playing = false;
     });
-    A(SetAnimFrame) { USE; });
+    // Frames of the playing sequence: `frames` for the channel's anim.
+    auto anim_frames = [&rt](Object* self, const World::Anim& an) {
+        const float n = W(rt).sequence_frames(W(rt).prop(self, "Mesh").o, an.sequence);
+        return n > 0 ? n : 1.0f;
+    };
+    // SetAnimFrame(Frame, Channel, UnitFlag): moves the channel's sequence to
+    // a point, a fraction 0..1 (UnitFlag 0) or a frame number (1).
+    reg("Actor", "SetAnimFrame", [&rt, anim_frames](Frame& f, Object* self, Args& a, Value&) {
+        if (!rt.world) return;
+        World::Anim* an = W(rt).anim(self, (f.omitted & 2) ? 0 : a[1]->as_int());
+        if (!an) return;
+        float v = a[0]->as_float();
+        if (!(f.omitted & 4) && a[2]->as_int() == 1) v /= anim_frames(self, *an);
+        an->frame = std::clamp(v, 0.0f, 1.0f);
+    });
+    // SetAnimTime(Time, Channel): the same, as a fraction.
+    reg("Actor", "SetAnimTime", [&rt](Frame& f, Object* self, Args& a, Value&) {
+        if (!rt.world) return;
+        if (World::Anim* an = W(rt).anim(self, (f.omitted & 2) ? 0 : a[1]->as_int())) an->frame = std::clamp(a[0]->as_float(), 0.0f, 1.0f);
+    });
+    // GetAnimFrame(Channel): the frame the sequence is at (0..its frame count).
+    reg("Actor", "GetAnimFrame", [&rt, anim_frames](Frame& f, Object* self, Args& a, Value& r) {
+        r = Value::flt(0);
+        if (!rt.world) return;
+        if (const World::Anim* an = W(rt).anim(self, (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int()))
+            r = Value::flt(an->frame * anim_frames(self, *an));
+    });
+    // GetAnimRate/SetAnimRate(Channel): the speed in frames per second (0:
+    // not playing).
+    reg("Actor", "GetAnimRate", [&rt, anim_frames](Frame& f, Object* self, Args& a, Value& r) {
+        r = Value::flt(0);
+        if (!rt.world) return;
+        if (const World::Anim* an = W(rt).anim(self, (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int()); an && an->playing)
+            r = Value::flt(an->rate * anim_frames(self, *an));
+    });
+    reg("Actor", "SetAnimRate", [&rt, anim_frames](Frame& f, Object* self, Args& a, Value&) {
+        if (!rt.world) return;
+        if (World::Anim* an = W(rt).anim(self, (f.omitted & 2) ? 0 : a[1]->as_int())) an->rate = a[0]->as_float() / anim_frames(self, *an);
+    });
     A(LockRootMotion) { USE; });
     // AttachToBone(Attachment, BoneName): the attachment rides on this actor's
     // bone. Its Base and AttachmentBone record it: the renderer draws it at the
@@ -1629,7 +1717,6 @@ void register_engine_natives(Runtime& rt) {
     reg("PlayerController", "ConsoleCommand", [&rt](Frame&, Object*, Args& a, Value& r) {
         r = Value::string(rt.console_command ? rt.console_command(a[0]->s) : "");
     });
-    reg("Actor", "SetAnimTime", [](Frame&, Object*, Args&, Value&) {});
     // KW's tint for skinned actors (salamanders' random colours, faded
     // actors): sets SkinColorModifier's members; an omitted one keeps its value.
     reg("Actor", "SetSkinColor", [&rt](Frame& f, Object* self, Args& a, Value&) {
@@ -1662,6 +1749,7 @@ void register_engine_natives(Runtime& rt) {
         if (rt.world) W(rt).prop(self, "ViewTarget") = Value::object(a[0]->o);
     });
     register_navigation_natives(rt);
+    register_volume_natives(rt);
     reg("LevelInfo", "IsEntry", [&rt](Frame&, Object*, Args&, Value& r) {
         r = Value::boolean(rt.world && iequals(W(rt).map_name, "Entry"));
     });

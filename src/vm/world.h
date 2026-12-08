@@ -173,6 +173,18 @@ struct World {
     // A mover's bounds where it is now (for the native GetMoverCollision).
     bool mover_bounds(Object* mover, unreal::Vec3& min, unreal::Vec3& max) const;
 
+    // Volumes and zones (volumes.cpp): whether a point is inside a volume's
+    // brush, whether an actor's cylinder reaches into one, the PhysicsVolume
+    // and zone at a point, and moving an actor's PhysicsVolume, HeadVolume and
+    // Region to where it is now, with the engine's events unless `quiet`.
+    bool volume_contains(Object* volume, const unreal::Vec3& point);
+    bool volume_overlaps(Object* volume, Object* actor);
+    bool volume_line(Object* volume, const unreal::Vec3& start, const unreal::Vec3& end, float& time, unreal::Vec3& normal);
+    unreal::Vec3 volume_local(Object* volume, const unreal::Vec3& point, bool direction = false);
+    Object* physics_volume_at(const unreal::Vec3& point);
+    Object* zone_at(const unreal::Vec3& point);
+    void update_zone(Object* actor, bool quiet = false);
+
 private:
     bool ticked_ = false;
     Class* player_controller_class_ = nullptr;
@@ -243,6 +255,17 @@ private:
     void forget_navigation(Object* a);
     bool ai_moving(Object* pawn) const;  // an AI MoveTo/MoveToward steers it
     void build_mesh_collision(const unreal::Package& pkg, const std::vector<unreal::ObjectRef>& refs);
+    struct VolumeShape;
+    std::map<const Object*, std::shared_ptr<VolumeShape>> volume_shapes_;  // by brush model
+    std::vector<Object*> physics_volumes_;
+    std::map<Object*, unreal::Vec3> zone_locations_;  // where each actor's zone was last found
+    Class* volume_class_ = nullptr;
+    Class* physics_volume_class_ = nullptr;
+    Class* pawn_class_ = nullptr;
+    const VolumeShape* volume_shape(Object* volume);
+    void start_zones();
+    void note_spawned_volume(Object* actor);
+    void update_zones();
     void begin_play(Object* a);
     void assign_location(Object* a, const Value& v);
 };
@@ -251,5 +274,7 @@ private:
 void register_engine_natives(Runtime& rt);
 // The Controller and Pawn natives for paths and AI movement (navigation.cpp).
 void register_navigation_natives(Runtime& rt);
+// Volume.Encompasses (volumes.cpp).
+void register_volume_natives(Runtime& rt);
 
 }  // namespace lapifors::vm
