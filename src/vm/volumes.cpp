@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <unordered_map>
 
 #include "platform/text.h"
 #include "render/types.h"
@@ -74,24 +75,53 @@ const World::VolumeShape* World::volume_shape(Object* v) {
     return it->second.get();
 }
 
-// A world point (or direction) in a volume's brush space. The brush's own
-// space is the world's moved by Location, turned by Rotation and scaled by
-// MainScale and PostScale, about PrePivot (Unreal's ABrush::ToLocal).
-Vec3 World::volume_local(Object* v, const Vec3& p, bool direction) {
+// How a volume's brush sits in the world, worked out once for a static
+// volume (and again when a movable one moves): the brush's own space is the
+// world's moved by Location, turned by Rotation and scaled by MainScale and
+// PostScale, about PrePivot (Unreal's ABrush::ToLocal); `lo`/`hi` bound the
+// brush in the world.
+const World::VolumePlace& World::volume_place(Object* v) {
+    auto& slot = volume_places_[v];
+    const Vec3 loc = vec_of(prop(v, "Location"));
+    if (slot && (prop(v, "bStatic").as_bool() || slot->loc == loc)) return *slot;
+    if (!slot) slot = std::make_shared<VolumePlace>();
+    VolumePlace& pl = *slot;
     constexpr float kRotToRad = 2.0f * 3.14159265f / 65536.0f;
     const Value& r = prop(v, "Rotation");
     std::array<float, 3> rot{};
     for (std::size_t i = 0; i < 3 && i < r.elems.size(); ++i) rot[i] = static_cast<float>(r.elems[i].as_int()) * kRotToRad;
-    const Vec3 loc = direction ? Vec3{} : vec_of(prop(v, "Location"));
-    const Vec3 post = brush_scale(prop(v, "PostScale")), main = brush_scale(prop(v, "MainScale"));
-    const Vec3 pivot = direction ? Vec3{} : vec_of(prop(v, "PrePivot"));
-    const Vec3 d{(p[0] - loc[0]) / post[0], (p[1] - loc[1]) / post[1], (p[2] - loc[2]) / post[2]};
+    pl.loc = loc;
+    pl.post = brush_scale(prop(v, "PostScale"));
+    pl.main = brush_scale(prop(v, "MainScale"));
+    pl.pivot = vec_of(prop(v, "PrePivot"));
+    pl.turned = rot[0] != 0 || rot[1] != 0 || rot[2] != 0;
+    pl.rot = render::unreal_transform({0, 0, 0}, rot, {1, 1, 1});
+    // World bounds: the brush's local box corners placed in the world.
+    pl.lo = {1e30f, 1e30f, 1e30f};
+    pl.hi = {-1e30f, -1e30f, -1e30f};
+    if (const VolumeShape* shape = volume_shape(v))
+        for (int c = 0; c < 8; ++c) {
+            Vec3 p{c & 1 ? shape->hi[0] : shape->lo[0], c & 2 ? shape->hi[1] : shape->lo[1], c & 4 ? shape->hi[2] : shape->lo[2]};
+            for (std::size_t k = 0; k < 3; ++k) p[k] = (p[k] - pl.pivot[k]) * pl.main[k];
+            const Vec3 w = render::transform_direction(pl.rot, p);
+            for (std::size_t k = 0; k < 3; ++k) {
+                const float x = w[k] * pl.post[k] + loc[k];
+                pl.lo[k] = std::min(pl.lo[k], x);
+                pl.hi[k] = std::max(pl.hi[k], x);
+            }
+        }
+    return pl;
+}
+
+// A world point (or direction) in a volume's brush space.
+Vec3 World::volume_local(Object* v, const Vec3& p, bool direction) {
+    const VolumePlace& pl = volume_place(v);
+    const Vec3 loc = direction ? Vec3{} : pl.loc;
+    const Vec3 d{(p[0] - loc[0]) / pl.post[0], (p[1] - loc[1]) / pl.post[1], (p[2] - loc[2]) / pl.post[2]};
     Vec3 local = d;
-    if (rot[0] != 0 || rot[1] != 0 || rot[2] != 0) {
-        const render::Mat4 t = render::unreal_transform({0, 0, 0}, rot, {1, 1, 1});
-        for (std::size_t k = 0; k < 3; ++k) local[k] = t.m[4 * k] * d[0] + t.m[4 * k + 1] * d[1] + t.m[4 * k + 2] * d[2];
-    }
-    for (std::size_t k = 0; k < 3; ++k) local[k] = local[k] / main[k] + pivot[k];
+    if (pl.turned)
+        for (std::size_t k = 0; k < 3; ++k) local[k] = pl.rot.m[4 * k] * d[0] + pl.rot.m[4 * k + 1] * d[1] + pl.rot.m[4 * k + 2] * d[2];
+    for (std::size_t k = 0; k < 3; ++k) local[k] = local[k] / pl.main[k] + (direction ? 0.0f : pl.pivot[k]);
     return local;
 }
 
@@ -99,6 +129,9 @@ Vec3 World::volume_local(Object* v, const Vec3& p, bool direction) {
 bool World::volume_contains(Object* v, const Vec3& p) {
     const VolumeShape* shape = volume_shape(v);
     if (!shape) return false;
+    const VolumePlace& pl = volume_place(v);
+    for (std::size_t k = 0; k < 3; ++k)
+        if (p[k] < pl.lo[k] - 1 || p[k] > pl.hi[k] + 1) return false;
     const Vec3 local = volume_local(v, p);
     for (std::size_t k = 0; k < 3; ++k)
         if (local[k] < shape->lo[k] - 0.5f || local[k] > shape->hi[k] + 0.5f) return false;
@@ -139,6 +172,11 @@ bool World::volume_line(Object* v, const Vec3& start, const Vec3& end, float& ti
 bool World::volume_overlaps(Object* v, Object* a) {
     const Vec3 l = vec_of(prop(a, "Location"));
     const float r = prop(a, "CollisionRadius").as_float(), h = prop(a, "CollisionHeight").as_float();
+    if (!volume_shape(v)) return false;
+    const VolumePlace& pl = volume_place(v);
+    const Vec3 ext{r, r, h};
+    for (std::size_t k = 0; k < 3; ++k)
+        if (l[k] + ext[k] < pl.lo[k] || l[k] - ext[k] > pl.hi[k]) return false;
     const Vec3 points[7] = {l, {l[0], l[1], l[2] + h}, {l[0], l[1], l[2] - h}, {l[0] + r, l[1], l[2]},
                             {l[0] - r, l[1], l[2]}, {l[0], l[1] + r, l[2]}, {l[0], l[1] - r, l[2]}};
     for (const Vec3& p : points)
@@ -154,7 +192,14 @@ Object* World::physics_volume_at(const Vec3& p) {
     // Priority wins, the first found on a tie.
     Object* best = nullptr;
     int best_priority = 0;
-    for (Object* v : physics_volumes_) {
+    if (physics_volume_boxes_.size() != physics_volumes_.size()) place_physics_volumes();
+    for (std::size_t i = 0; i < physics_volumes_.size(); ++i) {
+        Object* v = physics_volumes_[i];
+        // The world box first: most volumes are far away.
+        const VolumePlace* pl = physics_volume_boxes_[i].place;
+        if (p[0] < pl->lo[0] - 1 || p[0] > pl->hi[0] + 1 || p[1] < pl->lo[1] - 1 || p[1] > pl->hi[1] + 1 ||
+            p[2] < pl->lo[2] - 1 || p[2] > pl->hi[2] + 1)
+            continue;
         if (prop(v, "bDeleteMe").as_bool()) continue;
         const int priority = prop(v, "Priority").as_int();
         if (best && priority <= best_priority) continue;
@@ -164,6 +209,19 @@ Object* World::physics_volume_at(const Vec3& p) {
         }
     }
     return best ? best : default_physics_volume();
+}
+
+// Where each PhysicsVolume's brush is, for physics_volume_at: worked out once
+// for all, then again each tick for the ones that can move (and for one a
+// script moves, at once).
+void World::place_physics_volumes(bool moved_only) {
+    if (!moved_only || physics_volume_boxes_.size() != physics_volumes_.size()) {
+        physics_volume_boxes_.clear();
+        for (Object* v : physics_volumes_) physics_volume_boxes_.push_back({&volume_place(v), prop(v, "bStatic").as_bool()});
+        return;
+    }
+    for (std::size_t i = 0; i < physics_volumes_.size(); ++i)
+        if (!physics_volume_boxes_[i].fixed) physics_volume_boxes_[i].place = &volume_place(physics_volumes_[i]);
 }
 
 // The zone (a ZoneInfo, else the LevelInfo) a point lies in: the BSP leaf's.
@@ -194,7 +252,10 @@ Object* World::zone_at(const Vec3& p) {
 void World::update_zone(Object* a, bool quiet) {
     if (prop(a, "bDeleteMe").as_bool()) return;
     if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");
-    if (volume_class_ && a->is_a(volume_class_)) return;
+    if (volume_class_ && a->is_a(volume_class_)) {
+        if (!quiet) place_physics_volumes(true);
+        return;
+    }
     if (!pawn_class_) pawn_class_ = rt.find_class("Engine", "Pawn");
     const bool pawn = pawn_class_ && a->is_a(pawn_class_);
     const Vec3 loc = vec_of(prop(a, "Location"));
@@ -261,7 +322,9 @@ void World::update_zone(Object* a, bool quiet) {
 // volumes and zone as play starts, with no events (Unreal's SetZone(1,1)).
 void World::start_zones() {
     physics_volumes_.clear();
+    physics_volume_boxes_.clear();
     volume_shapes_.clear();
+    volume_places_.clear();
     if (!physics_volume_class_) physics_volume_class_ = rt.find_class("Engine", "PhysicsVolume");
     for (Object* a : actors)
         if (physics_volume_class_ && a->is_a(physics_volume_class_) && volume_shape(a)) physics_volumes_.push_back(a);
@@ -273,27 +336,43 @@ void World::start_zones() {
             std::fprintf(stderr, "volume: %s at (%.0f %.0f %.0f), brush (%.0f %.0f %.0f)..(%.0f %.0f %.0f), %zu nodes, holds its location: %d\n",
                          rt.describe(Value::object(v)).c_str(), l[0], l[1], l[2], sh->lo[0], sh->lo[1], sh->lo[2], sh->hi[0], sh->hi[1],
                          sh->hi[2], sh->model->nodes.size(), volume_contains(v, l) ? 1 : 0);
-            const Vec3 pv = vec_of(prop(v, "PrePivot"));
-            const Vec3 c{(sh->lo[0] + sh->hi[0]) / 2 - pv[0] + l[0], (sh->lo[1] + sh->hi[1]) / 2 - pv[1] + l[1], (sh->lo[2] + sh->hi[2]) / 2 - pv[2] + l[2]};
-            const Value& rr = prop(v, "Rotation");
-            std::fprintf(stderr, "volume:   prepivot (%.0f %.0f %.0f) rot %d %d %d; centre (%.0f %.0f %.0f) inside: %d\n", pv[0], pv[1], pv[2],
-                         rr.elems.size() > 2 ? rr.elems[0].as_int() : 0, rr.elems.size() > 2 ? rr.elems[1].as_int() : 0,
-                         rr.elems.size() > 2 ? rr.elems[2].as_int() : 0, c[0], c[1], c[2], volume_contains(v, c) ? 1 : 0);
         }
 }
 
 // Actors that moved since their zone was last found get it found again
 // (Unreal does it in each move).
 void World::update_zones() {
-    std::map<Object*, Vec3> seen;
-    for (Object* a : std::vector<Object*>(actors)) {
-        if (prop(a, "bDeleteMe").as_bool() || prop(a, "bStatic").as_bool()) continue;
-        const Vec3 l = vec_of(prop(a, "Location"));
-        auto it = zone_locations_.find(a);
-        if (it == zone_locations_.end() || it->second != l) update_zone(a);
-        if (!prop(a, "bDeleteMe").as_bool()) seen[a] = vec_of(prop(a, "Location"));
+    place_physics_volumes(true);
+    if (zone_watch_stale_) {
+        // Keep what is known of actors still here; new ones are looked at now.
+        std::unordered_map<Object*, Vec3> known;
+        for (const ZoneWatch& w : zone_watch_) known.emplace(w.actor, w.last);
+        zone_watch_.clear();
+        const NameId location = intern("Location");
+        for (Object* a : actors) {
+            if (prop(a, "bDeleteMe").as_bool() || prop(a, "bStatic").as_bool()) continue;
+            const Property* p = a->cls ? a->cls->find_property(location) : nullptr;
+            if (!p || static_cast<std::size_t>(p->slot) >= a->props.size()) continue;
+            auto it = known.find(a);
+            const Vec3 nowhere{std::nanf(""), 0, 0};  // never equal: forces a look
+            zone_watch_.push_back({a, static_cast<std::size_t>(p->slot), it == known.end() ? nowhere : it->second});
+        }
+        zone_watch_stale_ = false;
     }
-    zone_locations_ = std::move(seen);
+    // update_zone can spawn or destroy actors (script events), which marks
+    // the list stale: the rest are looked at next tick.
+    for (std::size_t i = 0; i < zone_watch_.size() && !zone_watch_stale_; ++i) {
+        ZoneWatch& w = zone_watch_[i];
+        const Value& loc = w.actor->props[w.location_slot];
+        Vec3 l{};
+        for (std::size_t k = 0; k < 3 && k < loc.elems.size(); ++k) l[k] = loc.elems[k].as_float();
+        if (l == w.last) continue;
+        Object* a = w.actor;
+        update_zone(a);
+        if (zone_watch_stale_) break;  // the list changed under us
+        const Value& after = a->props[w.location_slot];
+        for (std::size_t k = 0; k < 3 && k < after.elems.size(); ++k) w.last[k] = after.elems[k].as_float();
+    }
 }
 
 // A volume spawned during play takes part in volume lookups.

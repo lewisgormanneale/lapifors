@@ -55,6 +55,8 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
     level_pkg_ = pkg;
     nav_.reset();
     moves_.clear();
+    default_volume_ = nullptr;
+    zone_watch_.clear();
     moving_anim_.clear();
     landing_wait_.clear();
     {
@@ -99,7 +101,7 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
                     prop(a, "PhysicsVolume") = Value::object(dpv);
     build_mesh_collision(*pkg, lvl->actors);
     // Every actor's volumes and zone, before play begins (no events).
-    zone_locations_.clear();
+    zone_watch_stale_ = true;
     start_zones();
     // The persistent world info (game states and such), shared by all levels.
     if (level) {
@@ -151,11 +153,13 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
 
 // The level's DefaultPhysicsVolume: one saved in the map, or one made for it.
 Object* World::default_physics_volume() {
+    // Found once per level (asked for on every move).
+    if (default_volume_ && !prop(default_volume_, "bDeleteMe").as_bool()) return default_volume_;
     Class* dpv = rt.find_class("Engine", "DefaultPhysicsVolume");
     if (!dpv) return nullptr;
     for (Object* a : actors)
-        if (a->is_a(dpv) && !prop(a, "bDeleteMe").as_bool()) return a;
-    Object* v = rt.new_object(dpv, level, intern("DefaultPhysicsVolume0"));
+        if (a->is_a(dpv) && !prop(a, "bDeleteMe").as_bool()) return default_volume_ = a;
+    Object* v = default_volume_ = rt.new_object(dpv, level, intern("DefaultPhysicsVolume0"));
     actors.push_back(v);
     prop(v, "Level") = Value::object(level);
     if (begun_play) begin_play(v);
@@ -192,6 +196,7 @@ Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* locatio
         if (Object* v = default_physics_volume()) prop(a, "PhysicsVolume") = Value::object(v);
     note_spawned_volume(a);
     update_zone(a, true);
+    zone_watch_stale_ = true;
     // Engine-made parts of some actors: a HUD's movie player.
     if (Property* movie = cls->find_property(intern("Movie")); movie && movie->kind == PropKind::Object && !prop(a, "Movie").o)
         if (Class* mc = rt.find_class("Engine", "Movie")) prop(a, "Movie") = Value::object(rt.new_object(mc, a, intern("Movie")));
@@ -217,6 +222,8 @@ bool World::destroy(Object* a) {
     std::erase_if(channel_anims, [a](const auto& e) { return e.first.first == a; });
     std::erase_if(channel_blends, [a](const auto& e) { return e.first.first == a; });
     speech.erase(a);
+    bone_poses_.erase(a);
+    zone_watch_stale_ = true;
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
     actors.erase(std::remove(actors.begin(), actors.end(), a), actors.end());
@@ -1035,19 +1042,38 @@ void World::update_touching() {
                 if (auto it = grid.find(key_of(x, y)); it != grid.end())
                     for (std::uint32_t oi : it->second) test(mi, oi);
     }
-    // Moved actors against the volumes; a moved volume (a script's
-    // SetLocation) against every collider.
+    // Moved actors against the volumes (by their brush's world bounds first).
+    struct VolumeBox {
+        Object* v;
+        unreal::Vec3 lo, hi;
+        bool blocks_actors, blocks_players;
+    };
+    std::vector<VolumeBox> boxes;
     for (Object* v : volumes) {
-        const bool v_moved = moved.count(v) > 0;
-        for (Object* o : colliders) {
-            if (!v_moved && !moved.count(o)) continue;  // kept as it was, above
-            // An actor the volume blocks bumps it rather than touching it.
-            const bool o_blocks = prop(o, "bBlockActors").as_bool();
-            if ((o_blocks && prop(v, "bBlockActors").as_bool()) || (prop(v, "bBlockPlayers").as_bool() && controlled_by_player(o)))
-                continue;
-            if (volume_overlaps(v, o)) now.insert(v < o ? std::make_pair(v, o) : std::make_pair(o, v));
-        }
+        const VolumePlace& pl = volume_place(v);
+        boxes.push_back({v, pl.lo, pl.hi, prop(v, "bBlockActors").as_bool(), prop(v, "bBlockPlayers").as_bool()});
     }
+    if (!boxes.empty())
+        for (std::size_t mi = 0; mi < colliders.size(); ++mi) {
+            Object* o = colliders[mi];
+            if (!moved.count(o)) continue;
+            const Cyl& c = cyl[mi];
+            const float r = c.r, h = c.h;
+            bool o_blocks = false, o_player = false, asked = false;
+            for (const VolumeBox& b : boxes) {
+                if (c.l[0] + r < b.lo[0] || c.l[0] - r > b.hi[0] || c.l[1] + r < b.lo[1] || c.l[1] - r > b.hi[1] ||
+                    c.l[2] + h < b.lo[2] || c.l[2] - h > b.hi[2])
+                    continue;
+                if (!asked) {
+                    asked = true;
+                    o_blocks = prop(o, "bBlockActors").as_bool();
+                    o_player = controlled_by_player(o);
+                }
+                // An actor the volume blocks bumps it rather than touching it.
+                if ((o_blocks && b.blocks_actors) || (b.blocks_players && o_player)) continue;
+                if (volume_overlaps(b.v, o)) now.insert(b.v < o ? std::make_pair(b.v, o) : std::make_pair(o, b.v));
+            }
+        }
     static const bool log = std::getenv("LAPIFORS_TOUCH_LOG") != nullptr;
     for (const auto& pair : now)
         if (!touching_.count(pair)) {
@@ -1522,18 +1548,6 @@ void register_engine_natives(Runtime& rt) {
         W(rt).place_bone_attachments();
         r = Value::boolean(true);
     });
-    // Bone queries for scripts: no skeleton is posed here, so a bone is at
-    // the actor's own place and turns are ignored.
-    A(GetBoneCoords) {
-        USE;
-        // Coords: Origin, XAxis, YAxis, ZAxis.
-        if (!rt.world || r.elems.size() < 4) return;
-        r.elems[0] = W(rt).prop(self, "Location");
-        const float axes[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-        for (std::size_t i = 0; i < 3; ++i)
-            if (r.elems[i + 1].elems.size() >= 3)
-                for (std::size_t k = 0; k < 3; ++k) r.elems[i + 1].elems[k] = Value::flt(axes[i][k]);
-    });
     A(SetBoneRotation) { USE; });
     A(DetachFromBone) {
         USE;
@@ -1750,6 +1764,7 @@ void register_engine_natives(Runtime& rt) {
     });
     register_navigation_natives(rt);
     register_volume_natives(rt);
+    register_bone_natives(rt);
     reg("LevelInfo", "IsEntry", [&rt](Frame&, Object*, Args&, Value& r) {
         r = Value::boolean(rt.world && iequals(W(rt).map_name, "Entry"));
     });

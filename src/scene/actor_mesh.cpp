@@ -18,19 +18,23 @@ namespace {
 // UE2's PolyFlags on a mesh material.
 constexpr std::uint32_t kPfMasked = 0x2, kPfTranslucent = 0x4, kPfModulated = 0x40;
 
+// Unreal applies a mesh's scale, then its rotation, then moves it by
+// -origin (in the scaled, rotated space): local = R * S * (p - origin).
+render::Mat4 mesh_local(const SkeletalMesh& mesh) {
+    constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
+    const render::Mat4 rs = render::unreal_transform(
+        {0, 0, 0},
+        {mesh.rotation_origin[0] * kRotToRad, mesh.rotation_origin[1] * kRotToRad, mesh.rotation_origin[2] * kRotToRad},
+        mesh.scale);
+    const render::Mat4 shift = render::unreal_transform({-mesh.origin[0], -mesh.origin[1], -mesh.origin[2]}, {0, 0, 0}, {1, 1, 1});
+    return render::multiply(rs, shift);
+}
+
 std::optional<ActorMesh> build(PackageSet& set, ObjectHandle handle, const SkeletalMesh* mesh,
                                std::vector<std::vector<std::uint16_t>>* part_wedges, std::string& error) {
     const std::vector<Vec3> points = skin(*mesh, reference_pose(*mesh));
     ActorMesh out;
-    constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
-    // Unreal applies a mesh's scale, then its rotation, then moves it by
-    // -origin (in the scaled, rotated space): local = R * S * (p - origin).
-    const render::Mat4 rs = render::unreal_transform(
-        {0, 0, 0},
-        {mesh->rotation_origin[0] * kRotToRad, mesh->rotation_origin[1] * kRotToRad, mesh->rotation_origin[2] * kRotToRad},
-        mesh->scale);
-    const render::Mat4 shift = render::unreal_transform({-mesh->origin[0], -mesh->origin[1], -mesh->origin[2]}, {0, 0, 0}, {1, 1, 1});
-    out.local = render::multiply(rs, shift);
+    out.local = mesh_local(*mesh);
     // The mesh's own material for each texture slot. Slots past these (or
     // empty ones) are for the actor's Skins to fill.
     std::size_t slots = mesh->textures.size();
@@ -124,6 +128,10 @@ std::optional<ActorMesh> build_actor_mesh(PackageSet& set, ObjectHandle handle, 
 }
 
 std::optional<ActorModel> build_actor_model(PackageSet& set, ObjectHandle handle, std::string& error) {
+    return build_actor_model(set, handle, error, true);
+}
+
+std::optional<ActorModel> build_actor_model(PackageSet& set, ObjectHandle handle, std::string& error, bool drawable_parts) {
     if (!handle) {
         error = "no mesh";
         return std::nullopt;
@@ -132,9 +140,13 @@ std::optional<ActorModel> build_actor_model(PackageSet& set, ObjectHandle handle
     auto mesh = read_skeletal_mesh(*handle.pkg, handle.ref, error);
     if (!mesh) return std::nullopt;
     model.mesh = std::move(*mesh);
-    auto drawable = build(set, handle, &model.mesh, &model.part_wedges, error);
-    if (!drawable) return std::nullopt;
-    model.drawable = std::move(*drawable);
+    if (drawable_parts) {
+        auto drawable = build(set, handle, &model.mesh, &model.part_wedges, error);
+        if (!drawable) return std::nullopt;
+        model.drawable = std::move(*drawable);
+    } else {
+        model.drawable.local = mesh_local(model.mesh);
+    }
     // The default animation: beside the mesh, or found through the set.
     if (model.mesh.animation) {
         const Package& pkg = *handle.pkg;
@@ -237,6 +249,24 @@ BoneTransform blend(const BoneTransform& a, const BoneTransform& b, float t) {
 
 bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& layers,
                        std::vector<std::vector<render::Vertex>>& parts, std::vector<BoneTransform>& bones_out) {
+    std::vector<BoneTransform> world;
+    if (!pose_actor_bones(model, layers, world)) return false;
+    const std::vector<Vec3> points = skin(model.mesh, world);
+    parts.resize(model.drawable.meshes.size());
+    for (std::size_t p = 0; p < model.drawable.meshes.size(); ++p) {
+        parts[p] = model.drawable.meshes[p].vertices;
+        const auto& wedges = model.part_wedges[p];
+        for (std::size_t v = 0; v < parts[p].size() && v < wedges.size(); ++v) {
+            const auto point = model.mesh.wedges[wedges[v]].point;
+            if (point >= points.size()) continue;
+            for (int c = 0; c < 3; ++c) parts[p][v].position[c] = points[point][static_cast<std::size_t>(c)];
+        }
+    }
+    bones_out = std::move(world);
+    return true;
+}
+
+bool pose_actor_bones(const ActorModel& model, const std::vector<AnimLayer>& layers, std::vector<BoneTransform>& bones_out) {
     if (layers.empty()) return false;
     bool posed = false;
     std::vector<BoneTransform> world;
@@ -286,17 +316,6 @@ bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& la
         world = to_world(model.mesh, local);
     }
     if (!posed) return false;
-    const std::vector<Vec3> points = skin(model.mesh, world);
-    parts.resize(model.drawable.meshes.size());
-    for (std::size_t p = 0; p < model.drawable.meshes.size(); ++p) {
-        parts[p] = model.drawable.meshes[p].vertices;
-        const auto& wedges = model.part_wedges[p];
-        for (std::size_t v = 0; v < parts[p].size() && v < wedges.size(); ++v) {
-            const auto point = model.mesh.wedges[wedges[v]].point;
-            if (point >= points.size()) continue;
-            for (int c = 0; c < 3; ++c) parts[p][v].position[c] = points[point][static_cast<std::size_t>(c)];
-        }
-    }
     bones_out = std::move(world);
     return true;
 }

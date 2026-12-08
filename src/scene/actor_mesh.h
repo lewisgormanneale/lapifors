@@ -55,6 +55,10 @@ struct ActorModel {
 };
 
 std::optional<ActorModel> build_actor_model(unreal::PackageSet& set, unreal::ObjectHandle mesh, std::string& error);
+// With `drawable_parts` false: only the skeleton, animation and the mesh's
+// own transform (drawable.local), for posing bones without drawing.
+std::optional<ActorModel> build_actor_model(unreal::PackageSet& set, unreal::ObjectHandle mesh, std::string& error,
+                                            bool drawable_parts);
 
 // Each part's vertices with the mesh posed at `frame` (0..1 through the
 // sequence); false when the sequence is not in the mesh's animation.
@@ -81,6 +85,10 @@ struct AnimLayer {
 // reference pose); false when no layer could be posed.
 bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& layers,
                        std::vector<std::vector<render::Vertex>>& parts, std::vector<unreal::BoneTransform>& bones);
+
+// Only the bones (mesh space) of that pose.
+bool pose_actor_bones(const ActorModel& model, const std::vector<AnimLayer>& layers,
+                      std::vector<unreal::BoneTransform>& bones);
 
 // A bone's index by name (case ignored), or -1.
 int find_bone(const ActorModel& model, std::string_view name);

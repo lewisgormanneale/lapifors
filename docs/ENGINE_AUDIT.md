@@ -41,7 +41,7 @@ Items marked *(fixed)* are done; the text says what the gap was.
    swimming (BiterFish switches to PHYS_Swimming in PhysicsVolumeChange),
    SpellLightVolume, CameraBlockingVolume and BaseCam (`Encompasses`),
    LadderVolume, pain volumes, PhysicsVolume gravity, Tab_Maps' current floor.
-2. **No skeleton in the VM.** `GetBoneCoords` (46 calls in the game) returns
+2. *(fixed: src/vm/bones.cpp; GetBoneCoords, GetBoneRotation, HasBone, GetRootLocation/Rotation, AttachToBone use the posed skeleton)* **No skeleton in the VM.** `GetBoneCoords` (46 calls in the game) returns
    the actor's own location with no turn; `GetBoneRotation`, `HasBone`,
    `GetRootLocation` are missing; `AttachToBone` holds items at a fixed spot in
    front of the owner. Depends on it: the new ledge-mount code (moves Harry by

@@ -192,30 +192,4 @@ void World::trail_owner(Object* a) {
     if (prop(a, "bTrailerSameRotation").as_bool()) prop(a, "Rotation") = prop(owner, "Rotation");
 }
 
-// Bone attachments follow their owner. With no posed skeleton, they are held
-// where a hand would be: a little in front of the owner, at chest height.
-void World::place_bone_attachments() {
-    constexpr float kForward = 20.0f, kUp = 15.0f;
-    for (auto it = bone_attachments.begin(); it != bone_attachments.end();) {
-        Object* item = it->first;
-        Object* owner = it->second;
-        // A thing that flies off (a charged spell launched from the wand) or is
-        // rebased is no longer held.
-        const int physics = prop(item, "Physics").as_int();
-        if (prop(item, "bDeleteMe").as_bool() || prop(owner, "bDeleteMe").as_bool() || prop(item, "Base").o != owner ||
-            (physics != 0 && physics != kPhysTrailer)) {
-            it = bone_attachments.erase(it);
-            continue;
-        }
-        const Vec3 at = vec_of(prop(owner, "Location"));
-        const Value& rot = prop(owner, "Rotation");
-        const float yaw = rot.elems.size() > 1 ? rot.elems[1].as_float() * 3.14159265f / 32768.0f : 0.0f;
-        Value& loc = prop(item, "Location");
-        const Vec3 to{at[0] + std::cos(yaw) * kForward, at[1] + std::sin(yaw) * kForward, at[2] + kUp};
-        for (std::size_t k = 0; k < 3 && k < loc.elems.size(); ++k) loc.elems[k] = Value::flt(to[k]);
-        prop(item, "Rotation") = rot;
-        ++it;
-    }
-}
-
 }  // namespace lapifors::vm
