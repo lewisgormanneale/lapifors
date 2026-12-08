@@ -848,14 +848,9 @@ bool Runtime::import_text(const Property& p, std::string_view text, Value& out) 
             out = Value::byte(static_cast<std::uint8_t>(std::atoi(t.c_str())));
             return true;
         case PropKind::Name: {
-            // A name is one token, as the engine reads it: "Howl rate=.8"
-            // (how cutscene actions set their anim and tag names) is Howl.
-            std::size_t b = 0;
-            while (b < t.size() && (t[b] == ' ' || t[b] == '\t')) ++b;
-            std::size_t e = b;
-            while (e < t.size() && t[e] != ' ' && t[e] != '\t' && t[e] != ',' && t[e] != ')' && t[e] != '\r' && t[e] != '\n') ++e;
-            if (text.size() >= 2 && text.front() == '"' && text.back() == '"') b = 0, e = t.size();  // quoted: all of it
-            t = t.substr(b, e - b);
+            // A name is one token: text after a space is not part of it (the
+            // cutscene reader sets an anim name from "ScabbersFall rate=.2").
+            if (const auto end = t.find_first_of(" \t,)"); end != std::string::npos) t.resize(end);
             out = Value::name(t.empty() || iequals(t, "None") ? 0 : intern(t));
             return true;
         }

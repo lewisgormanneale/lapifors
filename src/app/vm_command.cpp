@@ -559,7 +559,10 @@ int run_vm(std::span<char*> args) {
             }
             std::printf("started:   %s, player %s\n", engine.world().map_name.c_str(),
                         rt.describe(vm::Value::object(engine.player())).c_str());
-            const float dt = 1.0f / 30;
+            // LAPIFORS_VM_FPS: ticks per game second (30 by default; fewer runs
+            // long tests faster, at coarser steps).
+            const char* fps_env = std::getenv("LAPIFORS_VM_FPS");
+            const float dt = 1.0f / std::clamp(fps_env ? static_cast<float>(std::atof(fps_env)) : 30.0f, 5.0f, 240.0f);
             vm::DrawList frame;
             std::size_t next_click = 0;
             std::sort(clicks.begin(), clicks.end(), [](const Click& a, const Click& b) { return a.t < b.t; });
@@ -766,6 +769,11 @@ int run_vm(std::span<char*> args) {
                                 anim.looping ? " (loop)" : "", moved, posed_low,
                                 (rt.prop(a, "Location").elems.size() > 2 ? rt.prop(a, "Location").elems[2].as_float() : 0.0f) -
                                     rt.prop(a, "CollisionHeight").as_float());
+                    if (const vm::Value& l = rt.prop(a, "Location"); l.elems.size() > 2) {
+                        const unreal::Vec3 from{l.elems[0].as_float(), l.elems[1].as_float(), l.elems[2].as_float()};
+                        if (auto hit = engine.world().trace(from, {from[0], from[1], from[2] - 400}))
+                            std::printf("    floor below at z %.1f\n", hit->location[2]);
+                    }
                     const auto layers = actor_anim_layers(engine.world(), a);
                     for (std::size_t li = 1; li < layers.size(); ++li)
                         std::printf("    channel layer: %s at %.2f, weight %.2f, from bone %s\n", layers[li].sequence.c_str(), layers[li].frame,

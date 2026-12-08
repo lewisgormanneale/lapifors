@@ -918,6 +918,17 @@ std::string GameEngine::exec(std::string_view command) {
             }
         return "";
     }
+    // The pause menu holds the level's sounds while it is open.
+    if (iequals(verb, "pausesounds") || iequals(verb, "unpausesounds")) {
+        sound_.pause_all(iequals(verb, "pausesounds"));
+        return "";
+    }
+    if (iequals(verb, "togglefullscreen")) {
+        fullscreen = !fullscreen;
+        rt_.set_setting("System", "WinDrv.WindowsClient", "StartupFullscreen", fullscreen ? "True" : "False");
+        if (on_set_resolution) on_set_resolution(0, 0, fullscreen);
+        return "";
+    }
     if (iequals(verb, "isfullscreen")) return fullscreen ? "1" : "0";
     // Every screen size the options menu offers can be shown: the game is
     // drawn at that size and scaled to the window.
@@ -927,7 +938,12 @@ std::string GameEngine::exec(std::string_view command) {
         char mode = 0;
         const int n = std::sscanf(rest.c_str(), "%dx%dx%d%c", &w, &h, &depth, &mode);
         if (n < 2 || w < 320 || h < 240 || w > 8192 || h > 8192) return "0";
-        const bool full = n >= 4 ? (mode == 'f' || mode == 'F') : fullscreen;
+        // The game's options page always asks for full screen ("...x32f"):
+        // the original ran only full screen and its menu has no windowed
+        // switch. Lapifors starts in a window, so a new size keeps the
+        // current mode; Alt+Enter (TOGGLEFULLSCREEN) changes the mode.
+        // Only "w" from the console asks for a window explicitly.
+        const bool full = n >= 4 && (mode == 'w' || mode == 'W') ? false : fullscreen;
         fullscreen = full;
         const char* prefix = full ? "Fullscreen" : "Windowed";
         rt_.set_setting("System", "WinDrv.WindowsClient", std::string(prefix) + "ViewportX", std::to_string(w));

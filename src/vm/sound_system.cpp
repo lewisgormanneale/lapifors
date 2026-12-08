@@ -206,6 +206,20 @@ void SoundSystem::stop(Object* actor, Object* sound) {
     }
 }
 
+void SoundSystem::pause_all(bool paused) {
+    if (paused == paused_) return;
+    paused_ = paused;
+    if (paused) {
+        for (const auto& [id, v] : voices_) {
+            mixer_.pause(id, true);
+            held_.push_back(id);
+        }
+    } else {
+        for (const int id : held_) mixer_.pause(id, false);
+        held_.clear();
+    }
+}
+
 void SoundSystem::update(World* world, const Listener& listener, float dt,
                          const std::function<media::Mixer::Clip(Object*)>& clip) {
     world_ = world;
@@ -279,6 +293,10 @@ void SoundSystem::update(World* world, const Listener& listener, float dt,
                 if (!nv.id) continue;
                 voices_[nv.id] = nv;
                 v = &voices_[nv.id];
+                if (paused_) {
+                    mixer_.pause(nv.id, true);
+                    held_.push_back(nv.id);
+                }
             }
             v->radius = radius;
             v->volume = volume;
@@ -325,6 +343,8 @@ void SoundSystem::clear_level() {
     voices_.clear();
     slots_.clear();
     ambients_.clear();
+    held_.clear();
+    paused_ = false;
     world_ = nullptr;
     have_last_listener_ = false;
 }
@@ -360,6 +380,7 @@ std::string SoundSystem::describe() const {
                       v.actor ? name_text(v.actor->name).c_str() : "-", v.distance, v.radius,
                       v.occlusion < 1 ? " (occluded)" : "", v.gains.left, v.gains.right, v.gains.pitch);
         out += line;
+        if (std::find(held_.begin(), held_.end(), id) != held_.end()) out.insert(out.size() - 1, "  (paused)");
     }
     return out;
 }

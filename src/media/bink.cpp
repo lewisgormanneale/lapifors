@@ -283,6 +283,7 @@ struct Movie::Impl {
     double time_base = 0;
     double next_pts = 0;  // when the next decoded frame is due
     bool input_done = false;
+    std::vector<std::uint8_t> neutral;  // one row of neutral colour, for brightness-only movies
 };
 
 Movie::Movie() : impl_(std::make_unique<Impl>()) {}
@@ -378,7 +379,21 @@ bool Movie::advance(double seconds) {
                                                                            : im.next_pts;
             const bool alpha = f->format == AV_PIX_FMT_YUVA420P;
             if ((f->format == AV_PIX_FMT_YUV420P || alpha) && f->width == width_ && f->height == height_) {
-                yuv420_to_rgba(f->data[0], f->linesize[0], f->data[1], f->linesize[1], f->data[2], f->linesize[2],
+                // Some of the game's movies carry only brightness: both colour
+                // planes are all zero (the newspaper's moving photo). They are
+                // shown in grey, as neutral colour, not as the green that
+                // zero colour would decode to.
+                const int cw = (width_ + 1) / 2, ch = (height_ + 1) / 2;
+                bool grey = true;
+                for (int row = 0; row < ch && grey; ++row)
+                    for (int p = 1; p <= 2 && grey; ++p) {
+                        const std::uint8_t* r = f->data[p] + static_cast<std::ptrdiff_t>(row) * f->linesize[p];
+                        grey = std::all_of(r, r + cw, [](std::uint8_t b) { return b == 0; });
+                    }
+                if (grey) im.neutral.assign(static_cast<std::size_t>(cw), 128);
+                const std::uint8_t* u = grey ? im.neutral.data() : f->data[1];
+                const std::uint8_t* v = grey ? im.neutral.data() : f->data[2];
+                yuv420_to_rgba(f->data[0], f->linesize[0], u, grey ? 0 : f->linesize[1], v, grey ? 0 : f->linesize[2],
                                alpha ? f->data[3] : nullptr, alpha ? f->linesize[3] : 0, width_, height_, rgba_.data());
                 ++serial_;
             }
