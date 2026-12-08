@@ -1,17 +1,26 @@
 # Install rules and CPack settings: `cmake --build build --target package` (or
 # `cpack --config build/CPackConfig.cmake`) makes an archive to download and run.
 #
-#   macOS, Linux:  lapifors-<version>-<system>-<arch>/bin/lapifors, FFmpeg's
-#                  libraries in lib/ (found through the run path)
-#   Windows:       lapifors-<version>-windows-x64/lapifors.exe with FFmpeg's DLLs
-#                  beside it
+#   macOS:    lapifors-<version>-macos-arm64/Lapifors.app (double-click for the
+#             launcher; the command line is Lapifors.app/Contents/MacOS/lapifors),
+#             FFmpeg's libraries in Contents/Frameworks
+#   Linux:    lapifors-<version>-linux-x64/bin/lapifors, FFmpeg's libraries in
+#             lib/, the icon and a .desktop file in share/
+#   Windows:  lapifors-<version>-windows-x64/lapifors.exe with FFmpeg's DLLs
+#             beside it
 #
 # Each has README, LICENSE, NOTICE and the third-party licences in licenses/.
-# No game files: players import their own copy with `lapifors import`.
+# No game files: players import their own copy (the launcher asks for it).
 
 if(WIN32)
     set(_bin_dir .)
     set(_lib_dir .)
+elseif(APPLE AND LAPIFORS_VIEWER)
+    set(_bin_dir Lapifors.app/Contents/MacOS)
+    set(_lib_dir Lapifors.app/Contents/Frameworks)
+    set_target_properties(lapifors PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/generated/Info.plist DESTINATION Lapifors.app/Contents)
+    install(FILES ${LAPIFORS_ICON_DIR}/lapifors.icns DESTINATION Lapifors.app/Contents/Resources)
 else()
     set(_bin_dir bin)
     set(_lib_dir lib)
@@ -32,19 +41,30 @@ endif()
 if(APPLE)
     # CPack strips the binary as it installs it, which breaks the linker's ad-hoc
     # signature that Apple Silicon needs to run anything: sign it again (ad hoc
-    # still, no developer identity).
-    install(CODE "file(GLOB _signed \"\${CMAKE_INSTALL_PREFIX}/${_bin_dir}/lapifors\" \"\${CMAKE_INSTALL_PREFIX}/${_lib_dir}/*.dylib\")
+    # still, no developer identity), libraries first, then the app around them.
+    install(CODE "file(GLOB _signed \"\${CMAKE_INSTALL_PREFIX}/${_lib_dir}/*.dylib\" \"\${CMAKE_INSTALL_PREFIX}/${_bin_dir}/lapifors\")
                   foreach(_f IN LISTS _signed)
                       if(NOT IS_SYMLINK \"\${_f}\")
                           execute_process(COMMAND codesign --force --sign - \"\${_f}\")
                       endif()
-                  endforeach()")
+                  endforeach()
+                  if(EXISTS \"\${CMAKE_INSTALL_PREFIX}/Lapifors.app\")
+                      execute_process(COMMAND codesign --force --sign - \"\${CMAKE_INSTALL_PREFIX}/Lapifors.app\")
+                  endif()")
+endif()
+if(LAPIFORS_VIEWER AND NOT WIN32 AND NOT APPLE)
+    install(FILES ${LAPIFORS_ICON_DIR}/lapifors.png DESTINATION share/icons/hicolor/512x512/apps)
+    install(FILES ${PROJECT_SOURCE_DIR}/cmake/lapifors.desktop DESTINATION share/applications)
 endif()
 install(FILES README.md LICENSE NOTICE DESTINATION .)
 if(LAPIFORS_VIEWER)
     install(FILES ${sdl3_SOURCE_DIR}/LICENSE.txt DESTINATION licenses RENAME SDL3-zlib.txt)
 endif()
 install(FILES ${miniz_SOURCE_DIR}/LICENSE DESTINATION licenses RENAME miniz-MIT.txt)
+if(LAPIFORS_VIEWER)
+    install(FILES ${font_cinzel_license_SOURCE_DIR}/OFL.txt DESTINATION licenses RENAME Cinzel-OFL.txt)
+    install(FILES ${font_lato_license_SOURCE_DIR}/OFL.txt DESTINATION licenses RENAME Lato-OFL.txt)
+endif()
 
 string(TOLOWER "${CMAKE_SYSTEM_NAME}" _system)
 if(_system STREQUAL "darwin")

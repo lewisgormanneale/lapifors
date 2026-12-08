@@ -31,13 +31,38 @@ Vulkan only.
 another machine: `lapifors-<version>-macos-arm64.tar.gz`, `-linux-x64.tar.gz` or
 `-windows-x64.zip`, with FFmpeg's libraries and the licences inside. CI builds one for
 each platform on every push (download them from the run's artifacts) and attaches
-them to a GitHub release when a `v*` tag is pushed. The macOS build is signed ad hoc
-only, so the first time, right-click it and choose Open, or run
+them to a GitHub release when a `v*` tag is pushed. On macOS the package holds
+`Lapifors.app` (its command line is `Lapifors.app/Contents/MacOS/lapifors`). It is
+signed ad hoc only, so the first time, right-click it and choose Open, or run
 `xattr -dr com.apple.quarantine lapifors-*` on the unpacked folder.
+
+## The launcher
+
+Start `lapifors` on its own (or open `Lapifors.app` on macOS, which the build also
+makes as `build/Lapifors.app`) and the launcher opens:
+
+- **First run:** drop your disc image (`.cue`, `.bin` or `.iso`), a copy of the disc's
+  files or an installed copy on the window, or choose it with the buttons. The
+  launcher imports it (the same as `lapifors import`; EU discs ask for a language)
+  and then offers **Play**.
+- **Settings:** window or full screen, resolution, skip any cutscene, the developer
+  console, collision shapes, a map to start on, and whether the launcher minimises
+  while you play. They are passed to `lapifors run` (the Settings tab shows the
+  command) and saved in `launcher.ini` in the per-user data folder.
+- **Game files:** check the imported files against the import's checksums, import
+  again (saved games and settings are kept), remove the data, open the data and
+  saves folders.
+- **Logs:** the game's output, live while it runs; each run is kept in `logs/`.
+- Tabs for *Philosopher's Stone* and *Chamber of Secrets*, which are still to come.
+
+Its rabbit icon and backdrops are painted by code (`src/launcher/art.cpp`), so the
+repository holds no images; its fonts (Cinzel and Lato, SIL Open Font License) are
+downloaded when building. `lapifors launcher --screenshot FILE` draws it without a
+window.
 
 ## Playing
 
-After importing (below), `lapifors` on its own (or `lapifors run`) plays the imported
+After importing (below, or in the launcher), `lapifors run` plays the imported
 game. To play from another copy, give its `System` folder:
 
 ```sh

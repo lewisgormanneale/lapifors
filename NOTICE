@@ -3,7 +3,8 @@ Copyright (c) 2026 Lapifors contributors. Licensed under the MIT License (see LI
 
 Lapifors is an unofficial fan project. It is not affiliated with or endorsed by
 Warner Bros., Electronic Arts, KnowWonder or Epic Games. It contains no game
-content; users supply data files from their own copy of the game.
+content; users supply data files from their own copy of the game. Its icon and
+launcher art are its own, painted by code in src/launcher/art.cpp.
 
 Third-party code:
 
@@ -13,6 +14,10 @@ Third-party code:
   Downloaded at build time by CMake; used to decode the game's Ogg Vorbis music.
 - SDL 3.4.14 (zlib), https://github.com/libsdl-org/SDL
   Downloaded and built by CMake; used for windows, input and rendering.
+- stb_truetype 1.26 (public domain or MIT), https://github.com/nothings/stb
+  Downloaded at build time by CMake; draws the launcher's text.
+- Cinzel and Lato fonts (SIL Open Font License 1.1), https://github.com/google/fonts
+  Downloaded at build time by CMake and built into the launcher.
 - FFmpeg 9.0.3 (LGPL 2.1 or later), https://ffmpeg.org
   Downloaded and built by CMake as shared libraries (libavformat, libavcodec,
   libavutil) with only the Bink demuxer and decoders; used to decode the game's

@@ -2,6 +2,16 @@
 
 #include <cstdlib>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <cstdint>
+#include <vector>
+#endif
+
 namespace lapifors {
 
 std::filesystem::path path_from_utf8(std::string_view utf8) {
@@ -48,6 +58,27 @@ std::filesystem::path imported_system_dir() {
         if (std::filesystem::is_directory(p, ec)) return p;
     }
     return {};
+}
+
+std::filesystem::path executable_path() {
+    std::error_code ec;
+#if defined(_WIN32)
+    std::wstring buf(32768, L'\0');
+    const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+    if (n == 0 || n >= buf.size()) return {};
+    buf.resize(n);
+    return std::filesystem::path(buf);
+#elif defined(__APPLE__)
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::vector<char> buf(size + 1, '\0');
+    if (_NSGetExecutablePath(buf.data(), &size) != 0) return {};
+    auto p = std::filesystem::weakly_canonical(std::filesystem::path(buf.data()), ec);
+    return ec ? std::filesystem::path(buf.data()) : p;
+#else
+    auto p = std::filesystem::read_symlink("/proc/self/exe", ec);
+    return ec ? std::filesystem::path() : p;
+#endif
 }
 
 bool is_inside_lapifors_repo(const std::filesystem::path& path) {

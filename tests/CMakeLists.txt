@@ -83,3 +83,8 @@ add_test(NAME particle_quads COMMAND test_particle_quads)
 if(LAPIFORS_HAVE_FFMPEG AND NOT WIN32)
     set_property(TARGET test_particle_quads APPEND PROPERTY BUILD_RPATH ${LAPIFORS_FFMPEG_LIBRARY_DIR})
 endif()
+
+if(Python3_Interpreter_FOUND AND LAPIFORS_VIEWER)
+    add_test(NAME launcher
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_launcher.py $<TARGET_FILE:lapifors> ${LAPIFORS_ICON_DIR})
+endif()

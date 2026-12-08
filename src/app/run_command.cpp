@@ -29,6 +29,7 @@
 #include "platform/png.h"
 #include "platform/text.h"
 #include "app/actor_draw.h"
+#include "launcher/window_icon.h"
 #include "render/renderer.h"
 #include "scene/actor_mesh.h"
 #include "scene/level_scene.h"
@@ -52,7 +53,7 @@ int usage() {
     std::fprintf(stderr,
                  "usage: lapifors run [system folder] [--map MAP.unr] [--size WxH]\n"
                  "                    [--seconds S --screenshot FILE] [--debug-console]\n"
-                 "                    [--skip-cutscenes] [--show-collision]\n"
+                 "                    [--skip-cutscenes] [--show-collision] [--fullscreen | --windowed]\n"
                  "       lapifors run --test FILE\n"
                  "\n"
                  "Runs the game in a window, starting from the game's first map (the intro\n"
@@ -66,6 +67,7 @@ int usage() {
                  "including ones the game makes unskippable, such as the train intro.\n"
                  "--show-collision draws characters and triggers as plain cylinders (their\n"
                  "collision shapes): green the player, orange others, blue rings triggers.\n"
+                 "--fullscreen or --windowed starts that way whatever the game's options say.\n"
                  "--test draws a made-up 2D layer (every blend style, a movie-style image)\n"
                  "on the GPU without a window, checks it against the CPU drawing of the\n"
                  "same layer, and saves it.\n");
@@ -833,11 +835,14 @@ int run_run(std::span<char*> args_in) {
     float seconds = 0;
     int width = 0, height = 0;
     bool debug_console = false, skip_cutscenes = false, show_collision = false;
+    bool force_fullscreen = false, force_windowed = false;
     std::vector<char*> rest;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (std::string_view(args[i]) == "--debug-console") debug_console = true;
         else if (std::string_view(args[i]) == "--skip-cutscenes") skip_cutscenes = true;
         else if (std::string_view(args[i]) == "--show-collision") show_collision = true;
+        else if (std::string_view(args[i]) == "--fullscreen") force_fullscreen = true;
+        else if (std::string_view(args[i]) == "--windowed") force_windowed = true;
         else rest.push_back(args[i]);
     }
     args = rest;
@@ -878,8 +883,11 @@ int run_run(std::span<char*> args_in) {
     // Full screen when the player chose it in Lapifors' options (the game's
     // own default is full screen; a window is Lapifors' default; a --size
     // asks for a window).
+    // --fullscreen / --windowed (from the launcher, say) decide it outright.
     const bool start_fullscreen =
-        !width && iequals(rt.player_setting("System", "WinDrv.WindowsClient", "StartupFullscreen").value_or(""), "True");
+        force_fullscreen ||
+        (!force_windowed && !width &&
+         iequals(rt.player_setting("System", "WinDrv.WindowsClient", "StartupFullscreen").value_or(""), "True"));
     if (!width || !height) {
         const char* prefix = start_fullscreen ? "Fullscreen" : "Windowed";
         width = std::atoi(rt.config().get("WinDrv.WindowsClient", std::string(prefix) + "ViewportX").value_or("640").c_str());
@@ -900,7 +908,18 @@ int run_run(std::span<char*> args_in) {
             std::fprintf(stderr, "lapifors run: cannot start video: %s\n", SDL_GetError());
             return kNoGpu;
         }
-        window = SDL_CreateWindow("Lapifors", width * 2, height * 2, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        // Twice the game's size (it was made for small screens), but no
+        // bigger than the screen.
+        float scale = 2;
+        SDL_Rect usable{};
+        if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable) && usable.w > 0 && usable.h > 0)
+            scale = std::min({2.0f, 0.92f * static_cast<float>(usable.w) / static_cast<float>(width),
+                              0.92f * static_cast<float>(usable.h) / static_cast<float>(height)});
+        scale = std::max(scale, 0.25f);
+        window = SDL_CreateWindow("Lapifors", static_cast<int>(static_cast<float>(width) * scale),
+                                  static_cast<int>(static_cast<float>(height) * scale),
+                                  SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        if (window) set_window_icon(window);
         if (window && start_fullscreen) SDL_SetWindowFullscreen(window, true);
         if (window) renderer = render::Renderer::create_for_window(window, error);
         else error = SDL_GetError();
