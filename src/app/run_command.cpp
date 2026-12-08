@@ -890,6 +890,10 @@ int run_run(std::span<char*> args) {
         // at that size; the window keeps its scale (or goes full screen).
         engine.on_set_resolution = [&](int w, int h, bool full) {
             if (!window) return;
+            if (w <= 0 || h <= 0) {  // only the mode changes
+                SDL_SetWindowFullscreen(window, full);
+                return;
+            }
             int ww = 0, wh = 0;
             SDL_GetWindowSize(window, &ww, &wh);
             const float scale = static_cast<float>(ww) / static_cast<float>(std::max(1, width));
@@ -962,8 +966,17 @@ int run_run(std::span<char*> args) {
                                 engine.key_event(key, kRelease);
                                 break;
                             }
+                            // The window's own full-screen button (macOS).
+                            case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: engine.fullscreen = true; break;
+                            case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: engine.fullscreen = false; break;
                             case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
                                 const bool down = ev.type == SDL_EVENT_KEY_DOWN;
+                                // Alt+Enter switches between a window and full screen.
+                                if (down && !ev.key.repeat && (ev.key.mod & SDL_KMOD_ALT) &&
+                                    (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER)) {
+                                    engine.exec("togglefullscreen");
+                                    break;
+                                }
                                 if (!ev.key.repeat)
                                     if (const int key = unreal_key(ev.key.key)) engine.key_event(key, down ? kPress : kRelease);
                                 // The character the key types (shift applied), repeating while held.
