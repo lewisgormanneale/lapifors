@@ -31,6 +31,10 @@ std::optional<ActorMesh> build(PackageSet& set, ObjectHandle handle, const Skele
         mesh->scale);
     const render::Mat4 shift = render::unreal_transform({-mesh->origin[0], -mesh->origin[1], -mesh->origin[2]}, {0, 0, 0}, {1, 1, 1});
     out.local = render::multiply(rs, shift);
+    if (!points.empty()) {
+        out.bottom = 1e30f;
+        for (const Vec3& p : points) out.bottom = std::min(out.bottom, render::transform_point(out.local, p)[2]);
+    }
     // The mesh's own material for each texture slot. Slots past these (or
     // empty ones) are for the actor's Skins to fill.
     std::size_t slots = mesh->textures.size();
@@ -236,7 +240,8 @@ BoneTransform blend(const BoneTransform& a, const BoneTransform& b, float t) {
 }  // namespace
 
 bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& layers,
-                       std::vector<std::vector<render::Vertex>>& parts, std::vector<BoneTransform>& bones_out) {
+                       std::vector<std::vector<render::Vertex>>& parts, std::vector<BoneTransform>& bones_out,
+                       const std::vector<BoneTurn>& turns) {
     if (layers.empty()) return false;
     bool posed = false;
     std::vector<BoneTransform> world;
@@ -246,7 +251,7 @@ bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& la
     } else {
         world = reference_pose(model.mesh);
     }
-    if (layers.size() > 1) {
+    if (layers.size() > 1 || (posed && !turns.empty())) {
         std::vector<BoneTransform> local = to_local(model.mesh, world);
         const std::size_t n = local.size();
         for (std::size_t li = 1; li < layers.size(); ++li) {
@@ -282,6 +287,24 @@ bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& la
             for (std::size_t i = 0; i < n; ++i)
                 if (moved[i]) local[i] = blend(local[i], over_local[i], alpha);
             posed = true;
+        }
+        // Script bone turns, in each bone's own space: Unreal's rotator is
+        // yaw about Z, then pitch (raising X toward Z), then roll. Skeletal
+        // rotations here are the conjugates of Unreal's quaternions (the
+        // stored bone quaternions are), so yaw and roll turn the other way
+        // (checked against the game's head look, which uses both).
+        for (const BoneTurn& turn : turns) {
+            const int i = find_bone(model, turn.bone);
+            if (i < 0 || turn.alpha <= 0) continue;
+            auto axis_turn = [](int axis, float angle) {
+                BoneTransform t;
+                t.rotation = {0, 0, 0, std::cos(angle * 0.5f)};
+                t.rotation[static_cast<std::size_t>(axis)] = std::sin(angle * 0.5f);
+                return t;
+            };
+            const BoneTransform r = compose(axis_turn(0, -turn.roll), compose(axis_turn(1, turn.pitch), axis_turn(2, -turn.yaw)));
+            const auto bi = static_cast<std::size_t>(i);
+            local[bi] = blend(local[bi], compose(local[bi], r), std::min(turn.alpha, 1.0f));
         }
         world = to_world(model.mesh, local);
     }

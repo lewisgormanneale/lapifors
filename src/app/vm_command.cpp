@@ -58,7 +58,10 @@ void probe_trace(vm::World& world, const unreal::Vec3& p, const unreal::Vec3& d)
         show("bsp", unreal::bsp_line_trace(*world.model, p, end, false));
         show("bsp-through", unreal::bsp_line_trace(*world.model, p, end, true));
     }
-    show("meshes", world.mesh_collision.line_trace(p, end, [](std::uint32_t) { return false; }));
+    const auto mesh_hit = world.mesh_collision.line_trace(p, end, [](std::uint32_t) { return false; });
+    show("meshes", mesh_hit);
+    if (mesh_hit && world.collision_owner(mesh_hit->owner))
+        std::printf("           (of %s)\n", world.rt.describe(vm::Value::object(world.collision_owner(mesh_hit->owner))).c_str());
     vm::Object* mover = nullptr;
     show("all", world.trace(p, end, &mover));
     if (mover) std::printf("           mover %s\n", world.rt.describe(vm::Value::object(mover)).c_str());
@@ -231,7 +234,7 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
         static const bool reference_pose = std::getenv("LAPIFORS_REFERENCE_POSE") != nullptr;
         if (!reference_pose) {
             const auto layers = actor_anim_layers(engine.world(), a);
-            if (!layers.empty()) is_posed = scene::pose_actor_layers(model, layers, posed, bones);
+            if (!layers.empty()) is_posed = scene::pose_actor_layers(model, layers, posed, bones, actor_bone_turns(engine.world(), a));
         }
         if (!is_posed) bones = unreal::reference_pose(model.mesh);
         render::Mat4 to_world;

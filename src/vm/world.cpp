@@ -211,6 +211,7 @@ bool World::destroy(Object* a) {
     anim_notifies.erase(a);
     std::erase_if(channel_anims, [a](const auto& e) { return e.first.first == a; });
     std::erase_if(channel_blends, [a](const auto& e) { return e.first.first == a; });
+    std::erase_if(bone_turns, [a](const auto& e) { return e.first.first == a; });
     speech.erase(a);
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
@@ -662,7 +663,14 @@ void World::walk_or_fall(Object* a, float dt) {
             vel[0] = acc[0] / acc_len * speed;
             vel[1] = acc[1] / acc_len * speed;
         } else {
-            const float keep = std::max(0.0f, 1.0f - 8.0f * dt);
+            // No acceleration: brake as Unreal's calcVelocity does, by twice
+            // the volume's GroundFriction (8 by default) per second, to a stop.
+            float friction = 8.0f;
+            if (Object* volume = prop(a, "PhysicsVolume").o) {
+                const float f = prop(volume, "GroundFriction").as_float();
+                if (f > 0) friction = f;
+            }
+            const float keep = std::max(0.0f, 1.0f - 2.0f * friction * dt);
             vel[0] *= keep;
             vel[1] *= keep;
         }
@@ -757,6 +765,22 @@ void World::walk_or_fall(Object* a, float dt) {
             if (into < 0) {
                 target[0] -= nx * into;
                 target[1] -= ny * into;
+                // Unreal's processHitWall: the controller's NotifyHitWall,
+                // else the actor's HitWall (a fire crab bounces off).
+                Value hit_normal = prop(a, "Location");
+                set_vec(hit_normal, n);
+                Object* wall = wall_actor ? wall_actor
+                               : wall_owner && wall_owner <= collision_owners_.size() ? collision_owners_[wall_owner - 1]
+                                                                                       : prop(a, "Level").o;
+                // KW's mounting: a walking pawn pushing into a ledge it can
+                // climb (Pawn.MaxMountHeight) gets the Mount event.
+                if (physics == kPhysWalking && try_mount(a, n, wall)) return;
+                const unreal::Vec3 vel_before = vec_of(prop(a, "Velocity"));
+                const unreal::Vec3 loc_before = vec_of(prop(a, "Location"));
+                notify_hit_wall(a, hit_normal, wall);
+                if (prop(a, "bDeleteMe").as_bool()) return;
+                // A handler that set the actor's velocity or place has the last word this tick.
+                if (vec_of(prop(a, "Velocity")) != vel_before || vec_of(prop(a, "Location")) != loc_before) return;
             }
             const float vin = vel[0] * nx + vel[1] * ny;
             if (vin < 0) {
@@ -786,7 +810,7 @@ void World::walk_or_fall(Object* a, float dt) {
             const unreal::Vec3 ol = vec_of(prop(o, "Location"));
             const float r = radius + prop(o, "CollisionRadius").as_float();
             const float h = height + prop(o, "CollisionHeight").as_float();
-            if (std::fabs(target[2] - ol[2]) >= h) continue;
+            if (std::fabs(target[2] - cylinder_drop(rt, a) - ol[2] + cylinder_drop(rt, o)) >= h) continue;
             const float dx = target[0] - ol[0], dy = target[1] - ol[1];
             const float d2 = dx * dx + dy * dy;
             if (d2 >= r * r) continue;
@@ -807,8 +831,8 @@ void World::walk_or_fall(Object* a, float dt) {
                 vel[1] -= ny * vin;
             }
             if (bumped_.insert(a < o ? std::make_pair(a, o) : std::make_pair(o, a)).second) {
-                rt.call(a, "Bump", {Value::object(o)});
-                rt.call(o, "Bump", {Value::object(a)});
+                notify_bump(a, o);
+                notify_bump(o, a);
             }
         }
     }
@@ -838,7 +862,7 @@ void World::walk_or_fall(Object* a, float dt) {
             prop(a, "Physics") = Value::byte(kPhysWalking);
             Value normal = prop(a, "Location");
             set_vec(normal, floor->normal);
-            rt.call(a, "Landed", {normal});
+            notify_landed(a, normal);
         }
     } else if (floor && floor->time > 0 && physics == kPhysFalling) {
         // Too steep to stand on: a falling actor does not drop through it but
@@ -884,6 +908,79 @@ bool World::collides_as_cylinder(Object* o) {
 }
 
 // Whether a pawn is the player's (for traces that would be noise otherwise).
+// The controller of a pawn (nullptr for other actors).
+Object* World::pawn_controller(Object* actor) {
+    if (!actor || !actor->cls) return nullptr;
+    Property* p = find_prop(actor->cls, intern("Controller"));
+    if (!p) return nullptr;
+    Object* c = rt.property_ref(actor, *p, 0).o;
+    return c && !prop(c, "bDeleteMe").as_bool() ? c : nullptr;
+}
+
+void World::notify_bump(Object* actor, Object* other) {
+    if (Object* c = pawn_controller(actor); c && rt.call(c, "NotifyBump", {Value::object(other)}).as_bool()) return;
+    if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "Bump", {Value::object(other)});
+}
+
+void World::notify_landed(Object* actor, const Value& normal) {
+    if (Object* c = pawn_controller(actor); c && rt.call(c, "NotifyLanded", {normal}).as_bool()) return;
+    if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "Landed", {normal});
+}
+
+void World::notify_hit_wall(Object* actor, const Value& normal, Object* wall) {
+    if (Object* c = pawn_controller(actor);
+        c && rt.call(c, "NotifyHitWall", {normal, Value::object(wall)}).as_bool())
+        return;
+    if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "HitWall", {normal, Value::object(wall)});
+}
+
+// KW's native mount detection ("Called when physics detects a mount
+// situation"): a walking pawn with a MaxMountHeight, pushed (by its
+// Acceleration) into a wall whose top is a floor no higher than that above
+// its feet, with room for its cylinder up there, gets Pawn.Mount(Delta, A):
+// Delta from its Location to where it would stand on the ledge, A the wall's
+// actor (the LevelInfo for the level's geometry and blocking volumes, whose
+// climbable parts are marked by MountVolumes). The script decides the rest
+// (CanDoMount, MountVolume or bIsMountable, the climb animation).
+bool World::try_mount(Object* pawn, const unreal::Vec3& wall_normal, Object* wall) {
+    const float max_mount = prop(pawn, "MaxMountHeight").as_float();
+    if (max_mount <= 0) return false;
+    const unreal::Vec3 acc = vec_of(prop(pawn, "Acceleration"));
+    float nx = wall_normal[0], ny = wall_normal[1];
+    const float nl = std::sqrt(nx * nx + ny * ny);
+    if (nl < 0.001f) return false;
+    nx /= nl;
+    ny /= nl;
+    // Only when pushing into the wall, not sliding along it.
+    const float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1]);
+    if (acc_len < 0.01f || (acc[0] * nx + acc[1] * ny) / acc_len > -0.7f) return false;
+    const float height = prop(pawn, "CollisionHeight").as_float();
+    const float radius = prop(pawn, "CollisionRadius").as_float();
+    const unreal::Vec3 loc = vec_of(prop(pawn, "Location"));
+    const float feet = loc[2] - height;
+    // Where the pawn would stand: a cylinder's width past its front.
+    const float reach = radius * 2.0f + 4.0f;
+    const float x = loc[0] - nx * reach, y = loc[1] - ny * reach;
+    auto floor = trace({x, y, feet + max_mount + 1.0f}, {x, y, feet + kMaxStepHeight});
+    if (!floor || floor->normal[2] < kMinFloorZ) return false;
+    const float top = floor->location[2];
+    if (top - feet <= kMaxStepHeight) return false;  // a step: walked onto
+    // Room for the cylinder: straight up from here, then across onto the ledge.
+    const float stand = top + height + kFloorGap;
+    if (trace(loc, {loc[0], loc[1], stand + height})) return false;
+    if (trace({loc[0], loc[1], stand + height * 0.5f}, {x, y, stand + height * 0.5f})) return false;
+    if (trace({loc[0], loc[1], stand}, {x, y, stand})) return false;
+    static Class* blocking = rt.find_class("Engine", "BlockingVolume");
+    Object* a = wall;
+    if (!a || (blocking && a->is_a(blocking))) a = level;
+    Value delta = prop(pawn, "Location");
+    set_vec(delta, {x - loc[0], y - loc[1], stand - loc[2]});
+    if (std::getenv("LAPIFORS_PHYS_LOG"))
+        std::fprintf(stderr, "phys: %s may mount %s: ledge %.0f above its feet\n", rt.describe(Value::object(pawn)).c_str(),
+                     rt.describe(Value::object(a)).c_str(), top - feet);
+    return rt.call(pawn, "Mount", {delta, Value::object(a)}).as_bool();
+}
+
 bool World::controlled_by_player(Object* pawn) {
     Object* c = prop(pawn, "Controller").o;
     static Class* player_controller = nullptr;
@@ -927,7 +1024,7 @@ void World::update_touching() {
     // colliders sit in a grid of cells on X and Y (large ones, like volumes
     // spanning a room, are tested by everything).
     // KW's collision shapes (Actor.CollideType): CT_Cylinder, an upright
-    // cylinder (CollisionWidth lifts it), or CT_Box, a box turned with the
+    // cylinder (CollisionWidth lowers it by half: see cylinder_drop), or CT_Box, a box turned with the
     // actor, CollisionRadius/Width/Height its half sizes on X/Y/Z.
     struct Cyl {
         unreal::Vec3 l;
@@ -960,7 +1057,7 @@ void World::update_touching() {
                 c.az[k] = t.m[8 + k];
             }
         } else {
-            c.l[2] += width;
+            c.l[2] -= width * 0.5f;
         }
     }
     // Whether a box and another shape (taken as an upright cylinder, or a
@@ -1061,9 +1158,13 @@ void World::tick_physics(float dt) {
     for (const auto& [pawn, mover] : mover_contacts_now_) {
         if (mover_contacts_.count({pawn, mover}) || prop(pawn, "bDeleteMe").as_bool() || prop(mover, "bDeleteMe").as_bool()) continue;
         if (std::getenv("LAPIFORS_MOVER_LOG"))
-            std::fprintf(stderr, "mover: %s bumps %s\n", rt.describe(Value::object(pawn)).c_str(), rt.describe(Value::object(mover)).c_str());
+        {
+            const unreal::Vec3 at = vec_of(prop(pawn, "Location"));
+            std::fprintf(stderr, "mover: %s at (%.0f,%.0f,%.0f) bumps %s\n", rt.describe(Value::object(pawn)).c_str(), at[0], at[1],
+                         at[2], rt.describe(Value::object(mover)).c_str());
+        }
         rt.call(mover, "Bump", {Value::object(pawn)});
-        rt.call(pawn, "Bump", {Value::object(mover)});
+        notify_bump(pawn, mover);
     }
     mover_contacts_ = mover_contacts_now_;
     place_bone_attachments();
@@ -1441,12 +1542,34 @@ void register_engine_natives(Runtime& rt) {
         // Coords: Origin, XAxis, YAxis, ZAxis.
         if (!rt.world || r.elems.size() < 4) return;
         r.elems[0] = W(rt).prop(self, "Location");
-        const float axes[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        unreal::Vec3 origin{};
+        unreal::Vec3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        if (W(rt).bone_coords(self, static_cast<NameId>(a[0]->i), origin, axes))
+            for (std::size_t k = 0; k < 3 && k < r.elems[0].elems.size(); ++k) r.elems[0].elems[k] = Value::flt(origin[k]);
         for (std::size_t i = 0; i < 3; ++i)
             if (r.elems[i + 1].elems.size() >= 3)
                 for (std::size_t k = 0; k < 3; ++k) r.elems[i + 1].elems[k] = Value::flt(axes[i][k]);
     });
-    A(SetBoneRotation) { USE; });
+    // SetBoneRotation(BoneName, BoneTurn, Space, Alpha): the bone turns by
+    // BoneTurn in its own space on top of its animation, weighted by Alpha
+    // (KW's head look turns heads toward what a character looks at). A zero
+    // turn or alpha takes the turn away.
+    A(SetBoneRotation) {
+        USE;
+        r = Value::boolean(false);
+        if (!rt.world || a.size() < 2 || !a[0]->i) return;
+        World::BoneTurn turn;
+        if (a[1]->elems.size() >= 3) {
+            turn.pitch = a[1]->elems[0].as_int();
+            turn.yaw = a[1]->elems[1].as_int();
+            turn.roll = a[1]->elems[2].as_int();
+        }
+        turn.alpha = a.size() > 3 && !(f.omitted & 8) ? a[3]->as_float() : 1.0f;
+        const std::pair<Object*, NameId> key{self, static_cast<NameId>(a[0]->i)};
+        if (turn.alpha <= 0 || (turn.pitch == 0 && turn.yaw == 0 && turn.roll == 0)) W(rt).bone_turns.erase(key);
+        else W(rt).bone_turns[key] = turn;
+        r = Value::boolean(true);
+    });
     A(DetachFromBone) {
         USE;
         if (rt.world && a[0]->o && W(rt).bone_attachments.erase(a[0]->o)) {
