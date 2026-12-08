@@ -280,6 +280,15 @@ bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop
         a.frame = 0;
     }
     a.sequence = sequence;
+    if (play_rate == 0 && !loop) {
+        // PlayAnim at rate 0 holds the first frame: the head-look controller
+        // poses the neck channel with the face's rest shape this way.
+        a.frame = 0;
+        a.rate = 0;
+        a.looping = false;
+        a.playing = false;
+        return true;
+    }
     a.rate = frames > 0 ? (play_rate > 0 ? play_rate : 1.0f) * fps / frames : 0;
     a.looping = loop;
     a.playing = true;
