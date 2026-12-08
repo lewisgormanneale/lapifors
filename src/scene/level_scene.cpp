@@ -33,6 +33,24 @@ std::uint8_t shade(const V3& normal) {
     return static_cast<std::uint8_t>(std::clamp(s, 0.0f, 1.0f) * 255.0f);
 }
 
+// UE2 surface poly flags that make an opaque texture see-through.
+BlendMode bsp_blend(std::uint32_t flags) {
+    if (flags & 0x40) return BlendMode::Modulated;    // PF_Modulated
+    if (flags & 0x4) return BlendMode::Translucent;   // PF_Translucent
+    if (flags & 0x2) return BlendMode::Masked;        // PF_Masked
+    return BlendMode::Opaque;
+}
+
+const char* blend_name(BlendMode b) {
+    switch (b) {
+    case BlendMode::Masked: return "masked";
+    case BlendMode::Translucent: return "translucent";
+    case BlendMode::Modulated: return "modulated";
+    case BlendMode::Alpha: return "alpha";
+    default: return "opaque";
+    }
+}
+
 class Builder {
 public:
     Builder(Scene& scene, PackageSet& set) : scene_(scene), set_(set) {}
@@ -42,13 +60,17 @@ public:
     }
 
     // Scene texture index and blend for a material reference, cached.
-    std::pair<int, BlendMode> material(const Package& pkg, ObjectRef ref) {
+    // `surface` is how the surface itself asks to be blended, which an
+    // opaque material takes on.
+    std::pair<int, BlendMode> material(const Package& pkg, ObjectRef ref, BlendMode surface = BlendMode::Opaque) {
         if (!ref) return {-1, BlendMode::Opaque};
         ObjectHandle key = set_.resolve(pkg, ref);
-        if (auto it = materials_.find(key); key && it != materials_.end()) return it->second;
+        const std::pair<ObjectHandle, BlendMode> cache_key{key, surface};
+        if (auto it = materials_.find(cache_key); key && it != materials_.end()) return it->second;
         std::pair<int, BlendMode> result{-1, BlendMode::Opaque};
         std::string error;
         auto m = resolve_material(set_, pkg, ref, error);
+        if (m && m->blend == BlendMode::Opaque) m->blend = surface;
         if (m) {
             result.second = m->blend;
             result.first = texture(*m, error);
@@ -75,7 +97,7 @@ public:
             ++scene_.stats.missing_materials;
             warn("material " + pkg.object_path(ref) + ": " + error);
         }
-        if (key) materials_[key] = result;
+        if (key) materials_[cache_key] = result;
         return result;
     }
 
@@ -83,7 +105,8 @@ public:
     // material's texture is its own, so other surfaces using the same
     // picture do not switch with it).
     int texture(const ResolvedMaterial& m, std::string& error) {
-        const TextureKey tkey{m.texture, m.pan_u, m.pan_v, m.material_switch};
+        const bool keep_alpha = !(m.blend == BlendMode::Opaque || m.blend == BlendMode::Modulated);
+        const TextureKey tkey{m.texture, m.pan_u, m.pan_v, m.material_switch, keep_alpha};
         if (auto it = textures_.find(tkey); it != textures_.end()) return it->second;
         auto img = load_texture(set_, m.texture, error);
         if (!img) return -1;
@@ -128,7 +151,13 @@ public:
                 }
             }
             if (mesh.indices.empty()) continue;
-            std::tie(mesh.texture, mesh.blend) = material(pkg, sec.material);
+            // The surface's own poly flags decide how an opaque texture
+            // blends (UE2's PF_Translucent, PF_Modulated and PF_Masked: a
+            // brush's glass sheets are translucent).
+            std::tie(mesh.texture, mesh.blend) = material(pkg, sec.material, bsp_blend(sec.poly_flags));
+            if (mesh.blend != BlendMode::Opaque)
+                scene_.stats.blended_bsp.push_back((sec.material ? pkg.object_path(sec.material) : std::string("none")) + " (" +
+                                                   blend_name(mesh.blend) + ")");
             scene_.meshes.push_back(std::move(mesh));
             scene_.draws.push_back({scene_.meshes.size() - 1, render::Mat4{}});
         }
@@ -180,8 +209,23 @@ public:
             std::tie(mesh.texture, mesh.blend) = material(*h.pkg, mat);
             scene_.meshes.push_back(std::move(mesh));
             sections.push_back(scene_.meshes.size() - 1);
+            section_slot_[scene_.meshes.size() - 1] = s;
         }
         return &sections;
+    }
+
+    // A copy of a static mesh section drawn with another material, cached.
+    std::size_t skinned(std::size_t mesh, const Package& pkg, ObjectRef skin) {
+        const ObjectHandle h = set_.resolve(pkg, skin);
+        if (!h) return mesh;
+        const auto key = std::make_pair(mesh, h);
+        if (auto it = skinned_.find(key); it != skinned_.end()) return it->second;
+        SceneMesh copy = scene_.meshes[mesh];
+        std::tie(copy.texture, copy.blend) = material(pkg, skin);
+        copy.name += " skin " + pkg.object_path(skin);
+        scene_.meshes.push_back(std::move(copy));
+        ++scene_.stats.skinned_sections;
+        return skinned_[key] = scene_.meshes.size() - 1;
     }
 
     void add_actor(const Package& pkg, ObjectRef ref) {
@@ -231,8 +275,14 @@ public:
         const V3 rotation{rot[0] * kRotatorToRadians, rot[1] * kRotatorToRadians, rot[2] * kRotatorToRadians};
         const render::Mat4 t = render::unreal_transform(location, rotation, scale3);
         ++scene_.stats.static_mesh_actors;
+        // An actor's Skins replace its static mesh's materials slot by slot,
+        // as in UE2 (UStaticMeshInstance/GetSkin): the train's car windows
+        // have no material of their own and take theirs from Skins.
+        const std::vector<ObjectRef> skins = props->object_array("Skins");
         auto& mine = scene_.actor_draws[pkg.object_name(ref)];
         for (std::size_t m : *sections) {
+            const std::size_t slot = section_slot_[m];
+            if (slot < skins.size() && skins[slot]) m = skinned(m, pkg, skins[slot]);
             mine.push_back(scene_.draws.size());
             scene_.draws.push_back({m, t});
             scene_.stats.static_mesh_triangles += scene_.meshes[m].indices.size() / 3;
@@ -360,23 +410,27 @@ private:
     std::map<ObjectRef, ZoneFog> zone_fog_;
     std::set<ObjectRef> sky_zones_;
     ObjectRef level_info_ = 0;
-    std::map<ObjectHandle, std::pair<int, BlendMode>> materials_;
+    std::map<std::pair<ObjectHandle, BlendMode>, std::pair<int, BlendMode>> materials_;
     // A texture, how fast it pans, and the material switch it shows through.
     struct TextureKey {
         ObjectHandle texture;
         float pan_u = 0, pan_v = 0;
         ObjectHandle via_switch;
+        bool keep_alpha = false;
         bool operator<(const TextureKey& o) const {
             if (texture < o.texture || o.texture < texture) return texture < o.texture;
             if (pan_u != o.pan_u) return pan_u < o.pan_u;
             if (pan_v != o.pan_v) return pan_v < o.pan_v;
-            return via_switch < o.via_switch;
+            if (via_switch < o.via_switch || o.via_switch < via_switch) return via_switch < o.via_switch;
+            return keep_alpha < o.keep_alpha;
         }
     };
     std::map<TextureKey, int> textures_;
     std::map<ObjectHandle, std::size_t> switch_slots_;
     std::map<int, int> switched_textures_;  // texture index -> material switch
     std::map<ObjectHandle, std::vector<std::size_t>> static_meshes_;
+    std::map<std::size_t, std::size_t> section_slot_;  // scene mesh -> its static mesh section (material slot)
+    std::map<std::pair<std::size_t, ObjectHandle>, std::size_t> skinned_;
 };
 
 }  // namespace

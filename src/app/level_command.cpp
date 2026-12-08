@@ -159,6 +159,8 @@ int print_scene(const fs::path& path) {
     std::printf("BSP:       %zu triangles\n", s->stats.bsp_triangles);
     std::printf("meshes:    %zu static mesh actors, %zu triangles drawn\n", s->stats.static_mesh_actors,
                 s->stats.static_mesh_triangles);
+    if (s->stats.skinned_sections)
+        std::printf("           %zu section(s) drawn with an actor's Skins\n", s->stats.skinned_sections);
     std::printf("terrain:   %zu (%zu triangles over all layers)\n", s->stats.terrains, s->stats.terrain_triangles);
     if (s->stats.terrain_guide_layers)
         std::printf("           %zu layer(s) left out: deco painting guides\n", s->stats.terrain_guide_layers);
@@ -173,6 +175,12 @@ int print_scene(const fs::path& path) {
                         m.texture >= 0 ? s->textures[static_cast<std::size_t>(m.texture)].name.c_str() : "(no texture)",
                         weight * 100);
         }
+    if (!s->stats.blended_bsp.empty()) {
+        std::map<std::string, int> counts;
+        for (const auto& b : s->stats.blended_bsp) ++counts[b];
+        std::printf("BSP blend: %zu section(s) see-through by their surface flags\n", s->stats.blended_bsp.size());
+        for (const auto& [name, n] : counts) std::printf("           %s x%d\n", name.c_str(), n);
+    }
     std::printf("textures:  %zu (%.1f megatexels)\n", s->textures.size(), static_cast<double>(texels) / 1e6);
     for (const auto& t : s->textures)
         if (t.pan_u != 0 || t.pan_v != 0)

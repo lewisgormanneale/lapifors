@@ -46,6 +46,8 @@ struct SceneStats {
     std::size_t terrain_guide_layers = 0;  // deco painting guides left out
     std::size_t missing_materials = 0;
     std::size_t skipped_actors = 0;
+    std::size_t skinned_sections = 0;      // static mesh sections drawn with an actor's Skins
+    std::vector<std::string> blended_bsp;  // BSP sections drawn see-through by their poly flags: "material (blend)"
 };
 
 // A zone's distance fog (ZoneInfo.bDistanceFog and friends).

@@ -517,7 +517,7 @@ private:
         for (const auto& [a, draws] : movers_) {
             render::Mat4 t;
             t.m.fill(0);  // drawn nowhere
-            if (!rt.prop(a, "bDeleteMe").as_bool() && !rt.prop(a, "bHidden").as_bool()) {
+            if (actor_drawn(rt, a)) {
                 std::array<float, 3> location{}, rotation{}, scale{};
                 const vm::Value& l = rt.prop(a, "Location");
                 const vm::Value& r = rt.prop(a, "Rotation");
@@ -573,7 +573,7 @@ private:
 
     void queue_actor(vm::World& world, vm::Object* a) {
         vm::Runtime& rt = world.rt;
-        if (rt.prop(a, "bDeleteMe").as_bool() || rt.prop(a, "bHidden").as_bool()) return;
+        if (!actor_drawn(rt, a)) return;
         if (rt.prop(a, "DrawType").as_int() != 2) return;
         vm::Object* mesh = rt.prop(a, "Mesh").o;
         if (!mesh || !mesh->source) return;
