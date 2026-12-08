@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <unordered_map>
 
 #include "platform/text.h"
 #include "unreal/bsp_trace.h"
@@ -623,7 +624,8 @@ void World::walk_or_fall(Object* a, float dt) {
         bool& flag;
         ~PolygonMode() { flag = false; }
     } polygon_mode{polygon_traces_};
-    polygon_traces_ = !std::getenv("LAPIFORS_NO_THROUGH");
+    static const bool no_through = std::getenv("LAPIFORS_NO_THROUGH") != nullptr;
+    polygon_traces_ = !no_through;
     unreal::Vec3 vel = vec_of(prop(a, "Velocity"));
     if (physics == kPhysWalking) {
         // Acceleration (set by the controller) drives horizontal velocity.
@@ -647,7 +649,17 @@ void World::walk_or_fall(Object* a, float dt) {
         }
         vel[2] = 0;
     } else {
-        vel[2] += kDefaultGravity * dt;
+        // Gravity from the actor's physics volume, plus any steady push a
+        // script gives it (ConstantAcceleration: Carpe Retractum's pull).
+        float gravity = kDefaultGravity;
+        if (Object* volume = prop(a, "PhysicsVolume").o) {
+            const unreal::Vec3 g = vec_of(prop(volume, "Gravity"));
+            if (g[2] != 0) gravity = g[2];
+        }
+        const unreal::Vec3 push = vec_of(prop(a, "ConstantAcceleration"));
+        vel[0] += push[0] * dt;
+        vel[1] += push[1] * dt;
+        vel[2] += (gravity + push[2]) * dt;
     }
     // Move, stopping short of walls and sliding along them.
     unreal::Vec3 target{loc[0] + vel[0] * dt, loc[1] + vel[1] * dt, loc[2] + vel[2] * dt};
@@ -883,20 +895,61 @@ void World::update_touching() {
             !prop(pair.second, "bDeleteMe").as_bool() && prop(pair.first, "bCollideActors").as_bool() &&
             prop(pair.second, "bCollideActors").as_bool())
             now.insert(pair);
-    for (Object* m : colliders) {
-        if (!moved.count(m)) continue;
-        const unreal::Vec3 ml = vec_of(prop(m, "Location"));
-        const float mr = prop(m, "CollisionRadius").as_float(), mh = prop(m, "CollisionHeight").as_float();
-        for (Object* o : colliders) {
-            if (o == m) continue;
-            const unreal::Vec3 ol = vec_of(prop(o, "Location"));
-            const float r = mr + prop(o, "CollisionRadius").as_float();
-            const float h = mh + prop(o, "CollisionHeight").as_float();
-            const float dx = ml[0] - ol[0], dy = ml[1] - ol[1];
-            if (dx * dx + dy * dy > r * r || std::fabs(ml[2] - ol[2]) > h) continue;
-            // One record per pair, whichever moved.
-            now.insert(m < o ? std::make_pair(m, o) : std::make_pair(o, m));
+    // Each moved actor is tested against the colliders near it: the
+    // colliders sit in a grid of cells on X and Y (large ones, like volumes
+    // spanning a room, are tested by everything).
+    struct Cyl {
+        unreal::Vec3 l;
+        float r, h;
+    };
+    std::vector<Cyl> cyl(colliders.size());
+    for (std::size_t i = 0; i < colliders.size(); ++i)
+        cyl[i] = {vec_of(prop(colliders[i], "Location")), prop(colliders[i], "CollisionRadius").as_float(),
+                  prop(colliders[i], "CollisionHeight").as_float()};
+    constexpr float kCell = 512.0f;
+    constexpr int kMaxSpan = 4;  // cells across; wider colliders go in `large`
+    const auto cell_of = [](float v) { return static_cast<std::int64_t>(std::floor(v / kCell)); };
+    const auto key_of = [](std::int64_t x, std::int64_t y) { return (x << 32) ^ (y & 0xffffffff); };
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> grid;
+    std::vector<std::uint32_t> large;
+    for (std::size_t i = 0; i < colliders.size(); ++i) {
+        const Cyl& c = cyl[i];
+        const std::int64_t x0 = cell_of(c.l[0] - c.r), x1 = cell_of(c.l[0] + c.r);
+        const std::int64_t y0 = cell_of(c.l[1] - c.r), y1 = cell_of(c.l[1] + c.r);
+        if (x1 - x0 >= kMaxSpan || y1 - y0 >= kMaxSpan) {
+            large.push_back(static_cast<std::uint32_t>(i));
+            continue;
         }
+        for (std::int64_t x = x0; x <= x1; ++x)
+            for (std::int64_t y = y0; y <= y1; ++y) grid[key_of(x, y)].push_back(static_cast<std::uint32_t>(i));
+    }
+    const auto test = [&](std::size_t mi, std::size_t oi) {
+        if (mi == oi) return;
+        const Cyl& m = cyl[mi];
+        const Cyl& o = cyl[oi];
+        const float r = m.r + o.r, h = m.h + o.h;
+        const float dx = m.l[0] - o.l[0], dy = m.l[1] - o.l[1];
+        if (dx * dx + dy * dy > r * r || std::fabs(m.l[2] - o.l[2]) > h) return;
+        // One record per pair, whichever moved.
+        Object* a = colliders[mi];
+        Object* b = colliders[oi];
+        now.insert(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
+    };
+    for (std::size_t mi = 0; mi < colliders.size(); ++mi) {
+        if (!moved.count(colliders[mi])) continue;
+        const Cyl& m = cyl[mi];
+        const bool m_large = cell_of(m.l[0] + m.r) - cell_of(m.l[0] - m.r) >= kMaxSpan ||
+                             cell_of(m.l[1] + m.r) - cell_of(m.l[1] - m.r) >= kMaxSpan;
+        if (m_large) {  // a large mover: everything
+            for (std::size_t oi = 0; oi < colliders.size(); ++oi) test(mi, oi);
+            continue;
+        }
+        for (std::uint32_t oi : large) test(mi, oi);
+        // Colliders spanning several cells are met more than once: `now` is a set.
+        for (std::int64_t x = cell_of(m.l[0] - m.r); x <= cell_of(m.l[0] + m.r); ++x)
+            for (std::int64_t y = cell_of(m.l[1] - m.r); y <= cell_of(m.l[1] + m.r); ++y)
+                if (auto it = grid.find(key_of(x, y)); it != grid.end())
+                    for (std::uint32_t oi : it->second) test(mi, oi);
     }
     static const bool log = std::getenv("LAPIFORS_TOUCH_LOG") != nullptr;
     for (const auto& pair : now)
@@ -1112,6 +1165,30 @@ void register_engine_natives(Runtime& rt) {
     A(SetStaticMesh) { USE; if (rt.world) W(rt).prop(self, "StaticMesh") = Value::object(a[0]->o); });
     A(LinkMesh) { USE; if (rt.world) W(rt).prop(self, "Mesh") = Value::object(a[0]->o); });
     A(SetOpacity) { USE; });
+    // Tints the actor's skin (the game fades characters in and out with
+    // its alpha): stored in SkinColorModifier, a Color; parts left out keep
+    // their value.
+    A(SetSkinColor) {
+        USE;
+        if (!rt.world) return;
+        Class* actor_class = rt.find_class("Engine", "Actor");
+        Property* prop = actor_class ? actor_class->find_property(intern("SkinColorModifier")) : nullptr;
+        if (!prop || !prop->struct_type) return;
+        Value& c = W(rt).prop(self, "SkinColorModifier");
+        if (c.type != ValueType::Struct) {
+            c = Value();
+            c.type = ValueType::Struct;
+        }
+        const char* names[4] = {"R", "G", "B", "A"};
+        for (int k = 0; k < 4; ++k) {
+            if (f.omitted & (1u << k)) continue;
+            Property* part = prop->struct_type->find_property(intern(names[k]));
+            if (!part) continue;
+            const auto slot = static_cast<std::size_t>(part->slot);
+            if (c.elems.size() <= slot) c.elems.resize(slot + 1, Value::byte(0));
+            c.elems[slot] = Value::byte(static_cast<std::uint8_t>(a[k]->as_int()));
+        }
+    });
     // Animation: one channel per actor, timed from the mesh's sequences.
     A(PlayAnim) {
         USE;
@@ -1249,6 +1326,14 @@ void register_engine_natives(Runtime& rt) {
         *a[1] = Value::name(an->sequence);
         *a[2] = Value::flt(an->frame);
         *a[3] = Value::flt(an->playing ? an->rate : 0);
+    });
+    // GetAnimTime(Channel): how far the channel's animation has played, 0 to 1.
+    A(GetAnimTime) {
+        USE;
+        r = Value::flt(0);
+        if (!rt.world) return;
+        const World::Anim* an = W(rt).anim(self, (f.omitted & 1) ? 0 : a[0]->as_int());
+        if (an) r = Value::flt(an->frame);
     });
     A(AnimIsInGroup) { USE; r = Value::boolean(false); });
     A(EnableChannelNotify) { USE; });
