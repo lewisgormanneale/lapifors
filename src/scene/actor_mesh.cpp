@@ -291,7 +291,8 @@ bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& la
         // Script bone turns, in each bone's own space: Unreal's rotator is
         // yaw about Z, then pitch (raising X toward Z), then roll. Skeletal
         // rotations here are the conjugates of Unreal's quaternions (the
-        // stored bone quaternions are), so the turn is too.
+        // stored bone quaternions are), so yaw and roll turn the other way
+        // (checked against the game's head look, which uses both).
         for (const BoneTurn& turn : turns) {
             const int i = find_bone(model, turn.bone);
             if (i < 0 || turn.alpha <= 0) continue;
@@ -301,7 +302,7 @@ bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& la
                 t.rotation[static_cast<std::size_t>(axis)] = std::sin(angle * 0.5f);
                 return t;
             };
-            const BoneTransform r = compose(axis_turn(0, turn.roll), compose(axis_turn(1, turn.pitch), axis_turn(2, -turn.yaw)));
+            const BoneTransform r = compose(axis_turn(0, -turn.roll), compose(axis_turn(1, turn.pitch), axis_turn(2, -turn.yaw)));
             const auto bi = static_cast<std::size_t>(i);
             local[bi] = blend(local[bi], compose(local[bi], r), std::min(turn.alpha, 1.0f));
         }

@@ -17,6 +17,10 @@
 
 #include "vm/runtime.h"
 
+namespace lapifors::scene {
+struct ActorModel;
+}
+
 namespace lapifors::vm {
 
 class ParticleSystem;
@@ -111,6 +115,11 @@ struct World {
         float alpha = 0;
     };
     std::map<std::pair<Object*, NameId>, BoneTurn> bone_turns;
+    // Where a bone of an actor's skeletal mesh is now, in the world (its
+    // animation posed, the mesh placed as it is drawn): origin and X/Y/Z
+    // axes. False when the actor has no such bone.
+    bool bone_coords(Object* actor, NameId bone, unreal::Vec3& origin, unreal::Vec3 axes[3]);
+    std::map<Object*, std::shared_ptr<scene::ActorModel>> bone_models;  // by Mesh, for bone_coords
     // The static mesh actor or volume a collision triangle belongs to (a hit's owner), or nullptr.
     Object* collision_owner(std::uint32_t owner) const {
         return owner > 0 && owner <= collision_owners_.size() ? collision_owners_[owner - 1] : nullptr;
@@ -241,6 +250,7 @@ private:
     void notify_bump(Object* actor, Object* other);
     void notify_landed(Object* actor, const Value& normal);
     void notify_hit_wall(Object* actor, const Value& normal, Object* wall);
+    bool try_mount(Object* pawn, const unreal::Vec3& wall_normal, Object* wall);
     void set_floor_base(Object* pawn, Object* floor_actor);
     void walk_or_fall(Object* a, float dt);
     // traces.cpp: the simple physics modes.

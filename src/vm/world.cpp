@@ -772,6 +772,9 @@ void World::walk_or_fall(Object* a, float dt) {
                 Object* wall = wall_actor ? wall_actor
                                : wall_owner && wall_owner <= collision_owners_.size() ? collision_owners_[wall_owner - 1]
                                                                                        : prop(a, "Level").o;
+                // KW's mounting: a walking pawn pushing into a ledge it can
+                // climb (Pawn.MaxMountHeight) gets the Mount event.
+                if (physics == kPhysWalking && try_mount(a, n, wall)) return;
                 const unreal::Vec3 vel_before = vec_of(prop(a, "Velocity"));
                 const unreal::Vec3 loc_before = vec_of(prop(a, "Location"));
                 notify_hit_wall(a, hit_normal, wall);
@@ -929,6 +932,53 @@ void World::notify_hit_wall(Object* actor, const Value& normal, Object* wall) {
         c && rt.call(c, "NotifyHitWall", {normal, Value::object(wall)}).as_bool())
         return;
     if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "HitWall", {normal, Value::object(wall)});
+}
+
+// KW's native mount detection ("Called when physics detects a mount
+// situation"): a walking pawn with a MaxMountHeight, pushed (by its
+// Acceleration) into a wall whose top is a floor no higher than that above
+// its feet, with room for its cylinder up there, gets Pawn.Mount(Delta, A):
+// Delta from its Location to where it would stand on the ledge, A the wall's
+// actor (the LevelInfo for the level's geometry and blocking volumes, whose
+// climbable parts are marked by MountVolumes). The script decides the rest
+// (CanDoMount, MountVolume or bIsMountable, the climb animation).
+bool World::try_mount(Object* pawn, const unreal::Vec3& wall_normal, Object* wall) {
+    const float max_mount = prop(pawn, "MaxMountHeight").as_float();
+    if (max_mount <= 0) return false;
+    const unreal::Vec3 acc = vec_of(prop(pawn, "Acceleration"));
+    float nx = wall_normal[0], ny = wall_normal[1];
+    const float nl = std::sqrt(nx * nx + ny * ny);
+    if (nl < 0.001f) return false;
+    nx /= nl;
+    ny /= nl;
+    // Only when pushing into the wall, not sliding along it.
+    const float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1]);
+    if (acc_len < 0.01f || (acc[0] * nx + acc[1] * ny) / acc_len > -0.7f) return false;
+    const float height = prop(pawn, "CollisionHeight").as_float();
+    const float radius = prop(pawn, "CollisionRadius").as_float();
+    const unreal::Vec3 loc = vec_of(prop(pawn, "Location"));
+    const float feet = loc[2] - height;
+    // Where the pawn would stand: a cylinder's width past its front.
+    const float reach = radius * 2.0f + 4.0f;
+    const float x = loc[0] - nx * reach, y = loc[1] - ny * reach;
+    auto floor = trace({x, y, feet + max_mount + 1.0f}, {x, y, feet + kMaxStepHeight});
+    if (!floor || floor->normal[2] < kMinFloorZ) return false;
+    const float top = floor->location[2];
+    if (top - feet <= kMaxStepHeight) return false;  // a step: walked onto
+    // Room for the cylinder: straight up from here, then across onto the ledge.
+    const float stand = top + height + kFloorGap;
+    if (trace(loc, {loc[0], loc[1], stand + height})) return false;
+    if (trace({loc[0], loc[1], stand + height * 0.5f}, {x, y, stand + height * 0.5f})) return false;
+    if (trace({loc[0], loc[1], stand}, {x, y, stand})) return false;
+    static Class* blocking = rt.find_class("Engine", "BlockingVolume");
+    Object* a = wall;
+    if (!a || (blocking && a->is_a(blocking))) a = level;
+    Value delta = prop(pawn, "Location");
+    set_vec(delta, {x - loc[0], y - loc[1], stand - loc[2]});
+    if (std::getenv("LAPIFORS_PHYS_LOG"))
+        std::fprintf(stderr, "phys: %s may mount %s: ledge %.0f above its feet\n", rt.describe(Value::object(pawn)).c_str(),
+                     rt.describe(Value::object(a)).c_str(), top - feet);
+    return rt.call(pawn, "Mount", {delta, Value::object(a)}).as_bool();
 }
 
 bool World::controlled_by_player(Object* pawn) {
@@ -1492,7 +1542,10 @@ void register_engine_natives(Runtime& rt) {
         // Coords: Origin, XAxis, YAxis, ZAxis.
         if (!rt.world || r.elems.size() < 4) return;
         r.elems[0] = W(rt).prop(self, "Location");
-        const float axes[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        unreal::Vec3 origin{};
+        unreal::Vec3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        if (W(rt).bone_coords(self, static_cast<NameId>(a[0]->i), origin, axes))
+            for (std::size_t k = 0; k < 3 && k < r.elems[0].elems.size(); ++k) r.elems[0].elems[k] = Value::flt(origin[k]);
         for (std::size_t i = 0; i < 3; ++i)
             if (r.elems[i + 1].elems.size() >= 3)
                 for (std::size_t k = 0; k < 3; ++k) r.elems[i + 1].elems[k] = Value::flt(axes[i][k]);
