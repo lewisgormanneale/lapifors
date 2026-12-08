@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -16,6 +17,7 @@
 #include "unreal/tri_collision.h"
 
 #include "vm/runtime.h"
+#include "render/types.h"
 
 namespace lapifors::scene {
 struct ActorModel;
@@ -25,6 +27,9 @@ namespace lapifors::vm {
 
 class ParticleSystem;
 class FluidSystem;
+
+// Unreal's fixedTurn (rotator units): toward desired the short way, at most delta.
+int fixed_turn(int current, int desired, int delta);
 
 // KW's Actor.CollideType CT_Cylinder (0) uses CollisionWidth as the
 // cylinder's vertical offset: its middle sits CollisionWidth / 2 below
@@ -119,7 +124,6 @@ struct World {
     // animation posed, the mesh placed as it is drawn): origin and X/Y/Z
     // axes. False when the actor has no such bone.
     bool bone_coords(Object* actor, NameId bone, unreal::Vec3& origin, unreal::Vec3 axes[3]);
-    std::map<Object*, std::shared_ptr<scene::ActorModel>> bone_models;  // by Mesh, for bone_coords
     // The static mesh actor or volume a collision triangle belongs to (a hit's owner), or nullptr.
     Object* collision_owner(std::uint32_t owner) const {
         return owner > 0 && owner <= collision_owners_.size() ? collision_owners_[owner - 1] : nullptr;
@@ -196,10 +200,29 @@ struct World {
     // Actors attached to another's bone (AttachToBone), and placing them.
     std::map<Object*, Object*> bone_attachments;
     void place_bone_attachments();
+    // Skeletons (bones.cpp): an actor's bone (None: the root) posed as it is
+    // now, in the world, as a matrix (origin and unit axes); its turn
+    // relative to its parent bone or in the world; its index (-1: none).
+    bool bone_coords(Object* actor, NameId bone, render::Mat4& out);
+    bool bone_rotation(Object* actor, NameId bone, bool world_space, std::array<int, 3>& out);
+    int bone_index(Object* actor, NameId bone);
+    void forget_bone_pose(Object* actor) { bone_poses_.erase(actor); }
     // Whether Lapifors could read any animation sequences for a mesh.
     bool mesh_has_sequences(Object* mesh) { return mesh && !sequences(mesh).empty(); }
     // A mover's bounds where it is now (for the native GetMoverCollision).
     bool mover_bounds(Object* mover, unreal::Vec3& min, unreal::Vec3& max) const;
+
+    // Volumes and zones (volumes.cpp): whether a point is inside a volume's
+    // brush, whether an actor's cylinder reaches into one, the PhysicsVolume
+    // and zone at a point, and moving an actor's PhysicsVolume, HeadVolume and
+    // Region to where it is now, with the engine's events unless `quiet`.
+    bool volume_contains(Object* volume, const unreal::Vec3& point);
+    bool volume_overlaps(Object* volume, Object* actor);
+    bool volume_line(Object* volume, const unreal::Vec3& start, const unreal::Vec3& end, float& time, unreal::Vec3& normal);
+    unreal::Vec3 volume_local(Object* volume, const unreal::Vec3& point, bool direction = false);
+    Object* physics_volume_at(const unreal::Vec3& point);
+    Object* zone_at(const unreal::Vec3& point);
+    void update_zone(Object* actor, bool quiet = false);
 
 private:
     bool ticked_ = false;
@@ -254,9 +277,11 @@ private:
     void set_floor_base(Object* pawn, Object* floor_actor);
     void walk_or_fall(Object* a, float dt);
     // traces.cpp: the simple physics modes.
-    static constexpr int kPhysRotating = 5, kPhysProjectile = 6, kPhysTrailer = 10;
+    static constexpr int kPhysFlying = 4, kPhysSwimming = 3, kPhysRotating = 5, kPhysProjectile = 6, kPhysInterpolating = 7, kPhysMovingBrush = 8, kPhysTrailer = 10;
     void move_projectile(Object* a, float dt);
-    void rotate_actor(Object* a, float dt);
+    void physics_rotation(Object* a, float dt);
+    void fly_or_swim(Object* a, float dt);
+    int pawn_rotation(Object* pawn, std::array<int, 3> desired, float dt, int default_yaw_rate);
     void trail_owner(Object* a);
     // Navigation (navigation.cpp)
     struct Move {
@@ -279,6 +304,43 @@ private:
     void forget_navigation(Object* a);
     bool ai_moving(Object* pawn) const;  // an AI MoveTo/MoveToward steers it
     void build_mesh_collision(const unreal::Package& pkg, const std::vector<unreal::ObjectRef>& refs);
+    struct BonePose;
+    std::map<Object*, std::shared_ptr<const scene::ActorModel>> skeletons_;  // by mesh; null: not skeletal
+    std::map<Object*, std::shared_ptr<BonePose>> bone_poses_;              // by actor
+    const BonePose* bone_pose(Object* actor);
+    struct VolumeShape;
+    // Where a volume's brush sits (volumes.cpp): its world bounds `lo`/`hi`.
+    struct VolumePlace {
+        unreal::Vec3 loc{}, post{1, 1, 1}, main{1, 1, 1}, pivot{};
+        bool turned = false;
+        render::Mat4 rot;
+        unreal::Vec3 lo{}, hi{};
+    };
+    std::map<Object*, std::shared_ptr<VolumePlace>> volume_places_;
+    const VolumePlace& volume_place(Object* volume);
+    std::map<const Object*, std::shared_ptr<VolumeShape>> volume_shapes_;  // by brush model
+    std::vector<Object*> physics_volumes_;
+    // Per physics volume (same order): its world box, and whether it can move.
+    struct PhysicsVolumeBox { const VolumePlace* place; bool fixed; };
+    std::vector<PhysicsVolumeBox> physics_volume_boxes_;
+    void place_physics_volumes(bool moved_only = false);
+    // The actors that can move, each with where its zone was last found
+    // (rebuilt when actors come or go).
+    struct ZoneWatch { Object* actor; std::size_t location_slot; unreal::Vec3 last; };
+    std::vector<ZoneWatch> zone_watch_;
+    bool zone_watch_stale_ = true;
+    Object* default_volume_ = nullptr;  // the level's DefaultPhysicsVolume
+    Class* volume_class_ = nullptr;
+    Class* physics_volume_class_ = nullptr;
+    Class* pawn_class_ = nullptr;
+    Class* pawn_class() {
+        if (!pawn_class_) pawn_class_ = rt.find_class("Engine", "Pawn");
+        return pawn_class_;
+    }
+    const VolumeShape* volume_shape(Object* volume);
+    void start_zones();
+    void note_spawned_volume(Object* actor);
+    void update_zones();
     void begin_play(Object* a);
     void assign_location(Object* a, const Value& v);
 };
@@ -287,5 +349,11 @@ private:
 void register_engine_natives(Runtime& rt);
 // The Controller and Pawn natives for paths and AI movement (navigation.cpp).
 void register_navigation_natives(Runtime& rt);
+// GetBoneCoords, GetBoneRotation, HasBone, GetRootLocation/Rotation (bones.cpp).
+void register_bone_natives(Runtime& rt);
+// A matrix's turn as a rotator (pitch, yaw, roll).
+std::array<int, 3> rotator_of(const render::Mat4& m);
+// Volume.Encompasses (volumes.cpp).
+void register_volume_natives(Runtime& rt);
 
 }  // namespace lapifors::vm

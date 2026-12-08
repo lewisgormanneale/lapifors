@@ -81,6 +81,7 @@ int usage() {
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
+                 "       lapifors vm <system folder> --audit\n"
                  "\n"
                  "--link-all links every script class (properties, functions, states and\n"
                  "default properties) and reports any that fail.\n"
@@ -106,7 +107,9 @@ int usage() {
                  "(load_object logs object loading).\n"
                  "--sounds prints, each second, the sounds playing: distance, radius and the\n"
                  "gain in each ear, as heard from the camera.\n"
-                 "--decompile prints a class, function or state's compiled script as text.\n");
+                 "--decompile prints a class, function or state's compiled script as text.\n"
+                 "--audit lists every native and event the packages declare and marks the\n"
+                 "natives Lapifors does not implement (see docs/ENGINE_AUDIT.md).\n");
     return 1;
 }
 
@@ -416,6 +419,56 @@ int run_vm(std::span<char*> args) {
                     s.states, s.functions, s.objects);
         std::printf("failed:    %zu\n", failed);
         return failed == 0 ? 0 : 1;
+    }
+    if (args.size() >= 2 && std::string_view(args[1]) == "--audit") {
+        // Every native and event the script packages declare, and which
+        // natives Lapifors does not implement (see docs/ENGINE_AUDIT.md).
+        vm::register_engine_natives(rt);
+        vm::register_canvas_natives(rt);
+        vm::register_gui_natives(rt);
+        vm::register_engine_loop_natives(rt);
+        vm::GameEngine engine(rt);
+        std::vector<fs::path> files;
+        std::error_code ec;
+        for (const auto& e : fs::directory_iterator(system, ec))
+            if (e.is_regular_file() && to_lower(path_to_utf8(e.path().extension())) == ".u") files.push_back(e.path());
+        std::sort(files.begin(), files.end());
+        std::size_t natives = 0, missing = 0, events = 0;
+        auto report = [&](const std::string& pkg_name, vm::Function* fn) {
+            if (fn->is(vm::kFuncNative)) {
+                ++natives;
+                const bool have = fn->is(vm::kFuncIterator) ? rt.iterator(*fn) != nullptr : rt.native(*fn) != nullptr;
+                if (!have) ++missing;
+                std::printf("native %s %s %s%s%s\n", have ? "ok     " : "MISSING", fn->path.c_str(), pkg_name.c_str(),
+                            fn->is(vm::kFuncLatent) ? " latent" : "", fn->is(vm::kFuncIterator) ? " iterator" : "");
+            } else if (fn->is(vm::kFuncEvent)) {
+                ++events;
+                std::printf("event  %s %s\n", fn->path.c_str(), pkg_name.c_str());
+            }
+        };
+        for (const auto& f : files) {
+            const std::string pkg_name = path_to_utf8(f.stem());
+            const unreal::Package* pkg = rt.packages().get(pkg_name);
+            if (!pkg) continue;
+            for (std::size_t i = 0; i < pkg->exports().size(); ++i) {
+                if (pkg->exports()[i].class_ref != 0) continue;
+                const std::string cls_name = pkg->object_name(static_cast<unreal::ObjectRef>(i + 1));
+                vm::Class* cls = nullptr;
+                try {
+                    cls = rt.find_class(pkg_name, cls_name);
+                } catch (const std::exception&) {
+                }
+                if (!cls) continue;
+                std::vector<vm::Function*> fns;
+                for (auto& [n, fn] : cls->functions) fns.push_back(fn);
+                for (auto& [n, st] : cls->states)
+                    for (auto& [fn_name, fn] : st->functions) fns.push_back(fn);
+                std::sort(fns.begin(), fns.end(), [](auto* a, auto* b) { return a->path < b->path; });
+                for (vm::Function* fn : fns) report(pkg_name, fn);
+            }
+        }
+        std::printf("natives:   %zu declared, %zu not implemented; events: %zu declared\n", natives, missing, events);
+        return 0;
     }
     if (args.size() >= 3 && std::string_view(args[1]) == "--map") {
         vm::register_engine_natives(rt);

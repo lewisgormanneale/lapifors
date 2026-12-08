@@ -242,6 +242,25 @@ BoneTransform blend(const BoneTransform& a, const BoneTransform& b, float t) {
 bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& layers,
                        std::vector<std::vector<render::Vertex>>& parts, std::vector<BoneTransform>& bones_out,
                        const std::vector<BoneTurn>& turns) {
+    std::vector<BoneTransform> world;
+    if (!pose_actor_bones(model, layers, world, turns)) return false;
+    const std::vector<Vec3> points = skin(model.mesh, world);
+    parts.resize(model.drawable.meshes.size());
+    for (std::size_t p = 0; p < model.drawable.meshes.size(); ++p) {
+        parts[p] = model.drawable.meshes[p].vertices;
+        const auto& wedges = model.part_wedges[p];
+        for (std::size_t v = 0; v < parts[p].size() && v < wedges.size(); ++v) {
+            const auto point = model.mesh.wedges[wedges[v]].point;
+            if (point >= points.size()) continue;
+            for (int c = 0; c < 3; ++c) parts[p][v].position[c] = points[point][static_cast<std::size_t>(c)];
+        }
+    }
+    bones_out = std::move(world);
+    return true;
+}
+
+bool pose_actor_bones(const ActorModel& model, const std::vector<AnimLayer>& layers, std::vector<BoneTransform>& bones_out,
+                      const std::vector<BoneTurn>& turns) {
     if (layers.empty()) return false;
     bool posed = false;
     std::vector<BoneTransform> world;
@@ -309,17 +328,6 @@ bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& la
         world = to_world(model.mesh, local);
     }
     if (!posed) return false;
-    const std::vector<Vec3> points = skin(model.mesh, world);
-    parts.resize(model.drawable.meshes.size());
-    for (std::size_t p = 0; p < model.drawable.meshes.size(); ++p) {
-        parts[p] = model.drawable.meshes[p].vertices;
-        const auto& wedges = model.part_wedges[p];
-        for (std::size_t v = 0; v < parts[p].size() && v < wedges.size(); ++v) {
-            const auto point = model.mesh.wedges[wedges[v]].point;
-            if (point >= points.size()) continue;
-            for (int c = 0; c < 3; ++c) parts[p][v].position[c] = points[point][static_cast<std::size_t>(c)];
-        }
-    }
     bones_out = std::move(world);
     return true;
 }

@@ -73,12 +73,22 @@ bool enter_cylinder(const Vec3& s, const Vec3& e, const Vec3& c, float r, float 
 
 std::vector<World::ActorHit> World::trace_actors(const Vec3& start, const Vec3& end, const Vec3& extent, Object* source) {
     std::vector<ActorHit> hits;
+    if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");
     Object* mover = nullptr;
     const auto level_hit = trace(start, end, &mover);
     const float stop = level_hit ? level_hit->time : 1.0f;
     const bool zero_extent = extent[0] == 0 && extent[1] == 0 && extent[2] == 0;
     for (Object* a : actors) {
         if (a == source || a == level || prop(a, "bDeleteMe").as_bool() || !prop(a, "bCollideActors").as_bool()) continue;
+        // Volumes are met by their brush (KW finds water surfaces this way).
+        if (volume_class_ && a->is_a(volume_class_)) {
+            ActorHit hit;
+            if (!zero_extent || !volume_line(a, start, end, hit.time, hit.normal) || hit.time >= stop) continue;
+            hit.actor = a;
+            for (std::size_t k = 0; k < 3; ++k) hit.location[k] = start[k] + (end[k] - start[k]) * hit.time;
+            hits.push_back(hit);
+            continue;
+        }
         if (!collides_as_cylinder(a) || is_mover(a)) continue;
         if (!prop(a, zero_extent ? "bBlockZeroExtentTraces" : "bBlockNonZeroExtentTraces").as_bool()) continue;
         const float r = prop(a, "CollisionRadius").as_float() + std::max(extent[0], extent[1]);
@@ -119,11 +129,13 @@ void World::move_projectile(Object* a, float dt) {
     std::optional<unreal::BspHit> level_hit;
     if (prop(a, "bCollideWorld").as_bool()) level_hit = trace(start, end, &wall);
     const float stop = level_hit ? level_hit->time : 1.0f;
+    if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");
     if (prop(a, "bCollideActors").as_bool()) {
         const float pr = prop(a, "CollisionRadius").as_float(), ph = prop(a, "CollisionHeight").as_float();
         std::vector<std::pair<float, Object*>> met;
         for (Object* o : actors) {
             if (o == a || o == level || prop(o, "bDeleteMe").as_bool() || !prop(o, "bCollideActors").as_bool() || is_mover(o)) continue;
+            if (volume_class_ && o->is_a(volume_class_)) continue;  // volumes touch by shape (update_touching)
             const float r = prop(o, "CollisionRadius").as_float() + pr, h = prop(o, "CollisionHeight").as_float() + ph;
             if (r <= 0 || h <= 0) continue;
             float t = 0;
@@ -164,14 +176,127 @@ void World::move_projectile(Object* a, float dt) {
     put(end);
 }
 
-// PHYS_Rotating: turn by RotationRate (spinning pickups).
-void World::rotate_actor(Object* a, float dt) {
+// Unreal's fixedTurn: from `current` toward `desired` the short way round,
+// at most `delta` (all in rotator units).
+int fixed_turn(int current, int desired, int delta) {
+    current &= 0xFFFF;
+    desired &= 0xFFFF;
+    if (delta == 0) return current;
+    delta = std::abs(delta);
+    int result = current;
+    if (current > desired) {
+        if (current - desired < 32768) result -= std::min(current - desired, delta);
+        else result += std::min(desired + 65536 - current, delta);
+    } else {
+        if (desired - current < 32768) result += std::min(desired - current, delta);
+        else result -= std::min(current + 65536 - desired, delta);
+    }
+    return result & 0xFFFF;
+}
+
+// Unreal's AActor::physicsRotation, for any actor with physics that is not a
+// controlled pawn: bFixedRotationDir spins it by RotationRate; bRotateToDesired
+// turns each axis toward DesiredRotation at RotationRate (pickups spin,
+// cameras and flying creatures turn), and EndedRotation is sent on arrival.
+void World::physics_rotation(Object* a, float dt) {
+    const bool to_desired = prop(a, "bRotateToDesired").as_bool(), fixed = prop(a, "bFixedRotationDir").as_bool();
+    if (!to_desired && !fixed) return;
     Value& rot = prop(a, "Rotation");
     const Value& rate = prop(a, "RotationRate");
-    for (std::size_t k = 0; k < 3 && k < rot.elems.size() && k < rate.elems.size(); ++k) {
-        const int step = static_cast<int>(std::lround(rate.elems[k].as_float() * dt));
-        rot.elems[k] = Value::integer((rot.elems[k].as_int() + step) & 65535);
+    const Value& desired = prop(a, "DesiredRotation");
+    if (rot.elems.size() < 3 || rate.elems.size() < 3 || desired.elems.size() < 3) return;
+    bool turned = false, there = true;
+    for (std::size_t k = 0; k < 3; ++k) {
+        const int now = rot.elems[k].as_int(), want = desired.elems[k].as_int();
+        const int delta = static_cast<int>(rate.elems[k].as_float() * dt);
+        int next = now;
+        if (delta != 0 && (!to_desired || ((want - now) & 0xFFFF) != 0))
+            next = fixed ? (now + delta) & 0xFFFF : fixed_turn(now, want, delta);
+        if (next != now) {
+            rot.elems[k] = Value::integer(next);
+            turned = true;
+        }
+        if (((want - next) & 0xFFFF) != 0) there = false;
     }
+    if (turned && to_desired && there && !fixed) rt.call(a, "EndedRotation", {});
+}
+
+// PHYS_Flying and PHYS_Swimming (Unreal's physFlying, physSwimming and
+// calcVelocity): Acceleration steers the velocity in three dimensions, the
+// volume's fluid friction slows it, a swimmer sinks or floats by Buoyancy
+// against Mass, and speed is held to AirSpeed or WaterSpeed. The move stops
+// at walls and slides along them. A swimmer that leaves the water falls.
+void World::fly_or_swim(Object* a, float dt) {
+    const int physics = prop(a, "Physics").as_int();
+    const bool swimming = physics == kPhysSwimming;
+    Object* volume = prop(a, "PhysicsVolume").o;
+    if (swimming && !(volume && prop(volume, "bWaterVolume").as_bool())) {
+        prop(a, "Physics") = Value::byte(2);  // PHYS_Falling
+        return;
+    }
+    const float friction = 0.5f * (volume ? prop(volume, "FluidFriction").as_float() : 0.0f);
+    Vec3 vel = vec_of(prop(a, "Velocity"));
+    const Vec3 acc = vec_of(prop(a, "Acceleration"));
+    const float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
+    const float speed_now = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+    for (std::size_t k = 0; k < 3; ++k) {
+        const float dir = acc_len > 0 ? acc[k] / acc_len : 0.0f;
+        vel[k] -= (vel[k] - dir * speed_now) * dt * friction;  // turn toward the acceleration
+        vel[k] = vel[k] * (1.0f - friction * dt) + acc[k] * dt;
+    }
+    if (swimming) {
+        const float mass = prop(a, "Mass").as_float();
+        const float buoyancy = mass > 0 ? prop(a, "Buoyancy").as_float() / mass : 1.0f;
+        const float gravity = volume ? vec_of(prop(volume, "Gravity"))[2] : -950.0f;  // PhysicsVolume's default
+        vel[2] += gravity * dt * (1.0f - buoyancy);
+    }
+    const float max_speed = prop(a, swimming ? "WaterSpeed" : "AirSpeed").as_float();
+    const float speed = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+    if (max_speed > 0 && speed > max_speed)
+        for (float& v : vel) v *= max_speed / speed;
+    const Vec3 loc = vec_of(prop(a, "Location"));
+    Vec3 delta{vel[0] * dt, vel[1] * dt, vel[2] * dt};
+    if (prop(a, "bCollideWorld").as_bool()) {
+        const float radius = prop(a, "CollisionRadius").as_float(), height = prop(a, "CollisionHeight").as_float();
+        // The cylinder's leading edge, at its middle, top and bottom.
+        auto blocked = [&](const Vec3& d, float& time, Vec3& normal) {
+            const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (len < 0.001f) return false;
+            const float hl = std::hypot(d[0], d[1]);
+            const Vec3 lead{hl > 0.001f ? d[0] / hl * radius : 0.0f, hl > 0.001f ? d[1] / hl * radius : 0.0f,
+                            d[2] > 0 ? height : (d[2] < 0 ? -height : 0.0f)};
+            bool any = false;
+            time = 2;
+            for (float dz : {0.0f, height * 0.9f, -height * 0.9f}) {
+                const Vec3 from{loc[0], loc[1], loc[2] + dz};
+                const Vec3 to{loc[0] + d[0] + lead[0], loc[1] + d[1] + lead[1], loc[2] + dz + d[2] + (dz == 0 ? lead[2] : 0.0f)};
+                if (auto h = trace(from, to); h && h->time < time) {
+                    time = h->time;
+                    normal = h->normal;
+                    any = true;
+                }
+            }
+            return any;
+        };
+        float time = 2;
+        Vec3 n{};
+        if (blocked(delta, time, n)) {
+            // Slide: lose the part of the move (and of the velocity) into it.
+            const float into = delta[0] * n[0] + delta[1] * n[1] + delta[2] * n[2];
+            if (into < 0)
+                for (std::size_t k = 0; k < 3; ++k) delta[k] -= n[k] * into;
+            const float vin = vel[0] * n[0] + vel[1] * n[1] + vel[2] * n[2];
+            if (vin < 0)
+                for (std::size_t k = 0; k < 3; ++k) vel[k] -= n[k] * vin;
+            float t2 = 2;
+            Vec3 n2{};
+            if (blocked(delta, t2, n2)) delta = {0, 0, 0};
+        }
+    }
+    Value& lv = prop(a, "Location");
+    for (std::size_t k = 0; k < 3 && k < lv.elems.size(); ++k) lv.elems[k] = Value::flt(loc[k] + delta[k]);
+    Value& vv = prop(a, "Velocity");
+    for (std::size_t k = 0; k < 3 && k < vv.elems.size(); ++k) vv.elems[k] = Value::flt(vel[k]);
 }
 
 // PHYS_Trailer: stay on the owner (a spell charging on the wand tip follows
@@ -183,32 +308,6 @@ void World::trail_owner(Object* a) {
     const Value& to = prop(owner, "Location");
     for (std::size_t k = 0; k < 3 && k < loc.elems.size() && k < to.elems.size(); ++k) loc.elems[k] = to.elems[k];
     if (prop(a, "bTrailerSameRotation").as_bool()) prop(a, "Rotation") = prop(owner, "Rotation");
-}
-
-// Bone attachments follow their owner. With no posed skeleton, they are held
-// where a hand would be: a little in front of the owner, at chest height.
-void World::place_bone_attachments() {
-    constexpr float kForward = 20.0f, kUp = 15.0f;
-    for (auto it = bone_attachments.begin(); it != bone_attachments.end();) {
-        Object* item = it->first;
-        Object* owner = it->second;
-        // A thing that flies off (a charged spell launched from the wand) or is
-        // rebased is no longer held.
-        const int physics = prop(item, "Physics").as_int();
-        if (prop(item, "bDeleteMe").as_bool() || prop(owner, "bDeleteMe").as_bool() || prop(item, "Base").o != owner ||
-            (physics != 0 && physics != kPhysTrailer)) {
-            it = bone_attachments.erase(it);
-            continue;
-        }
-        const Vec3 at = vec_of(prop(owner, "Location"));
-        const Value& rot = prop(owner, "Rotation");
-        const float yaw = rot.elems.size() > 1 ? rot.elems[1].as_float() * 3.14159265f / 32768.0f : 0.0f;
-        Value& loc = prop(item, "Location");
-        const Vec3 to{at[0] + std::cos(yaw) * kForward, at[1] + std::sin(yaw) * kForward, at[2] + kUp};
-        for (std::size_t k = 0; k < 3 && k < loc.elems.size(); ++k) loc.elems[k] = Value::flt(to[k]);
-        prop(item, "Rotation") = rot;
-        ++it;
-    }
 }
 
 }  // namespace lapifors::vm
