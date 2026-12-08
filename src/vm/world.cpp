@@ -1002,6 +1002,15 @@ void World::walk_or_fall(Object* a, float dt) {
             }
         }
     }
+    // Nor may the cylinder's side slip into a mover (a door's edge): keep
+    // the part of the move along one axis that stays clear, else stay.
+    if ((target[0] != loc[0] || target[1] != loc[1]) && !movers_.empty() && walk_into_mover(a, loc, target)) {
+        const unreal::Vec3 along_x{target[0], loc[1], target[2]}, along_y{loc[0], target[1], target[2]};
+        if (std::fabs(target[0] - loc[0]) >= std::fabs(target[1] - loc[1]) && !walk_into_mover(a, loc, along_x)) target = along_x;
+        else if (!walk_into_mover(a, loc, along_y)) target = along_y;
+        else if (!walk_into_mover(a, loc, along_x)) target = along_x;
+        else target = {loc[0], loc[1], target[2]};
+    }
     // Pushes from other actors must not end in a wall either.
     {
         float t3 = 2;

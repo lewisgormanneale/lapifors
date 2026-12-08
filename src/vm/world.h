@@ -281,6 +281,8 @@ private:
     const MoverShape* mover_shape(const Object* m) const;
     MoverPose mover_pose(const Object* m) const;
     bool encroaches(const MoverShape& shape, const MoverPose& pose, Object* other) const;
+    bool encroaches_at(const MoverShape& shape, const MoverPose& pose, const unreal::Vec3& centre, float radius, float height) const;
+    bool walk_into_mover(Object* walker, const unreal::Vec3& from, const unreal::Vec3& to) const;
     bool move_mover(Object* m, const unreal::Vec3& location, const Value& rotation);
     void tick_movers(float dt);
     void note_mover_contact(Object* pawn, Object* mover) { mover_contacts_now_.insert({pawn, mover}); }
