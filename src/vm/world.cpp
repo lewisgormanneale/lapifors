@@ -448,6 +448,7 @@ namespace {
 
 constexpr std::uint8_t kPhysWalking = 1, kPhysFalling = 2;
 constexpr float kDefaultGravity = -950.0f;  // PhysicsVolume's default Gravity.Z
+constexpr float kFloorGap = 2.15f;
 constexpr float kMaxStepHeight = 35.0f;     // as Unreal's walking code
 constexpr float kMinFloorZ = 0.7f;          // steeper than this is a wall
 constexpr float kMaxAiDrop = 100.0f;        // the furthest an AI-steered pawn steps down
@@ -749,7 +750,9 @@ void World::walk_or_fall(Object* a, float dt) {
     Object* floor_actor = nullptr;
     auto floor = trace(top, bottom, &floor_actor);
     if (floor && floor->time > 0 && floor->normal[2] >= kMinFloorZ) {
-        target[2] = floor->location[2] + height;
+        // Walking pawns stand a little above the floor, as the engine keeps
+        // them (between its MINFLOORDIST 1.9 and MAXFLOORDIST 2.4).
+        target[2] = floor->location[2] + height + kFloorGap;
         set_floor_base(a, floor_actor);
         if (physics == kPhysFalling) {
             vel[2] = 0;
