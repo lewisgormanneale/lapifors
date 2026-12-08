@@ -69,7 +69,8 @@ jobs:
         # backend players get (Windows: Direct3D 12, on the runner's WARP adapter).
         shell: bash
         run: |
-          exe=$(ls build/lapifors build/RelWithDebInfo/lapifors.exe 2>/dev/null | head -1)
+          exe=build/lapifors
+          [ -f "$exe" ] || exe=build/RelWithDebInfo/lapifors.exe
           out=$("$exe" fly --test gpu-check.png --size 640x400)
           echo "$out"
           grep -q "renderer: *${{ matrix.gpu }}" <<<"$out"
@@ -81,7 +82,8 @@ jobs:
           mkdir -p pkgtest
           cd pkgtest
           cmake -E tar xf ../build/package/lapifors-*
-          exe=$(ls lapifors-*/lapifors.exe lapifors-*/bin/lapifors 2>/dev/null | head -1)
+          exe=$(echo lapifors-*/bin/lapifors)
+          [ -f "$exe" ] || exe=$(echo lapifors-*/lapifors.exe)
           "$exe" version
           "$exe" fly --test check.png --size 64x40
       - uses: actions/upload-artifact@v4
