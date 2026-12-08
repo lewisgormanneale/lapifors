@@ -235,6 +235,8 @@ struct World {
     void update_zone(Object* actor, bool quiet = false);
     // Actor.PlayerCanSeeMe: whether some player's view can see the actor.
     bool player_can_see(Object* actor);
+    // SetCollision/SetCollisionSize: touch and untouch at once.
+    void touch_now(Object* actor);
 
 private:
     bool ticked_ = false;
@@ -259,6 +261,7 @@ private:
     float notify_fraction(Object* actor, const AnimNotifyEntry& e);
     void tick_physics(float dt);
     void update_touching();
+    bool in_touching_ = false;
     bool controlled_by_player(Object* pawn);
     bool collides_as_cylinder(Object* o);
     std::set<std::pair<Object*, Object*>> touching_;
