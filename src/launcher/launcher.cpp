@@ -768,8 +768,13 @@ public:
         poll_background();
 
         int ww = 0, wh = 0, pw = 0, ph = 0;
-        SDL_GetWindowSize(win_, &ww, &wh);
-        SDL_GetWindowSizeInPixels(win_, &pw, &ph);
+        if (win_) {
+            SDL_GetWindowSize(win_, &ww, &wh);
+            SDL_GetWindowSizeInPixels(win_, &pw, &ph);
+        } else {  // drawing to an image
+            SDL_GetCurrentRenderOutputSize(ren_, &pw, &ph);
+            ww = pw, wh = ph;
+        }
         const float density = ww > 0 ? static_cast<float>(pw) / static_cast<float>(ww) : 1;
         SDL_SetRenderScale(ren_, density, density);
         text_.set_density(density);
@@ -797,7 +802,7 @@ public:
     bool animating() {
         // The Play button's glow pulses while the launcher is in front.
         const bool play_shown = tab_ == Tab::Overview && game_ == Game::Azkaban && data_.present && !run_.running() &&
-                                (SDL_GetWindowFlags(win_) & SDL_WINDOW_INPUT_FOCUS);
+                                win_ && (SDL_GetWindowFlags(win_) & SDL_WINDOW_INPUT_FOCUS);
         return job_.busy() || verify_.running() || drag_over_ || time_ - last_input_ < 1.5f || !art_done_ ||
                toast_until_ > time_ || play_shown || (run_.running() && tab_ == Tab::Logs);
     }
@@ -839,7 +844,7 @@ private:
         last_phase_ = v.phase;
         int code = 0;
         if (run_.take_exit(code)) {
-            if (minimized_for_game_) {
+            if (minimized_for_game_ && win_) {
                 SDL_RestoreWindow(win_);
                 SDL_RaiseWindow(win_);
                 minimized_for_game_ = false;
@@ -884,7 +889,7 @@ private:
             toast("Could not start the game: " + error);
             return;
         }
-        if (settings_.minimize_on_play && !screenshot_) {
+        if (settings_.minimize_on_play && win_) {
             SDL_MinimizeWindow(win_);
             minimized_for_game_ = true;
         }
@@ -1910,33 +1915,42 @@ int run_launcher(std::span<char*> args) {
             return usage();
     }
     const bool headless = !shot.empty() || check;
-    if (headless) {
-        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
-        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
-    }
     SDL_SetAppMetadata("Lapifors", kVersion, "io.github.lewisgormanneale.lapifors");
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        std::fprintf(stderr, "lapifors launcher: cannot start video: %s\n", SDL_GetError());
-        return 1;
+    SDL_Window* win = nullptr;
+    SDL_Surface* target = nullptr;
+    SDL_Renderer* ren = nullptr;
+    if (headless) {
+        // No window: draw with the software renderer into an image, so it
+        // works without a display or GPU.
+        target = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
+        ren = target ? SDL_CreateSoftwareRenderer(target) : nullptr;
+        if (!ren) {
+            std::fprintf(stderr, "lapifors launcher: %s\n", SDL_GetError());
+            if (target) SDL_DestroySurface(target);
+            return 1;
+        }
+    } else {
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            std::fprintf(stderr, "lapifors launcher: cannot start video: %s\n", SDL_GetError());
+            return 1;
+        }
+        win = SDL_CreateWindow("Lapifors", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        if (!win) {
+            std::fprintf(stderr, "lapifors launcher: %s\n", SDL_GetError());
+            SDL_Quit();
+            return 1;
+        }
+        SDL_SetWindowMinimumSize(win, 960, 620);
+        set_window_icon(win);
+        ren = SDL_CreateRenderer(win, nullptr);
+        if (!ren) {
+            std::fprintf(stderr, "lapifors launcher: %s\n", SDL_GetError());
+            SDL_DestroyWindow(win);
+            SDL_Quit();
+            return 1;
+        }
+        SDL_SetRenderVSync(ren, 1);
     }
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (headless) flags = SDL_WINDOW_HIDDEN;
-    SDL_Window* win = SDL_CreateWindow("Lapifors", w, h, flags);
-    if (!win) {
-        std::fprintf(stderr, "lapifors launcher: %s\n", SDL_GetError());
-        SDL_Quit();
-        return 1;
-    }
-    SDL_SetWindowMinimumSize(win, 960, 620);
-    set_window_icon(win);
-    SDL_Renderer* ren = SDL_CreateRenderer(win, nullptr);
-    if (!ren) {
-        std::fprintf(stderr, "lapifors launcher: %s\n", SDL_GetError());
-        SDL_DestroyWindow(win);
-        SDL_Quit();
-        return 1;
-    }
-    SDL_SetRenderVSync(ren, 1);
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
 
     int rc = 0;
@@ -2007,8 +2021,9 @@ int run_launcher(std::span<char*> args) {
         }
     }
     SDL_DestroyRenderer(ren);
-    SDL_DestroyWindow(win);
-    SDL_Quit();
+    if (target) SDL_DestroySurface(target);
+    if (win) SDL_DestroyWindow(win);
+    if (!headless) SDL_Quit();
     return rc;
 }
 
