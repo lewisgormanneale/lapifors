@@ -230,6 +230,8 @@ private:
     std::map<Object*, Move> moves_;               // by controller
     std::map<Object*, bool> moving_anim_;         // pawns playing a movement animation
     std::map<Object*, float> landing_wait_;       // WaitForLanding: seconds waited
+    float sight_timer_ = 0;                        // seconds to the next SeePlayer check
+    void check_sight();
     std::shared_ptr<NavGraph> nav_;
     const NavGraph& nav();
     void tick_ai(float dt);

@@ -51,19 +51,25 @@ public:
         auto m = resolve_material(set_, pkg, ref, error);
         if (m) {
             result.second = m->blend;
-            // A panning texture is a texture of its own (its pixels scroll).
-            const TextureKey tkey{m->texture, m->pan_u, m->pan_v};
-            if (auto it = textures_.find(tkey); it != textures_.end()) {
-                result.first = it->second;
-            } else if (auto img = load_texture(set_, m->texture, error)) {
-                if (m->blend == BlendMode::Opaque || m->blend == BlendMode::Modulated)
-                    for (std::size_t i = 3; i < img->rgba.size(); i += 4) img->rgba[i] = 255;
-                scene_.textures.push_back({m->texture.pkg->object_path(m->texture.ref), std::move(*img), m->pan_u, m->pan_v});
-                result.first = static_cast<int>(scene_.textures.size() - 1);
-                textures_[tkey] = result.first;
-            } else {
-                m.reset();
+            result.first = texture(*m, error);
+            if (result.first < 0) m.reset();
+        }
+        if (m && m->material_switch && m->switch_count > 1) {
+            // A switched surface: its own texture slot, which a running
+            // level points at the switch's current material.
+            auto [slot, fresh] = switch_slots_.try_emplace(m->material_switch, scene_.material_switches.size());
+            if (fresh) {
+                MaterialSwitchSlot sw;
+                sw.object = m->material_switch;
+                sw.path = m->material_switch.pkg->name_of_package() + "." + m->material_switch.pkg->object_path(m->material_switch.ref);
+                for (int i = 0; i < m->switch_count; ++i) {
+                    std::string e;
+                    auto alt = resolve_material(set_, pkg, ref, e, i);
+                    sw.textures.push_back(alt ? texture(*alt, e) : -1);
+                }
+                scene_.material_switches.push_back(std::move(sw));
             }
+            switched_textures_[result.first] = static_cast<int>(slot->second);
         }
         if (!m) {
             ++scene_.stats.missing_materials;
@@ -71,6 +77,30 @@ public:
         }
         if (key) materials_[key] = result;
         return result;
+    }
+
+    // The scene texture for a resolved material, loaded once (a switched
+    // material's texture is its own, so other surfaces using the same
+    // picture do not switch with it).
+    int texture(const ResolvedMaterial& m, std::string& error) {
+        const TextureKey tkey{m.texture, m.pan_u, m.pan_v, m.material_switch};
+        if (auto it = textures_.find(tkey); it != textures_.end()) return it->second;
+        auto img = load_texture(set_, m.texture, error);
+        if (!img) return -1;
+        if (m.blend == BlendMode::Opaque || m.blend == BlendMode::Modulated)
+            for (std::size_t i = 3; i < img->rgba.size(); i += 4) img->rgba[i] = 255;
+        scene_.textures.push_back({m.texture.pkg->object_path(m.texture.ref), std::move(*img), m.pan_u, m.pan_v});
+        const int index = static_cast<int>(scene_.textures.size() - 1);
+        textures_[tkey] = index;
+        return index;
+    }
+
+    // Which meshes each material switch shows on.
+    void finish_switches() {
+        for (std::size_t i = 0; i < scene_.meshes.size(); ++i) {
+            auto it = switched_textures_.find(scene_.meshes[i].texture);
+            if (it != switched_textures_.end()) scene_.material_switches[static_cast<std::size_t>(it->second)].meshes.push_back(i);
+        }
     }
 
     void add_bsp(const Package& pkg, const Model& model) {
@@ -331,16 +361,21 @@ private:
     std::set<ObjectRef> sky_zones_;
     ObjectRef level_info_ = 0;
     std::map<ObjectHandle, std::pair<int, BlendMode>> materials_;
-    // A texture, and how fast it pans.
+    // A texture, how fast it pans, and the material switch it shows through.
     struct TextureKey {
         ObjectHandle texture;
         float pan_u = 0, pan_v = 0;
+        ObjectHandle via_switch;
         bool operator<(const TextureKey& o) const {
             if (texture < o.texture || o.texture < texture) return texture < o.texture;
-            return pan_u != o.pan_u ? pan_u < o.pan_u : pan_v < o.pan_v;
+            if (pan_u != o.pan_u) return pan_u < o.pan_u;
+            if (pan_v != o.pan_v) return pan_v < o.pan_v;
+            return via_switch < o.via_switch;
         }
     };
     std::map<TextureKey, int> textures_;
+    std::map<ObjectHandle, std::size_t> switch_slots_;
+    std::map<int, int> switched_textures_;  // texture index -> material switch
     std::map<ObjectHandle, std::vector<std::size_t>> static_meshes_;
 };
 
@@ -365,6 +400,7 @@ std::optional<Scene> build_level_scene(const std::filesystem::path& path, std::s
     for (ObjectRef a : level->actors)
         if (a > 0 && static_cast<std::size_t>(a) <= pkg->exports().size()) b.add_actor(*pkg, a);
     b.finish_zones(*model);
+    b.finish_switches();
     return scene;
 }
 
@@ -393,6 +429,18 @@ std::optional<std::array<float, 3>> sky_eye(const Scene& scene, const std::array
     const auto zone = static_cast<std::size_t>(zone_at(scene, eye));
     if (zone < scene.zone_is_sky.size() && scene.zone_is_sky[zone]) return std::nullopt;
     return scene.sky;
+}
+
+void apply_material_switches(Scene& scene, const std::function<int(std::size_t)>& current) {
+    for (std::size_t n = 0; n < scene.material_switches.size(); ++n) {
+        const MaterialSwitchSlot& sw = scene.material_switches[n];
+        if (sw.textures.empty()) continue;
+        const int i = std::clamp(current(n), 0, static_cast<int>(sw.textures.size()) - 1);
+        const int tex = sw.textures[static_cast<std::size_t>(i)];
+        if (tex < 0) continue;
+        for (std::size_t m : sw.meshes)
+            if (m < scene.meshes.size()) scene.meshes[m].texture = tex;
+    }
 }
 
 }  // namespace lapifors::scene

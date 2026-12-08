@@ -709,7 +709,10 @@ void Runtime::goto_state(Object* self, NameId state, NameId label) {
     if (next != self->state) {
         if (self->state) call(self, "EndState", {});
         self->state = next;
+        self->disabled_probes.clear();
         if (next) call(self, "BeginState", {});
+    } else {
+        self->disabled_probes.clear();
     }
     // State code starts at the label (Begin by default), from the nearest state that has code.
     self->state_frame.reset();
@@ -788,7 +791,10 @@ Value Runtime::call_out(Object* self, std::string_view function, std::vector<Val
 }
 
 Value Runtime::call(Object* self, std::string_view function, std::vector<Value> args) {
-    return call(self, find_function(self, intern(function)), std::move(args));
+    // Events the engine sends: one the object has disabled is not sent.
+    const NameId name = intern(function);
+    if (self && !self->probing(name)) return Value();
+    return call(self, find_function(self, name), std::move(args));
 }
 
 void Runtime::run(Frame& frame) {

@@ -22,6 +22,7 @@
 
 #include "app/particle_draw.h"
 #include "vm/fluid.h"
+#include "app/material_switches.h"
 #include "app/scene_gpu.h"
 #include "media/movie.h"
 #include "platform/paths.h"
@@ -289,12 +290,17 @@ public:
             fluid_meshes_.clear();
             std::string error;
             scene_ = scene::build_level_scene(loaded_, error);
-            if (scene_) uploaded_ = upload_scene(r_, *scene_);
+            material_switches_.clear();
+            if (scene_) {
+                uploaded_ = upload_scene(r_, *scene_);
+                material_switches_ = find_material_switches(engine.world().rt, *scene_);
+            }
             else std::fprintf(stderr, "lapifors run: cannot draw %s: %s\n", path_to_utf8(loaded_).c_str(), error.c_str());
         }
         const auto v = engine.view();
         if (!scene_ || !v.valid || engine.world_hidden()) return render::Mat4{};
         place_movers(engine.world());
+        update_material_switches(engine.world().rt, *scene_, material_switches_);
         pan_scene_textures(r_, *scene_, uploaded_, engine.world().rt.time);
         queue_scene(r_, *scene_, uploaded_);
         queue_actors(engine.world());
@@ -597,10 +603,22 @@ private:
                     return false;
             return true;
         };
+        const auto tint = actor_skin_tint(rt, a);
+        bool reupload = tint != up.tint;
         if (!layers.empty() && !same(layers, up.layers) && scene::pose_actor_layers(*model, layers, posed_, bones_)) {
-            for (std::size_t p = 0; p < up.parts.size() && p < posed_.size(); ++p) r_.update_mesh(up.parts[p], posed_[p]);
+            up.posed = posed_;
             up.bones = bones_;
             up.layers = std::move(layers);
+            reupload = true;
+        }
+        if (reupload) {
+            // Posed vertices (or the reference pose), in the actor's tint.
+            for (std::size_t p = 0; p < up.parts.size(); ++p) {
+                const auto& verts = p < up.posed.size() ? up.posed[p] : model->drawable.meshes[p].vertices;
+                if (neutral_tint(tint)) r_.update_mesh(up.parts[p], verts);
+                else r_.update_mesh(up.parts[p], tinted(verts, tint));
+            }
+            up.tint = tint;
         }
         render::Mat4 t;
         vm::NameId bone_name = 0;
@@ -700,6 +718,8 @@ private:
         std::vector<render::MeshId> parts;
         std::vector<unreal::BoneTransform> bones;  // as last posed (mesh space)
         std::vector<scene::AnimLayer> layers;      // what it was last posed with
+        std::vector<std::vector<render::Vertex>> posed;  // as last posed, per part (empty: reference pose)
+        std::array<float, 3> tint{1, 1, 1};              // the skin tint its vertices have
     };
     std::map<vm::Object*, render::Mat4> placed_;  // this frame: actor -> mesh to world
     std::vector<vm::Object*> attached_;
@@ -714,6 +734,7 @@ private:
     fs::path loaded_;
     int serial_ = 0;
     std::optional<scene::Scene> scene_;
+    std::vector<vm::Object*> material_switches_;  // the game's object for each of scene_->material_switches
     UploadedScene uploaded_;
 };
 
