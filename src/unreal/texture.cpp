@@ -250,7 +250,10 @@ std::optional<std::vector<std::uint8_t>> decode_rgba(const TextureInfo& tex, std
             }
             for (std::size_t i = 0; i < w * h; ++i) {
                 std::copy_n(palette->data() + d[i] * 4, 4, &out[i * 4]);
-                if (tex.masked && d[i] == 0) out[i * 4 + 3] = 0;
+                // A masked texture's colour 0 is see-through, and black: its
+                // palette colour (often bright green) would otherwise bleed
+                // into the edges when the texture is filtered or blended.
+                if (tex.masked && d[i] == 0) std::fill_n(&out[i * 4], 4, std::uint8_t{0});
             }
             break;
         }

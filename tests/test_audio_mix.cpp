@@ -83,6 +83,20 @@ void mixer_tests() {
     m.stop_all();
     render(m, 1000);
 
+    // A paused voice falls silent and holds its place; unpaused, it carries on.
+    const int held = m.play(constant(2000, 16384), {1, 1, 1});
+    render(m, 100);
+    m.pause(held, true);
+    out = render(m, 1000);
+    check(near(out.back(), 0) && m.playing(held), "a paused voice is silent but still playing");
+    render(m, 5000);
+    check(m.playing(held), "a paused voice does not run out");
+    m.pause(held, false);
+    out = render(m, 500);
+    check(near(out.back(), 0.5f, 0.01f), "an unpaused voice is heard again");
+    render(m, 2000);
+    check(!m.playing(held), "an unpaused voice plays to its end");
+
     // Mixed output is clamped.
     m.play(constant(100, 32000), {1, 1, 1});
     m.play(constant(100, 32000), {1, 1, 1});

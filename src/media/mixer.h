@@ -36,6 +36,9 @@ public:
     void stop(int id, float fade_out = 0);
     void stop_all(float fade_out = 0);
     bool playing(int id) const;
+    // Holds a voice where it is (fading out over a few milliseconds) or lets
+    // it carry on. A held voice is still playing, just not heard.
+    void pause(int id, bool paused);
     std::size_t voice_count() const;
 
     // Mixes the next `frames` stereo frames (interleaved left, right) into
@@ -51,6 +54,8 @@ private:
         Gains target;
         float fade = 1, fade_target = 1, fade_step = 0;  // per output frame
         bool stopping = false;
+        bool paused = false;
+        float hold = 1;  // 1 playing, 0 held; ramps so a pause does not click
     };
     mutable std::mutex mutex_;
     std::map<int, Voice> voices_;

@@ -28,6 +28,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "media/mixer.h"
 #include "vm/runtime.h"
@@ -55,6 +56,11 @@ public:
     // `clip` gives a sound's decoded audio (null: none).
     void update(World* world, const Listener& listener, float dt,
                 const std::function<media::Mixer::Clip(Object*)>& clip);
+    // PAUSESOUNDS / UNPAUSESOUNDS (the pause menu): the level's sounds that
+    // are playing are held until the menu closes. Music, and sounds started
+    // while paused (menu clicks), play on.
+    void pause_all(bool paused);
+    bool paused() const { return paused_; }
     // The level is going away: its sounds stop (music does not).
     void clear_level();
 
@@ -116,6 +122,8 @@ private:
     std::map<std::pair<Object*, int>, int> slots_;   // (actor, slot) -> voice id
     std::map<Object*, int> ambients_;                // actor -> voice id
     std::map<int, float> music_;                     // voice id -> its own gain
+    bool paused_ = false;
+    std::vector<int> held_;                          // voices held by pause_all
 
     void read_settings();
     bool actor_location(Object* actor, std::array<float, 3>& out) const;

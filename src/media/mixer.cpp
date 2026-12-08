@@ -60,6 +60,11 @@ bool Mixer::playing(int id) const {
     return it != voices_.end() && !it->second.stopping;
 }
 
+void Mixer::pause(int id, bool paused) {
+    std::lock_guard lock(mutex_);
+    if (auto it = voices_.find(id); it != voices_.end()) it->second.paused = paused;
+}
+
 std::size_t Mixer::voice_count() const {
     std::lock_guard lock(mutex_);
     return voices_.size();
@@ -72,6 +77,12 @@ void Mixer::render(float* out, std::size_t frames) {
     const float inv = 1.0f / static_cast<float>(frames);
     for (auto it = voices_.begin(); it != voices_.end();) {
         Voice& v = it->second;
+        if (v.paused && v.hold <= 0) {
+            if (v.stopping) it = voices_.erase(it);
+            else ++it;
+            continue;
+        }
+        const float hold_step = 1.0f / (0.005f * kRate);
         const AudioClip& c = *v.clip;
         const std::size_t n = c.frames();
         const int ch = c.channels;
@@ -102,9 +113,11 @@ void Mixer::render(float* out, std::size_t frames) {
             if (v.fade != v.fade_target)
                 v.fade = v.fade < v.fade_target ? std::min(v.fade_target, v.fade + v.fade_step)
                                                 : std::max(v.fade_target, v.fade - v.fade_step);
-            out[f * 2] += l * v.left * v.fade;
-            out[f * 2 + 1] += r * v.right * v.fade;
+            v.hold = v.paused ? std::max(0.0f, v.hold - hold_step) : std::min(1.0f, v.hold + hold_step);
+            out[f * 2] += l * v.left * v.fade * v.hold;
+            out[f * 2 + 1] += r * v.right * v.fade * v.hold;
             v.pos += step;
+            if (v.paused && v.hold <= 0) break;
         }
         v.left = v.target.left;
         v.right = v.target.right;
