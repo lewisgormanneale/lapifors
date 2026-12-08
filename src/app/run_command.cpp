@@ -49,14 +49,16 @@ constexpr int kNoGpu = 3;  // exit code when no GPU can be used (tests skip on i
 
 int usage() {
     std::fprintf(stderr,
-                 "usage: lapifors run <system folder> [--map MAP.unr] [--size WxH]\n"
+                 "usage: lapifors run [system folder] [--map MAP.unr] [--size WxH]\n"
                  "                    [--seconds S --screenshot FILE] [--debug-console]\n"
                  "                    [--skip-cutscenes] [--show-collision]\n"
                  "       lapifors run --test FILE\n"
                  "\n"
                  "Runs the game in a window, starting from the game's first map (the intro\n"
-                 "and main menu) or from --map. --size sets the game's resolution (default:\n"
-                 "the game's windowed resolution). With --screenshot it runs S seconds\n"
+                 "and main menu) or from --map. Without a system folder it plays the game\n"
+                 "that 'lapifors import' put in the per-user data folder. --size sets the\n"
+                 "game's resolution (default: the game's windowed resolution). With\n"
+                 "--screenshot it runs S seconds\n"
                  "without a window and saves the last frame. --debug-console turns on the\n"
                  "game's own developer console (Tab) in memory; no game file is changed.\n"
                  "--skip-cutscenes lets the game's skip key (Enter) skip every cutscene,\n"
@@ -786,9 +788,25 @@ int run_test(const std::string& out) {
 
 }  // namespace
 
-int run_run(std::span<char*> args) {
-    if (args.empty()) return usage();
-    if (args.size() == 2 && std::string_view(args[0]) == "--test") return run_test(args[1]);
+int run_run(std::span<char*> args_in) {
+    if (args_in.size() == 2 && std::string_view(args_in[0]) == "--test") return run_test(args_in[1]);
+    // With no system folder (only options, or nothing), play the imported game.
+    std::vector<char*> with_default;
+    std::string default_system;
+    if (args_in.empty() || std::string_view(args_in[0]).starts_with("--")) {
+        const fs::path found = imported_system_dir();
+        if (found.empty()) {
+            std::fprintf(stderr,
+                         "lapifors run: no imported game in %s\n"
+                         "Import it first: lapifors import <disc image or game folder>\n\n",
+                         path_to_utf8(user_data_dir() / "hp3").c_str());
+            return usage();
+        }
+        default_system = path_to_utf8(found);
+        with_default.push_back(default_system.data());
+        with_default.insert(with_default.end(), args_in.begin(), args_in.end());
+    }
+    std::span<char*> args = with_default.empty() ? args_in : std::span<char*>(with_default);
     const fs::path system = path_from_utf8(args[0]);
     std::string map_arg, shot;
     float seconds = 0;

@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "app/commands.h"
+#include "platform/paths.h"
 
 namespace {
 
@@ -58,7 +59,13 @@ void print_usage() {
 int main(int argc, char** argv) {
     std::span<char*> args(argv, static_cast<std::size_t>(argc));
     if (args.size() < 2) {
+#ifdef LAPIFORS_HAVE_VIEWER
+        // Started with no command (double-clicked, say): play the imported game.
+        if (!lapifors::imported_system_dir().empty()) return lapifors::run_run({});
+#endif
         print_usage();
+        std::printf("\nTo play, import your game first:\n  lapifors import <disc image (.cue/.iso) or game folder>\n"
+                    "then start 'lapifors' (or 'lapifors run').\n");
         return 1;
     }
 

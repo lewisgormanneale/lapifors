@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -26,10 +27,14 @@ jobs:
         include:
           - name: macOS arm64
             os: macos-latest
+            gpu: metal
           - name: Linux x64
-            os: ubuntu-latest
+            # The oldest supported Ubuntu, so the package runs on older distributions too.
+            os: ubuntu-22.04
+            gpu: vulkan
           - name: Windows x64
             os: windows-latest
+            gpu: direct3d12
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -54,8 +59,55 @@ jobs:
           # MSYS2's coreutils link.exe would shadow MSVC's linker.
           if (Test-Path C:\msys64\usr\bin\link.exe) { Rename-Item C:\msys64\usr\bin\link.exe link-msys.exe }
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
       - name: Build
         run: cmake --build build --config RelWithDebInfo --parallel
       - name: Test
         run: ctest --test-dir build -C RelWithDebInfo --output-on-failure
+      - name: Draw on the GPU (${{ matrix.gpu }})
+        # The renderer test skips when there is no GPU; this one must draw, with the
+        # backend players get (Windows: Direct3D 12, on the runner's WARP adapter).
+        shell: bash
+        run: |
+          exe=$(ls build/lapifors build/RelWithDebInfo/lapifors.exe 2>/dev/null | head -1)
+          out=$("$exe" fly --test gpu-check.png --size 640x400)
+          echo "$out"
+          grep -q "renderer: *${{ matrix.gpu }}" <<<"$out"
+      - name: Package
+        run: cpack --config build/CPackConfig.cmake -C RelWithDebInfo -B build/package
+      - name: Check the package runs
+        shell: bash
+        run: |
+          mkdir -p pkgtest
+          cd pkgtest
+          cmake -E tar xf ../build/package/lapifors-*
+          exe=$(ls lapifors-*/lapifors.exe lapifors-*/bin/lapifors 2>/dev/null | head -1)
+          "$exe" version
+          "$exe" fly --test check.png --size 64x40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lapifors-${{ runner.os }}
+          path: |
+            build/package/lapifors-*.zip
+            build/package/lapifors-*.tar.gz
+            gpu-check.png
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Lapifors $GITHUB_REF_NAME" \
+            --notes "Lapifors $GITHUB_REF_NAME. No game files included: import your own copy with 'lapifors import'." \
+            artifacts/*/build/package/*

@@ -150,5 +150,13 @@ endforeach()
 # FFmpeg's install names are @rpath/...).
 set(LAPIFORS_FFMPEG_LIBRARY_DIR ${_ff_install}/lib)
 
+# For packages (cmake/Package.cmake): the shared libraries and the source tree's licence.
+set(LAPIFORS_FFMPEG_RUNTIME_FILES "")
+foreach(_lib IN LISTS _ff_libs)
+    list(APPEND LAPIFORS_FFMPEG_RUNTIME_FILES ${_ff_${_lib}_location})
+endforeach()
+ExternalProject_Get_Property(ffmpeg_bink SOURCE_DIR)
+set(LAPIFORS_FFMPEG_LICENSE ${SOURCE_DIR}/COPYING.LGPLv2.1)
+
 set(LAPIFORS_HAVE_FFMPEG ON)
 message(STATUS "Bink support: FFmpeg ${LAPIFORS_FFMPEG_TAG} (Bink parts only, LGPL, shared)")

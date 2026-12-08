@@ -10,7 +10,7 @@ Status: the game boots in a window (`lapifors run`): the intro movies play and t
 
 ## Building
 
-Requires CMake 3.24+ and a C++20 compiler (Xcode 15+, GCC 12+, Clang 15+ or MSVC 2022). CMake downloads and builds SDL3 the first time, which takes a minute or two. On Linux, install [SDL3's build dependencies](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies) first, or pass `-DLAPIFORS_VIEWER=OFF` to build only the command-line tools.
+Requires CMake 3.24+ and a C++20 compiler (Xcode 15+, GCC 11+, Clang 15+ or MSVC 2022). CMake downloads and builds SDL3 the first time, which takes a minute or two. On Linux, install [SDL3's build dependencies](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies) first, or pass `-DLAPIFORS_VIEWER=OFF` to build only the command-line tools.
 
 The game's sounds and movies are Bink files, so CMake also builds a small FFmpeg (only the Bink parts, LGPL, as shared libraries; about 10 seconds). That needs a shell and `make`, which macOS and Linux have. On Windows, install [MSYS2](https://www.msys2.org/) to `C:\msys64`, run `pacman -S make diffutils` in it, rename `C:\msys64\usr\bin\link.exe` (it hides MSVC's linker), and run CMake from a "x64 Native Tools Command Prompt for VS 2022". Pass `-DLAPIFORS_BINK=OFF` to build without Bink support.
 
@@ -21,11 +21,27 @@ ctest --test-dir build
 ./build/lapifors --help
 ```
 
+On Windows the build also compiles the shaders for Direct3D 12 with `dxc`, which
+comes with the Windows SDK (Visual Studio installs it). Without it the game uses
+Vulkan only.
+
+### Packages
+
+`cpack --config build/CPackConfig.cmake -B build/package` makes an archive to copy to
+another machine: `lapifors-<version>-macos-arm64.tar.gz`, `-linux-x64.tar.gz` or
+`-windows-x64.zip`, with FFmpeg's libraries and the licences inside. CI builds one for
+each platform on every push (download them from the run's artifacts) and attaches
+them to a GitHub release when a `v*` tag is pushed. The macOS build is signed ad hoc
+only, so the first time, right-click it and choose Open, or run
+`xattr -dr com.apple.quarantine lapifors-*` on the unpacked folder.
+
 ## Playing
 
-After importing (below), run the game from its `System` folder:
+After importing (below), `lapifors` on its own (or `lapifors run`) plays the imported
+game. To play from another copy, give its `System` folder:
 
 ```sh
+./build/lapifors run
 ./build/lapifors run ~/Library/Application\ Support/Lapifors/hp3/System
 ./build/lapifors run path/to/System --seconds 15 --screenshot ~/Desktop/menu.png   # no window
 ```
@@ -93,8 +109,8 @@ To browse textures in a window (Left/Right to step through, Up/Down to zoom, B t
 
 ## Flying through a level
 
-`lapifors fly` opens a window on the GPU (Metal on macOS, Vulkan on Linux and, for
-now, Windows) and draws a map's BSP, terrain and static meshes with their textures.
+`lapifors fly` opens a window on the GPU (Metal on macOS, Vulkan on Linux, Direct3D 12
+on Windows with Vulkan as the fallback; `SDL_GPU_DRIVER=vulkan` picks Vulkan) and draws a map's BSP, terrain and static meshes with their textures.
 Lighting is a fixed key light for now; light maps and characters come later.
 
 ```sh
@@ -105,8 +121,9 @@ Lighting is a fixed key light for now; light maps and characters come later.
 ```
 
 Shaders are written in GLSL (`src/render/shaders/`) and compiled to SPIR-V and Metal
-by `tools/build_shaders.py` (needs `glslangValidator` and `spirv-cross`); the
-generated headers are committed, so building Lapifors does not need either tool.
+by `tools/build_shaders.py` (needs `glslangValidator` and `spirv-cross`), which also
+writes the HLSL that Windows builds compile for Direct3D 12; the generated files are
+committed, so building Lapifors does not need either tool.
 
 ## Scripts
 
