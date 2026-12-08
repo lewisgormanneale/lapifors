@@ -847,7 +847,13 @@ bool Runtime::import_text(const Property& p, std::string_view text, Value& out) 
             }
             out = Value::byte(static_cast<std::uint8_t>(std::atoi(t.c_str())));
             return true;
-        case PropKind::Name: out = Value::name(iequals(t, "None") ? 0 : intern(t)); return true;
+        case PropKind::Name: {
+            // A name is one token: text after a space is not part of it (the
+            // cutscene reader sets an anim name from "ScabbersFall rate=.2").
+            if (const auto end = t.find_first_of(" \t,)"); end != std::string::npos) t.resize(end);
+            out = Value::name(t.empty() || iequals(t, "None") ? 0 : intern(t));
+            return true;
+        }
         case PropKind::String: out = Value::string(t); return true;
         case PropKind::Class: case PropKind::Object: {
             if (t.empty() || iequals(t, "None")) {
