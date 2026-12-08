@@ -6,6 +6,7 @@
 // `lapifors run` (GPU) and `lapifors vm --world-shot` (CPU): where the actor
 // puts the mesh, and which material each part of the mesh uses.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -19,6 +20,36 @@
 #include "vm/world.h"
 
 namespace lapifors {
+
+// KW's skin tint (bUseSkinColorMod with SkinColorModifier R, G, B): 128 is
+// neutral, so 32,32,255 is a frozen salamander's blue. {1,1,1} when off.
+inline std::array<float, 3> actor_skin_tint(vm::Runtime& rt, vm::Object* a) {
+    std::array<float, 3> tint{1, 1, 1};
+    if (!rt.prop(a, "bUseSkinColorMod").as_bool() || !a->cls) return tint;
+    const vm::Property* p = a->cls->find_property(vm::intern("SkinColorModifier"));
+    if (!p || !p->struct_type) return tint;
+    const vm::Value& c = rt.prop(a, "SkinColorModifier");
+    const char* members[] = {"R", "G", "B"};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const vm::Property* m = p->struct_type->find_property(vm::intern(members[i]));
+        if (m && static_cast<std::size_t>(m->slot) < c.elems.size())
+            tint[i] = std::min(2.0f, static_cast<float>(c.elems[static_cast<std::size_t>(m->slot)].as_int()) / 128.0f);
+    }
+    // An all-zero modifier is one never set: leave such actors as they are.
+    if (tint[0] == 0 && tint[1] == 0 && tint[2] == 0) return {1, 1, 1};
+    return tint;
+}
+
+inline bool neutral_tint(const std::array<float, 3>& t) { return t[0] == 1 && t[1] == 1 && t[2] == 1; }
+
+// The vertices with their colours multiplied by a tint.
+inline std::vector<render::Vertex> tinted(const std::vector<render::Vertex>& v, const std::array<float, 3>& tint) {
+    std::vector<render::Vertex> out = v;
+    for (render::Vertex& x : out)
+        for (std::size_t i = 0; i < 3; ++i)
+            x.colour[i] = static_cast<std::uint8_t>(std::min(255.0f, static_cast<float>(x.colour[i]) * tint[i]));
+    return out;
+}
 
 // The animation channels playing on an actor, for posing: channel 0, then
 // each higher channel with a weight above zero, in channel order. Empty when

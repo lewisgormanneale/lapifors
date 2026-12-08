@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -61,6 +62,15 @@ struct ZoneNode {
     std::array<std::uint8_t, 2> zone{};  // back, front
 };
 
+// A MaterialSwitch some surfaces show through: the scene texture for each of
+// its materials, and the meshes that show it.
+struct MaterialSwitchSlot {
+    unreal::ObjectHandle object;
+    std::string path;  // Package.Group.Name, to find the switch the game runs
+    std::vector<int> textures;
+    std::vector<std::size_t> meshes;
+};
+
 struct Scene {
     std::vector<SceneTexture> textures;
     std::vector<SceneMesh> meshes;
@@ -76,9 +86,15 @@ struct Scene {
     std::vector<bool> zone_is_sky;    // by zone number: a SkyZoneInfo's zone
     // Where the sky is seen from (the level's SkyZoneInfo), if it has one.
     std::optional<std::array<float, 3>> sky;
+    std::vector<MaterialSwitchSlot> material_switches;
     SceneStats stats;
     std::vector<std::string> warnings;  // first few problems, for diagnostics
 };
+
+// Points each switched surface at its switch's current material, as
+// `current` gives it for each of scene.material_switches
+// (MaterialSwitch.Current in the running level).
+void apply_material_switches(Scene& scene, const std::function<int(std::size_t)>& current);
 
 // The zone a point is in (0 when the BSP has none), as Unreal's PointRegion
 // finds it.

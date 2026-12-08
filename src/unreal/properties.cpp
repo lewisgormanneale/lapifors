@@ -106,6 +106,19 @@ std::vector<std::int32_t> PropertyList::int_array(std::string_view name) const {
     return out;
 }
 
+std::vector<ObjectRef> PropertyList::object_array(std::string_view name) const {
+    std::vector<ObjectRef> out;
+    const Property* p = find(name);
+    if (!p || p->type != PropertyType::Array) return out;
+    MemoryByteSource src(data_.subspan(p->value_offset, p->size));
+    Archive ar(src);
+    const std::int32_t count = ar.compact_index();
+    if (!ar.ok() || count < 0 || static_cast<std::uint64_t>(count) > p->size) return out;
+    for (std::int32_t i = 0; i < count; ++i) out.push_back(static_cast<ObjectRef>(ar.compact_index()));
+    if (!ar.ok()) out.clear();
+    return out;
+}
+
 std::vector<PropertyList> PropertyList::struct_array(const Package& pkg, std::string_view name) const {
     std::vector<PropertyList> out;
     const Property* p = find(name);

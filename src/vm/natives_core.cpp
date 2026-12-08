@@ -389,14 +389,23 @@ void register_core_natives(Runtime& rt) {
         r = Value::boolean(yes);
     });
     N(GetStateName) { UNUSED; r = Value::name(self && self->state ? self->state->name : 0); });
-    N(Enable) { UNUSED; });
+    // Enable/Disable(ProbeName): switch an engine event on or off for this
+    // object until its next state change (Disable('Tick'), Disable('SeePlayer')).
+    N(Enable) {
+        UNUSED;
+        if (self) std::erase(self->disabled_probes, static_cast<NameId>(a[0]->i));
+    });
     N(DynamicLoadObject) {
         UNUSED;
         r = Value::object(rt.load_object(a[0]->s, a[1]->o ? a[1]->o->as_class : nullptr));
         if (!r.o && !(a.size() > 2 && a[2]->as_bool()) && rt.log) rt.log("DynamicLoadObject: cannot load " + a[0]->s);
     });
     N(FindObject) { UNUSED; r = Value::object(rt.load_object(a[0]->s, a[1]->o ? a[1]->o->as_class : nullptr)); });
-    N(Disable) { UNUSED; });
+    N(Disable) {
+        UNUSED;
+        const NameId n = static_cast<NameId>(a[0]->i);
+        if (self && n && self->probing(n)) self->disabled_probes.push_back(n);
+    });
     // Configuration and localization
     N(Localize) { UNUSED; r = Value::string(rt.localize(a[0]->s, a[1]->s, a[2]->s)); });
     // KW's: a text file's lines into a string array (the credits).

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 // The UnrealScript runtime: classes linked from script packages, objects with
 // their property values, and the interpreter that runs compiled bytecode.
 
@@ -134,6 +136,12 @@ struct Object {
     // GotoState inside EndState or BeginState wins over the one that ran it.
     bool in_end_state = false;
     std::uint32_t state_serial = 0;
+    // Engine events (probes such as Tick, Touch, SeePlayer) switched off by
+    // Disable; a state change switches them back on, as in Unreal.
+    std::vector<NameId> disabled_probes;
+    bool probing(NameId event) const {
+        return disabled_probes.empty() || std::find(disabled_probes.begin(), disabled_probes.end(), event) == disabled_probes.end();
+    }
     bool is_a(const Class* c) const { return cls && cls->is_a(c); }
 };
 

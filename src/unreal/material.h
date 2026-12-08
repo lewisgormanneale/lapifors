@@ -26,11 +26,17 @@ struct ResolvedMaterial {
     // A MovieTexture's Bink file (in the game's Movies folder): the texture
     // shows the movie, looping; its stored pixels are the still before it.
     std::string movie;
+    // The first MaterialSwitch on the way, if any, and how many materials it
+    // switches between: scripts step its Current (Glacius turns fire to ice).
+    ObjectHandle material_switch;
+    int switch_count = 0;
 };
 
-// Follows the material graph from `ref` in `pkg` to its diffuse texture.
+// Follows the material graph from `ref` in `pkg` to its diffuse texture,
+// through the `switch_index`th material of a MaterialSwitch (0: the one a
+// level starts with).
 std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package& pkg, ObjectRef ref,
-                                                 std::string& error);
+                                                 std::string& error, int switch_index = 0);
 
 struct RgbaImage {
     int width = 0;

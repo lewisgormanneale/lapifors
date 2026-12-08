@@ -1387,17 +1387,27 @@ void register_engine_natives(Runtime& rt) {
         *a[2] = Value::flt(an->frame);
         *a[3] = Value::flt(an->playing ? an->rate : 0);
     });
-    // GetAnimTime(Channel): how far the channel's animation has played, 0 to 1.
+    A(AnimIsInGroup) { USE; r = Value::boolean(false); });
+    A(EnableChannelNotify) { USE; });
+    // GetAnimTime(optional Channel): how far the channel's sequence has
+    // played, as a fraction (KW's climbing waits for GetAnimTime() > 0.85).
     A(GetAnimTime) {
         USE;
         r = Value::flt(0);
         if (!rt.world) return;
-        const World::Anim* an = W(rt).anim(self, (f.omitted & 1) ? 0 : a[0]->as_int());
+        const World::Anim* an = W(rt).anim(self, (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int());
         if (an) r = Value::flt(an->frame);
     });
-    A(AnimIsInGroup) { USE; r = Value::boolean(false); });
-    A(EnableChannelNotify) { USE; });
-    A(FreezeAnimAt) { USE; });
+    // FreezeAnimAt(Time, optional Channel): holds the channel at a fraction
+    // (casting freezes its arm pose there while it blends out).
+    A(FreezeAnimAt) {
+        USE;
+        if (!rt.world) return;
+        World::Anim* an = W(rt).anim(self, (f.omitted & 2) || a.size() < 2 ? 0 : a[1]->as_int());
+        if (!an) return;
+        an->frame = std::clamp(a[0]->as_float(), 0.0f, 1.0f);
+        an->playing = false;
+    });
     A(SetAnimFrame) { USE; });
     A(LockRootMotion) { USE; });
     // AttachToBone(Attachment, BoneName): the attachment rides on this actor's
@@ -1611,6 +1621,21 @@ void register_engine_natives(Runtime& rt) {
         r = Value::string(rt.console_command ? rt.console_command(a[0]->s) : "");
     });
     reg("Actor", "SetAnimTime", [](Frame&, Object*, Args&, Value&) {});
+    // KW's tint for skinned actors (salamanders' random colours, faded
+    // actors): sets SkinColorModifier's members; an omitted one keeps its value.
+    reg("Actor", "SetSkinColor", [&rt](Frame& f, Object* self, Args& a, Value&) {
+        if (!self || !self->cls) return;
+        Property* p = self->cls->find_property(intern("SkinColorModifier"));
+        if (!p || !p->struct_type) return;
+        Value& c = rt.prop(self, "SkinColorModifier");
+        const char* members[] = {"R", "G", "B", "A"};
+        for (std::size_t i = 0; i < 4 && i < a.size(); ++i) {
+            if (f.omitted & (std::uint64_t{1} << i)) continue;
+            const Property* m = p->struct_type->find_property(intern(members[i]));
+            if (m && static_cast<std::size_t>(m->slot) < c.elems.size())
+                c.elems[static_cast<std::size_t>(m->slot)] = Value::byte(static_cast<std::uint8_t>(a[i]->as_int()));
+        }
+    });
     register_particle_natives(rt);
     register_fluid_natives(rt);
     // A Matinee scene lasts as long as its actions together.

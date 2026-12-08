@@ -2,6 +2,7 @@
 
 #include <mutex>
 #include <unordered_map>
+#include <cstdint>
 #include <deque>
 
 #include "platform/text.h"
@@ -44,7 +45,26 @@ Table& table() {
 
 }  // namespace
 
+static NameId intern_slow(std::string_view text);
+
 NameId intern(std::string_view text) {
+    // Most names come from string literals in the engine's C++ (prop(o,
+    // "Location") every tick), so a small per-thread cache keyed by where the
+    // text lives skips lower-casing, hashing and the lock. The text is compared
+    // too, so a reused buffer with other text misses.
+    struct Entry { const char* data = nullptr; std::size_t size = 0; std::string copy; NameId id = 0; };
+    thread_local Entry cache[512];
+    Entry& e = cache[((reinterpret_cast<std::uintptr_t>(text.data()) >> 2) ^ text.size()) & 511];
+    if (e.data == text.data() && e.size == text.size() && std::string_view(e.copy) == text) return e.id;
+    const NameId id = intern_slow(text);
+    e.data = text.data();
+    e.size = text.size();
+    e.copy.assign(text);
+    e.id = id;
+    return id;
+}
+
+static NameId intern_slow(std::string_view text) {
     Table& t = table();
     std::lock_guard lock(t.mutex);
     if (auto it = t.index.find(text); it != t.index.end()) return it->second;
