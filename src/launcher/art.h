@@ -1,0 +1,30 @@
+#pragma once
+
+// The launcher's artwork, painted in code: the rabbit emblem (the app icon)
+// and a backdrop for each game. Nothing here comes from the game: Lapifors'
+// own art, so the repository keeps no image files at all.
+
+#include <cstdint>
+#include <vector>
+
+namespace lapifors::art {
+
+struct Image {
+    int w = 0, h = 0;
+    std::vector<std::uint8_t> rgba;  // 8-bit RGBA, top row first, not premultiplied
+};
+
+// The rabbit emblem. With `app_tile` it sits on a rounded square, as an app
+// icon; without, the emblem alone on a transparent background.
+Image rabbit_icon(int size, bool app_tile = true);
+
+enum class Scene {
+    Azkaban,   // night, full moon, a castle over a lake
+    Stone,     // dusk, warm sky, lit windows
+    Chamber,   // deep green night, mist
+};
+
+// A wide painted backdrop (the launcher's hero art). Seeded, so it is the same each time.
+Image backdrop(Scene scene, int w, int h);
+
+}  // namespace lapifors::art

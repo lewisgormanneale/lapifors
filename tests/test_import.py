@@ -136,6 +136,25 @@ class ImportTests(unittest.TestCase):
         self.assertIn("--force", r.stderr)
         self.assertEqual(run(cue, "--dest", self.dest, "--force").returncode, 0)
 
+    def test_reimport_keeps_saves_and_settings(self):
+        cue = self.make_us_cue()
+        self.assertEqual(run(cue, "--dest", self.dest).returncode, 0)
+        (self.dest / "Save").mkdir()
+        (self.dest / "Save" / "Save1.usa").write_bytes(b"my save")
+        (self.dest / "LapiforsUser.ini").write_text("[x]\ny=1\n")
+        self.assertEqual(run(cue, "--dest", self.dest, "--force").returncode, 0)
+        self.assertEqual((self.dest / "Save" / "Save1.usa").read_bytes(), b"my save")
+        self.assertTrue((self.dest / "LapiforsUser.ini").is_file())
+        self.check_common()
+
+    def test_imports_beside_kept_saves(self):
+        # What the launcher leaves after removing the game data.
+        (self.dest / "Save").mkdir(parents=True)
+        (self.dest / "Save" / "Save1.usa").write_bytes(b"my save")
+        self.assertEqual(run(self.make_us_cue(), "--dest", self.dest).returncode, 0)
+        self.assertEqual((self.dest / "Save" / "Save1.usa").read_bytes(), b"my save")
+        self.check_common()
+
     def test_never_replaces_unrelated_folder(self):
         self.dest.mkdir(parents=True)
         (self.dest / "precious.txt").write_text("keep me")

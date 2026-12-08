@@ -430,7 +430,16 @@ std::optional<ImportReport> import_game(const ImportOptions& opts, const ImportL
                 "the repository";
         return std::nullopt;
     }
-    if (fs::exists(opts.dest, ec) && !fs::is_empty(opts.dest, ec)) {
+    // A folder holding only the player's saves and settings (left behind when
+    // the game data was removed) takes a new import as it is.
+    auto only_player_files = [&] {
+        for (const auto& e : fs::directory_iterator(opts.dest, ec)) {
+            const std::string name = path_to_utf8(e.path().filename());
+            if (name != "Save" && name != "LapiforsUser.ini" && name != "LapiforsSystem.ini") return false;
+        }
+        return true;
+    };
+    if (fs::exists(opts.dest, ec) && !fs::is_empty(opts.dest, ec) && !only_player_files()) {
         // Only ever replace a folder that holds a previous Lapifors import.
         if (!fs::exists(opts.dest / "lapifors-import.json", ec)) {
             error = path_to_utf8(opts.dest) +
@@ -476,6 +485,13 @@ std::optional<ImportReport> import_game(const ImportOptions& opts, const ImportL
         return std::nullopt;
     }
 
+    // The player's saved games and settings live beside the game data: keep
+    // them when an import replaces an earlier one.
+    for (const char* keep : {"Save", "LapiforsUser.ini", "LapiforsSystem.ini"}) {
+        const fs::path from = opts.dest / keep;
+        if (fs::exists(from, ec)) fs::rename(from, staging / keep, ec);
+        ec.clear();
+    }
     fs::remove_all(opts.dest, ec);
     fs::create_directories(opts.dest.parent_path(), ec);
     fs::rename(staging, opts.dest, ec);

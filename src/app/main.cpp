@@ -12,6 +12,14 @@
 
 #include "app/commands.h"
 #include "platform/paths.h"
+#ifdef LAPIFORS_HAVE_VIEWER
+#include "launcher/launcher.h"
+#endif
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -42,6 +50,7 @@ constexpr Command kCommands[] = {
     {"view", "Browse a package's textures in a window", lapifors::run_view},
     {"fly", "Fly through a map in a window", lapifors::run_fly},
     {"run", "Play the game in a window", lapifors::run_run},
+    {"launcher", "Open the launcher (what 'lapifors' alone does)", lapifors::run_launcher},
 #endif
 };
 
@@ -60,8 +69,13 @@ int main(int argc, char** argv) {
     std::span<char*> args(argv, static_cast<std::size_t>(argc));
     if (args.size() < 2) {
 #ifdef LAPIFORS_HAVE_VIEWER
-        // Started with no command (double-clicked, say): play the imported game.
-        if (!lapifors::imported_system_dir().empty()) return lapifors::run_run({});
+        // Started with no command (double-clicked, say): open the launcher.
+#ifdef _WIN32
+        // Double-clicked in Explorer, the console window is ours alone: close it.
+        DWORD procs[2];
+        if (GetConsoleProcessList(procs, 2) == 1) FreeConsole();
+#endif
+        return lapifors::run_launcher({});
 #endif
         print_usage();
         std::printf("\nTo play, import your game first:\n  lapifors import <disc image (.cue/.iso) or game folder>\n"

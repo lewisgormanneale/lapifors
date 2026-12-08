@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lapifors
+GenericName=Game launcher
+Comment=Play Harry Potter and the Prisoner of Azkaban natively, from your own copy
+Exec=lapifors
+Icon=lapifors
+Terminal=false
+Categories=Game;RolePlaying;

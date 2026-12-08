@@ -21,6 +21,9 @@ std::filesystem::path user_data_dir();
 // path when no game has been imported there.
 std::filesystem::path imported_system_dir();
 
+// The running program's own file (empty if it cannot be found).
+std::filesystem::path executable_path();
+
 // True when `path` is inside a Lapifors source checkout. Game data and anything
 // derived from it must never be written there.
 bool is_inside_lapifors_repo(const std::filesystem::path& path);

@@ -20,7 +20,7 @@ struct ImportOptions {
     std::filesystem::path source;
     std::filesystem::path dest;      // the game data folder to create
     std::string language = "en";     // en, nl or sv (nl/sv need the EU disc)
-    bool force = false;              // replace an existing import
+    bool force = false;              // replace an existing import (saved games and settings are kept)
     bool list_only = false;          // describe the source, extract nothing
 };
 

@@ -147,6 +147,7 @@ if(LAPIFORS_VIEWER)
     target_link_libraries(lapifors PRIVATE lapifors_render)
     target_compile_definitions(lapifors PRIVATE LAPIFORS_HAVE_VIEWER)
     target_link_libraries(lapifors PRIVATE SDL3::SDL3-static)
+    include(cmake/Launcher.cmake)
 endif()
 
 if(LAPIFORS_HAVE_FFMPEG AND NOT WIN32)
