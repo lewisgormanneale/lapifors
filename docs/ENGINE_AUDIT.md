@@ -1,0 +1,109 @@
+# Engine audit: Lapifors against Unreal Engine 2
+
+The game's behaviour lives in its UnrealScript, which Lapifors runs as it is.
+What Lapifors must reproduce is everything the scripts expect *the engine* to
+do: the native functions they call, the events the engine sends them, and the
+engine-side systems (physics, collision, animation, time) whose results they
+read. This file lists where Lapifors differs from UE2 (build 2110-era, as KW's
+PoA uses), ordered by how much gameplay depends on it. Fix the general cause,
+never one level's symptom.
+
+## How to re-run the audit
+
+```
+lapifors vm <data>/system --audit > audit.txt
+```
+
+prints every native function and event the script packages declare, marks
+the natives Lapifors does not implement (`MISSING`), and totals them. The
+decompiled packages (`lapifors vm <data>/system --decompile HGame` and so on)
+show where the game calls each one. On the US data (Dec 2026): 499 natives
+declared, 167 not implemented, of which about 30 are called by the game's own
+packages (the rest are Karma, network, editor and UT-only code); 694 events.
+
+Engine-only events are the ones no script ever calls: the engine must send
+them or the script handlers never run. Checking each against the C++ is how
+the event gaps below were found.
+
+## Priority 1: breaks gameplay in many places
+
+1. **Volumes are not volumes.** Actors keep the level's default
+   PhysicsVolume for ever; volumes take part in Touch as if they were small
+   cylinders at their origin instead of by their brush shape; none of these
+   events is sent: `PhysicsVolumeChange`, `ActorEnteredVolume`,
+   `ActorLeavingVolume`, `PawnEnteredVolume`, `PawnLeavingVolume`,
+   `HeadVolumeChange`, `NotifyPhysicsVolumeChange`, `NotifyHeadVolumeChange`,
+   `ZoneChange`, `ZoneInfo.ActorEntered/ActorLeaving`. `Volume.Encompasses`
+   is missing. Depends on it: MountVolume (ledge climbing finds its volume with
+   `TouchingActors`, 71 in 13 maps), SlidingVolume (37), water and
+   swimming (BiterFish switches to PHYS_Swimming in PhysicsVolumeChange),
+   SpellLightVolume, CameraBlockingVolume and BaseCam (`Encompasses`),
+   LadderVolume, pain volumes, PhysicsVolume gravity, Tab_Maps' current floor.
+2. **No skeleton in the VM.** `GetBoneCoords` (46 calls in the game) returns
+   the actor's own location with no turn; `GetBoneRotation`, `HasBone`,
+   `GetRootLocation` are missing; `AttachToBone` holds items at a fixed spot in
+   front of the owner. Depends on it: the new ledge-mount code (moves Harry by
+   the root bone of a hidden actor playing the climb), the camera target
+   (`body_root`), students' item handover, Patronum moves, Bundimun goo.
+   The renderer already poses bones (`unreal/pose`), so the VM can use the
+   same posing at the animation state it keeps.
+3. **Rotation is pawn-yaw only.** UE2's `physicsRotation` turns *any* actor
+   with `bRotateToDesired` toward `DesiredRotation` at `RotationRate` (pitch,
+   yaw and roll), spins `bFixedRotationDir` actors, and sends `EndedRotation`.
+   Lapifors turns AI pawns toward their Focus or move goal and the player's
+   pawn toward its controller's DesiredRotation, yaw only.
+4. **Physics modes missing:** Flying (Dementors, KWPawn movement physics),
+   Swimming, Spider, Ladder, Interpolating (KW spline paths:
+   `KWPawnNative.FollowSplinePath` with an `InterpolationManager` and
+   `KWInterpolationPoint`s), Karma and KarmaRagdoll. Only Walking, Falling,
+   Rotating, Projectile, Trailer and MovingBrush (movers) run.
+5. **`Move`, `MoveSmooth`, `SetLocation` ignore collision.** UE2's `Move`
+   sweeps the cylinder and stops at what it hits (Bump/Touch on the way),
+   `MoveSmooth` also slides and steps, and `SetLocation` refuses a spot that
+   would overlap blocking geometry or actors (returns false) and updates
+   Touching and the actor's volume at once. KWPawn's mount code, the spell
+   cursor's gestures, FlyToDelegate, Retractum and the fire crabs use them.
+6. **Pause and time dilation are ignored.** The game pauses with
+   `Level.Pauser` (the Marauder's Map, the debug pause button, menus through
+   `SetPause`); UE2 then stops game time and ticks only the player's
+   controller. `Level.TimeDilation` (slow motion) should scale every tick.
+
+## Priority 2: specific features or visible differences
+
+7. **Animation natives simplified:** `TweenAnim` and `SetAnimFrame` do
+   nothing (so a following `FinishAnim` does not wait), `AnimIsInGroup` is
+   always false, `SetAnimTime` does nothing, `GetAnimFrame`, `GetAnimRate`,
+   `SetAnimRate` are missing (Lapifor pawn's walk/hop, Avifors flapping,
+   Dementor boss, gnome controller). `FinishAnim` sleeps for the time left
+   when called instead of waiting for the channel's end each tick.
+8. **Collision changes apply a tick late.** UE2's `SetCollision`,
+   `SetCollisionSize` and `SetLocation` update Touching immediately (Touch
+   and UnTouch run inside the call); `SetBase` should send `Attach`/`Detach`
+   to the old and new base.
+9. **Perception:** `PlayerCanSeeMe` always says yes; `MakeNoise` does
+   nothing, so `HearNoise`/`AIHearSound` never run; `EnemyNotVisible`,
+   `SeeMonster`, `MayFall`, `LongFall` are never sent.
+10. **Missing natives the game calls:** `Object.Copy` (cutscene action
+    lists), `PlayerController.ClientTravel` (`?restart` after Harry dies),
+    `Controller.EndClimbLadder`, `Actor.SetBoneScale` (BoneScaleTrigger),
+    `LevelInfo.DetailChange` (advanced options), `KWBeamSegment.UpdateChain`
+    (beam effects), `Object.IsUTracing/SetUTracing` (debug).
+11. **Brush scale ignored** for BlockingVolume collision (MainScale,
+    PostScale), and movers do not take part in Touch.
+12. **Tick order.** UE2 runs, per actor, state code and timers, then `Tick`,
+    then that actor's physics; Lapifors runs every actor's script first and
+    then all physics. Rarely visible; matters for scripts that read a
+    position right after setting velocity.
+
+## Being handled elsewhere
+
+- `NotifyBump`, `NotifyLanded`, `NotifyHitWall` routing through the
+  controller, and HitWall for walking actors: the train-level thread.
+- Karma natives (falling crates) and head look (`SetBoneRotation`,
+  HeadLookManager): the train-level thread.
+
+## Not needed
+
+Network replication, voice chat, demo recording, vehicles, editor and
+commandlet natives, UT gameplay (inventory paths, weapons' bot aiming),
+`FileLog` (debug logs), `ScriptedTexture` drawing beyond what the HUD uses.
