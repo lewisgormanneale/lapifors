@@ -11,6 +11,17 @@
 #include "render/shaders/generated/world_frag.h"
 #include "render/shaders/generated/world_vert.h"
 
+#ifdef LAPIFORS_HAVE_DXIL
+// Compiled from the generated HLSL by dxc at build time (cmake/Dxil.cmake).
+#include <lapifors/dxil/ui_frag.h>
+#include <lapifors/dxil/ui_vert.h>
+#include <lapifors/dxil/world_frag.h>
+#include <lapifors/dxil/world_vert.h>
+#define LAPIFORS_DXIL(name) name##_dxil, sizeof name##_dxil
+#else
+#define LAPIFORS_DXIL(name) nullptr, 0
+#endif
+
 namespace lapifors::render {
 
 // ---- Renderer ----
@@ -95,9 +106,15 @@ struct Renderer::Impl {
     }
 
     bool create_device(std::string& error) {
-        device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, nullptr);
+        // SDL tries Metal, then Direct3D 12 (when the build has DXIL shaders), then
+        // Vulkan; SDL_GPU_DRIVER=vulkan (or direct3d12) in the environment picks one.
+        SDL_GPUShaderFormat formats = SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL;
+#ifdef LAPIFORS_HAVE_DXIL
+        formats |= SDL_GPU_SHADERFORMAT_DXIL;
+#endif
+        device = SDL_CreateGPUDevice(formats, false, nullptr);
         if (!device) {
-            error = std::string("no usable GPU (Metal or Vulkan): ") + SDL_GetError();
+            error = std::string("no usable GPU (Metal, Direct3D 12 or Vulkan): ") + SDL_GetError();
             return false;
         }
         if (SDL_GPUTextureSupportsFormat(device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D,
@@ -107,15 +124,22 @@ struct Renderer::Impl {
     }
 
     SDL_GPUShader* shader(bool vertex) {
-        return vertex ? shader(true, shaders::world_vert_msl, shaders::world_vert_spirv, sizeof shaders::world_vert_spirv, 1, 0)
-                      : shader(false, shaders::world_frag_msl, shaders::world_frag_spirv, sizeof shaders::world_frag_spirv, 1, 1);
+        return vertex ? shader(true, shaders::world_vert_msl, shaders::world_vert_spirv, sizeof shaders::world_vert_spirv,
+                               LAPIFORS_DXIL(world_vert), 1, 0)
+                      : shader(false, shaders::world_frag_msl, shaders::world_frag_spirv, sizeof shaders::world_frag_spirv,
+                               LAPIFORS_DXIL(world_frag), 1, 1);
     }
 
     SDL_GPUShader* shader(bool vertex, const char* msl_src, const std::uint8_t* spirv, std::size_t spirv_size,
-                          Uint32 uniforms, Uint32 samplers) {
+                          const unsigned char* dxil, std::size_t dxil_size, Uint32 uniforms, Uint32 samplers) {
         SDL_GPUShaderCreateInfo info{};
-        const bool msl = (SDL_GetGPUShaderFormats(device) & SDL_GPU_SHADERFORMAT_MSL) != 0;
-        if (msl) {
+        const SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(device);
+        if (dxil && (formats & SDL_GPU_SHADERFORMAT_DXIL)) {
+            info.code = dxil;
+            info.code_size = dxil_size;
+            info.format = SDL_GPU_SHADERFORMAT_DXIL;
+            info.entrypoint = "main";
+        } else if (formats & SDL_GPU_SHADERFORMAT_MSL) {
             info.code = reinterpret_cast<const Uint8*>(msl_src);
             info.code_size = std::strlen(msl_src);
             info.format = SDL_GPU_SHADERFORMAT_MSL;
@@ -204,8 +228,10 @@ struct Renderer::Impl {
     }
 
     bool create_ui_pipelines(std::string& error) {
-        SDL_GPUShader* vs = shader(true, shaders::ui_vert_msl, shaders::ui_vert_spirv, sizeof shaders::ui_vert_spirv, 1, 0);
-        SDL_GPUShader* fs = shader(false, shaders::ui_frag_msl, shaders::ui_frag_spirv, sizeof shaders::ui_frag_spirv, 1, 1);
+        SDL_GPUShader* vs = shader(true, shaders::ui_vert_msl, shaders::ui_vert_spirv, sizeof shaders::ui_vert_spirv,
+                                   LAPIFORS_DXIL(ui_vert), 1, 0);
+        SDL_GPUShader* fs = shader(false, shaders::ui_frag_msl, shaders::ui_frag_spirv, sizeof shaders::ui_frag_spirv,
+                                   LAPIFORS_DXIL(ui_frag), 1, 1);
         if (!vs || !fs) {
             error = std::string("cannot create 2D shaders: ") + SDL_GetError();
             if (vs) SDL_ReleaseGPUShader(device, vs);

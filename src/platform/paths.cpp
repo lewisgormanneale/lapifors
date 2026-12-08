@@ -41,6 +41,15 @@ std::filesystem::path user_data_dir() {
     return std::filesystem::current_path() / "lapifors-data";
 }
 
+std::filesystem::path imported_system_dir() {
+    std::error_code ec;
+    for (const char* name : {"system", "System"}) {
+        auto p = user_data_dir() / "hp3" / name;
+        if (std::filesystem::is_directory(p, ec)) return p;
+    }
+    return {};
+}
+
 bool is_inside_lapifors_repo(const std::filesystem::path& path) {
     namespace fs = std::filesystem;
     std::error_code ec;
