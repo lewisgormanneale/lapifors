@@ -464,12 +464,25 @@ int World::pawn_rotation(Object* pawn, std::array<int, 3> desired, float dt, int
 // Pawns that ask the engine to animate their movement (bPhysicsAnimUpdate)
 // loop MovementAnims (forward, back, left, right, by the way they move
 // relative to their facing) while they walk, and stand again when they stop.
+//
+// Taking to the air plays PlayJump (going up) or PlayFalling, as UE2's
+// UpdateMovementAnimation does when Physics leaves OldPhysics for falling
+// (KWPawn's PlayJump plays the takeoff on channel 1; landing is Landed's).
 void World::update_movement_anim(Object* pawn) {
     if (!prop(pawn, "bPhysicsAnimUpdate").as_bool() || !prop(pawn, "Mesh").o) {
         moving_anim_.erase(pawn);
         return;
     }
-    if (prop(pawn, "Physics").as_int() != kPhysWalking) return;
+    const int physics = prop(pawn, "Physics").as_int();
+    Value& old = prop(pawn, "OldPhysics");
+    const int old_physics = old.as_int();
+    old = Value::byte(static_cast<std::uint8_t>(physics));
+    if (physics == kPhysFalling && old_physics != kPhysFalling) {
+        const Vec vel = vec_of(prop(pawn, "Velocity"));
+        rt.call(pawn, vel[2] > 0 ? "PlayJump" : "PlayFalling", {});
+        if (prop(pawn, "bDeleteMe").as_bool()) return;
+    }
+    if (physics != kPhysWalking) return;
     const Vec vel = vec_of(prop(pawn, "Velocity"));
     const float speed = std::hypot(vel[0], vel[1]);
     bool& was = moving_anim_[pawn];

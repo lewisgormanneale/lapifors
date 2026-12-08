@@ -780,6 +780,27 @@ void World::walk_or_fall(Object* a, float dt) {
         const unreal::Vec3 push = vec_of(prop(a, "ConstantAcceleration"));
         vel[0] += push[0] * dt;
         vel[1] += push[1] * dt;
+        // Air control, as Unreal's physFalling: a pawn's Acceleration, cut to
+        // AccelRate x AirControl, steers it in the air, up to AirSpeed (a
+        // jump against a ledge keeps pressing into it, and can mount it).
+        static Class* pawn_class = rt.find_class("Engine", "Pawn");
+        if (pawn_class && a->is_a(pawn_class)) {
+            const unreal::Vec3 acc = vec_of(prop(a, "Acceleration"));
+            const float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1]);
+            const float max_acc = prop(a, "AccelRate").as_float() * prop(a, "AirControl").as_float();
+            if (acc_len > 0.01f && max_acc > 0) {
+                const float before = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1]);
+                const float k = std::min(acc_len, max_acc) / acc_len * dt;
+                vel[0] += acc[0] * k;
+                vel[1] += acc[1] * k;
+                const float after = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1]);
+                const float limit = std::max(before, prop(a, "AirSpeed").as_float());
+                if (after > limit && after > 0) {
+                    vel[0] *= limit / after;
+                    vel[1] *= limit / after;
+                }
+            }
+        }
         vel[2] += (gravity + push[2]) * dt;
     }
     // Move, stopping short of walls and sliding along them.
@@ -866,9 +887,9 @@ void World::walk_or_fall(Object* a, float dt) {
                 Object* wall = wall_actor ? wall_actor
                                : wall_owner && wall_owner <= collision_owners_.size() ? collision_owners_[wall_owner - 1]
                                                                                        : prop(a, "Level").o;
-                // KW's mounting: a walking pawn pushing into a ledge it can
-                // climb (Pawn.MaxMountHeight) gets the Mount event.
-                if (physics == kPhysWalking && try_mount(a, n, wall)) return;
+                // KW's mounting: a walking or jumping pawn pushing into a
+                // ledge it can climb (Pawn.MaxMountHeight) gets the Mount event.
+                if (try_mount(a, n, wall)) return;
                 const unreal::Vec3 vel_before = vec_of(prop(a, "Velocity"));
                 const unreal::Vec3 loc_before = vec_of(prop(a, "Location"));
                 notify_hit_wall(a, hit_normal, wall);
@@ -938,6 +959,15 @@ void World::walk_or_fall(Object* a, float dt) {
             const float dx = target[0] - loc[0], dy = target[1] - loc[1];
             // Allow moves away from the wall, refuse moves into it.
             if (dx * n3[0] + dy * n3[1] < 0) target = {loc[0], loc[1], target[2]};
+        }
+    }
+    // Ceilings: a cylinder rising (a jump) stops with its top under what it
+    // meets, and loses its upward speed.
+    if (target[2] > loc[2]) {
+        const unreal::Vec3 from{target[0], target[1], loc[2] + height};
+        if (auto roof = trace(from, {target[0], target[1], target[2] + height}); roof && roof->time > 0 && roof->normal[2] < 0) {
+            target[2] = std::max(loc[2], roof->location[2] - height - kFloorGap);
+            if (vel[2] > 0) vel[2] = 0;
         }
     }
     // Floors: look below the cylinder's bottom (a step's height further when walking).
@@ -1030,12 +1060,14 @@ void World::notify_hit_wall(Object* actor, const Value& normal, Object* wall) {
 }
 
 // KW's native mount detection ("Called when physics detects a mount
-// situation"): a walking pawn with a MaxMountHeight, pushed (by its
+// situation"): a walking or falling pawn (a jump reaches higher ledges:
+// the script's bFallingMount) with a MaxMountHeight, pushed (by its
 // Acceleration) into a wall whose top is a floor no higher than that above
 // its feet, with room for its cylinder up there, gets Pawn.Mount(Delta, A):
 // Delta from its Location to where it would stand on the ledge, A the wall's
-// actor (the LevelInfo for the level's geometry and blocking volumes, whose
-// climbable parts are marked by MountVolumes). The script decides the rest
+// actor (a blocking volume or mesh, mountable by its bIsMountable, or the
+// LevelInfo for the level's geometry, whose climbable parts are marked by
+// MountVolumes). The script decides the rest
 // (CanDoMount, MountVolume or bIsMountable, the climb animation).
 bool World::try_mount(Object* pawn, const unreal::Vec3& wall_normal, Object* wall) {
     const float max_mount = prop(pawn, "MaxMountHeight").as_float();
@@ -1056,21 +1088,27 @@ bool World::try_mount(Object* pawn, const unreal::Vec3& wall_normal, Object* wal
     // Where the pawn would stand: a cylinder's width past its front.
     const float reach = radius * 2.0f + 4.0f;
     const float x = loc[0] - nx * reach, y = loc[1] - ny * reach;
+    const bool log = std::getenv("LAPIFORS_PHYS_LOG") != nullptr;
+    auto refuse = [&](const char* why) {
+        if (log) std::fprintf(stderr, "phys: %s can't mount at (%.0f %.0f), feet %.0f: %s\n", rt.describe(Value::object(pawn)).c_str(), x, y, feet, why);
+        return false;
+    };
     auto floor = trace({x, y, feet + max_mount + 1.0f}, {x, y, feet + kMaxStepHeight});
-    if (!floor || floor->normal[2] < kMinFloorZ) return false;
+    if (!floor || floor->normal[2] < kMinFloorZ) return refuse("no ledge within reach");
     const float top = floor->location[2];
     if (top - feet <= kMaxStepHeight) return false;  // a step: walked onto
     // Room for the cylinder: straight up from here, then across onto the ledge.
     const float stand = top + height + kFloorGap;
-    if (trace(loc, {loc[0], loc[1], stand + height})) return false;
-    if (trace({loc[0], loc[1], stand + height * 0.5f}, {x, y, stand + height * 0.5f})) return false;
-    if (trace({loc[0], loc[1], stand}, {x, y, stand})) return false;
-    static Class* blocking = rt.find_class("Engine", "BlockingVolume");
-    Object* a = wall;
-    if (!a || (blocking && a->is_a(blocking))) a = level;
+    if (trace(loc, {loc[0], loc[1], stand + height})) return refuse("no room above");
+    if (trace({loc[0], loc[1], stand + height * 0.5f}, {x, y, stand + height * 0.5f})) return refuse("no room across");
+    if (trace({loc[0], loc[1], stand}, {x, y, stand})) return refuse("no room across at the feet");
+    // A is what was hit: a blocking volume or mesh actor (KWPawn.Mount takes
+    // it when bIsMountable, as the train's second crate stack is), or the
+    // LevelInfo for BSP, which needs a touched MountVolume.
+    Object* a = wall ? wall : level;
     Value delta = prop(pawn, "Location");
     set_vec(delta, {x - loc[0], y - loc[1], stand - loc[2]});
-    if (std::getenv("LAPIFORS_PHYS_LOG"))
+    if (log)
         std::fprintf(stderr, "phys: %s may mount %s: ledge %.0f above its feet\n", rt.describe(Value::object(pawn)).c_str(),
                      rt.describe(Value::object(a)).c_str(), top - feet);
     return rt.call(pawn, "Mount", {delta, Value::object(a)}).as_bool();

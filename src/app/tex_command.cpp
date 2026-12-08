@@ -240,8 +240,8 @@ int run_tex(std::span<char*> args) {
             ++failures;
             continue;
         }
-        std::printf("%-48s %-6s %4dx%-4d mips %zu%s\n", name.c_str(), texture_format_name(tex->format),
-                    tex->width, tex->height, tex->mips.size(), tex->masked ? " masked" : "");
+        std::printf("%-48s %-6s %4dx%-4d mips %zu%s%s\n", name.c_str(), texture_format_name(tex->format),
+                    tex->width, tex->height, tex->mips.size(), tex->masked ? " masked" : "", tex->alpha ? " alpha" : "");
         if (out_dir.empty()) continue;
         auto rgba = decode(*pkg, *tex, others, error);
         if (!rgba || !write_png(out_dir / file_name_for(name), *rgba,

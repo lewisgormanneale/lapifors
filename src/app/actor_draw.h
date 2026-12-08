@@ -51,6 +51,13 @@ inline std::vector<render::Vertex> tinted(const std::vector<render::Vertex>& v, 
     return out;
 }
 
+// Whether an actor is drawn: not destroyed, not hidden, and not KW's
+// bSpecialHidden ("just cut out the rendering": the actor still animates,
+// as the hidden helper a climb follows does).
+inline bool actor_drawn(vm::Runtime& rt, vm::Object* a) {
+    return !rt.prop(a, "bDeleteMe").as_bool() && !rt.prop(a, "bHidden").as_bool() && !rt.prop(a, "bSpecialHidden").as_bool();
+}
+
 // The animation channels playing on an actor, for posing: channel 0, then
 // each higher channel with a weight above zero, in channel order. Empty when
 // nothing plays on channel 0 or above.

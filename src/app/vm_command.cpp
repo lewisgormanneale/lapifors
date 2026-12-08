@@ -222,7 +222,7 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
     std::map<vm::Object*, std::pair<render::Mat4, std::vector<unreal::BoneTransform>>> placed;
     std::vector<unreal::BoneTransform> bones;
     const auto draw_actor = [&](vm::Object* a) {
-        if (rt.prop(a, "bDeleteMe").as_bool() || rt.prop(a, "bHidden").as_bool()) return;
+        if (!actor_drawn(rt, a)) return;
         if (rt.prop(a, "DrawType").as_int() != 2) return;
         vm::Object* mesh = rt.prop(a, "Mesh").o;
         if (!mesh || !mesh->source) return;
