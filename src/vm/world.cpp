@@ -88,7 +88,10 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
         prop(level, "ControllerList") = Value::object(nullptr);
         prop(level, "PawnList") = Value::object(nullptr);
     }
-    for (Object* a : actors) prop(a, "Level") = Value::object(level);
+    for (Object* a : actors) {
+        prop(a, "Level") = Value::object(level);
+        default_label(a);
+    }
     if (Class* volume = rt.find_class("Engine", "Volume"))
         if (Object* dpv = default_physics_volume())
             for (Object* a : actors)
@@ -151,6 +154,16 @@ Object* World::default_physics_volume() {
     return v;
 }
 
+// An actor's Label (KW's name for finding it: GetActorFromLabel, cutscene
+// commands, ambient routes) is its Tag unless the map gives it one. Scripts
+// never set it; ambient students' routes name their waypoints by tag.
+void World::default_label(Object* a) {
+    Value& label = prop(a, "Label");
+    if (label.type != ValueType::String || !label.s.empty()) return;
+    const NameId tag = prop(a, "Tag").i;
+    if (tag > 0) label.s = name_text(tag);
+}
+
 Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* location, const Value* rotation, Object* spawner) {
     if (!cls || (actor_class && !cls->is_a(actor_class))) return nullptr;
     if (cls->class_flags & 0x1) return nullptr;  // abstract
@@ -159,6 +172,7 @@ Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* locatio
     prop(a, "Level") = Value::object(level);
     prop(a, "Owner") = Value::object(owner);
     if (tag) prop(a, "Tag") = Value::name(tag);
+    default_label(a);
     if (location) assign_location(a, *location);
     else if (spawner) prop(a, "Location") = prop(spawner, "Location");
     if (rotation) prop(a, "Rotation") = *rotation;

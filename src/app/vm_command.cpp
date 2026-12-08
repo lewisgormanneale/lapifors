@@ -42,13 +42,14 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// --probe: what a straight trace down from a point meets, by kind of geometry.
-void probe_below(vm::World& world, const unreal::Vec3& p) {
-    const unreal::Vec3 end{p[0], p[1], p[2] - 4000};
+// --probe: what a trace from a point (straight down unless given an offset)
+// meets, by kind of geometry.
+void probe_trace(vm::World& world, const unreal::Vec3& p, const unreal::Vec3& d) {
+    const unreal::Vec3 end{p[0] + d[0], p[1] + d[1], p[2] + d[2]};
     std::printf("probe:     (%.0f %.0f %.0f)%s\n", p[0], p[1], p[2],
                 world.model && unreal::bsp_point_solid(*world.model, p) ? " starts in BSP solid" : "");
     auto show = [](const char* what, const std::optional<unreal::BspHit>& h) {
-        if (h) std::printf("           %-12s hit z %.1f normal (%.2f %.2f %.2f) node %d owner %u\n", what, h->location[2], h->normal[0],
+        if (h) std::printf("           %-12s hit (%.1f %.1f %.1f) normal (%.2f %.2f %.2f) node %d owner %u\n", what, h->location[0], h->location[1], h->location[2], h->normal[0],
                            h->normal[1], h->normal[2], h->node, h->owner);
         else std::printf("           %-12s no hit\n", what);
     };
@@ -73,7 +74,7 @@ int usage() {
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
                  "                                     [--look-at ACTOR[,DISTANCE]] [--sounds]\n"
-                 "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T]\n"
+                 "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -95,7 +96,7 @@ int usage() {
                  "Testing aids: --track prints where the player is twice a second, --warp\n"
                  "puts the player's pawn at X,Y,Z at time T, --look moves the mouse DX,DY\n"
                  "pixels a tick from FROM to TO seconds, --exec runs a console command at T,\n"
-                 "--probe prints what a trace straight down from X,Y,Z meets at time T.\n"
+                 "--probe prints what a trace from X,Y,Z (down, or by DX,DY,DZ) meets at time T.\n"
                  "--dump '*' prints every actor.\n"
                  "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
                  "(load_object logs object loading).\n"
@@ -494,7 +495,8 @@ int run_vm(std::span<char*> args) {
         // Puts the player's pawn at a place at a time (a testing shortcut).
         struct Warp { float x, y, z, t; bool done = false; };
         std::vector<Warp> warps;
-        std::vector<Warp> probes;  // --probe: what lies below a point, at a time
+        struct Probe { float x, y, z, t, dx = 0, dy = 0, dz = -4000; bool done = false; };
+        std::vector<Probe> probes;  // --probe: what a trace from a point meets, at a time
         // Console commands run at a time ("--exec 60,summon x").
         std::vector<std::pair<float, std::string>> execs;
         // Mouse look: pixels per tick from t0 to t1.
@@ -540,8 +542,9 @@ int run_vm(std::span<char*> args) {
                 if (std::sscanf(args[i + 1], "%f,%f,%f,%f", &wp.x, &wp.y, &wp.z, &wp.t) == 4) warps.push_back(wp);
                 else return usage();
             } else if (opt == "--probe") {
-                Warp wp{};
-                if (std::sscanf(args[i + 1], "%f,%f,%f,%f", &wp.x, &wp.y, &wp.z, &wp.t) == 4) probes.push_back(wp);
+                Probe pb{};
+                const int n = std::sscanf(args[i + 1], "%f,%f,%f,%f,%f,%f,%f", &pb.x, &pb.y, &pb.z, &pb.t, &pb.dx, &pb.dy, &pb.dz);
+                if (n == 4 || n == 7) probes.push_back(pb);
                 else return usage();
             } else if (opt == "--look") {
                 Look lk{};
@@ -632,7 +635,7 @@ int run_vm(std::span<char*> args) {
                 for (auto& pb : probes)
                     if (!pb.done && t >= pb.t) {
                         pb.done = true;
-                        probe_below(engine.world(), {pb.x, pb.y, pb.z});
+                        probe_trace(engine.world(), {pb.x, pb.y, pb.z}, {pb.dx, pb.dy, pb.dz});
                     }
                 for (auto& [when, command] : execs)
                     if (when >= 0 && t >= when) {
