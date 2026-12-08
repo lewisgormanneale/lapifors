@@ -52,6 +52,9 @@ public:
     // An Array property of ints (or other 4-byte values).
     std::vector<std::int32_t> int_array(std::string_view name) const;
 
+    // An Array property of object references (compact indexes).
+    std::vector<ObjectRef> object_array(std::string_view name) const;
+
     // For an Array property whose elements are structs: each element's properties.
     std::vector<PropertyList> struct_array(const Package& pkg, std::string_view name) const;
 

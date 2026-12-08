@@ -46,6 +46,13 @@ void set_vec(Value& v, const Vec& x) {
     for (std::size_t i = 0; i < 3; ++i) v.elems[i] = Value::flt(x[i]);
 }
 
+// The unit vector a rotator (Pitch, Yaw, Roll in 65536ths of a turn) faces.
+Vec dir_of(const Value& rot) {
+    const float pitch = rot.elems.size() > 0 ? rot.elems[0].as_float() * 2 * kPi / 65536 : 0;
+    const float yaw = rot.elems.size() > 1 ? rot.elems[1].as_float() * 2 * kPi / 65536 : 0;
+    return {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
+}
+
 float dist2d(const Vec& a, const Vec& b) { return std::hypot(a[0] - b[0], a[1] - b[1]); }
 float dist3d(const Vec& a, const Vec& b) { return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])); }
 
@@ -506,6 +513,60 @@ void World::tick_ai(float dt) {
         if (pawn && !prop(pawn, "bDeleteMe").as_bool() && !(player_class && a->is_a(player_class))) turn_pawn(a, pawn, dt);
         else if (pawn && !prop(pawn, "bDeleteMe").as_bool()) turn_player_pawn(a, pawn, dt);
         else if (a->latent_action == kLatentFinishRotation) a->latent_action = 0;
+    }
+    // Sight, five times a second as Unreal's SightCounter.
+    sight_timer_ -= dt;
+    if (sight_timer_ <= 0) {
+        sight_timer_ = 0.2f;
+        check_sight();
+    }
+}
+
+// SeePlayer: an AI controller whose pawn sees a player's pawn (within its
+// SightRadius and PeripheralVision cone, with a clear line from its eyes) is
+// told so, every check while it sees it (fire crabs set on Harry this way).
+void World::check_sight() {
+    static Class* controller_class = rt.find_class("Engine", "Controller");
+    static Class* player_class = rt.find_class("Engine", "PlayerController");
+    static const NameId see_player = intern("SeePlayer");
+    if (!controller_class || !player_class) return;
+    std::vector<Object*> players;
+    for (Object* a : actors) {
+        if (!a->is_a(player_class) || prop(a, "bDeleteMe").as_bool()) continue;
+        Object* p = prop(a, "Pawn").o;
+        if (p && !prop(p, "bDeleteMe").as_bool() && !prop(p, "bHidden").as_bool()) players.push_back(p);
+    }
+    if (players.empty()) return;
+    static const bool log = std::getenv("LAPIFORS_SIGHT_LOG") != nullptr;
+    for (Object* c : std::vector<Object*>(actors)) {
+        if (!c->is_a(controller_class) || c->is_a(player_class) || prop(c, "bDeleteMe").as_bool() || !c->probing(see_player))
+            continue;
+        Function* fn = rt.find_function(c, see_player);
+        // The engine's own SeePlayer is empty: skip the traces for it.
+        if (!fn || fn->owner == controller_class) continue;
+        Object* pawn = prop(c, "Pawn").o;
+        if (!pawn || prop(pawn, "bDeleteMe").as_bool()) continue;
+        const Vec eye = [&] {
+            Vec e = vec_of(prop(pawn, "Location"));
+            e[2] += prop(pawn, "BaseEyeHeight").as_float();
+            return e;
+        }();
+        const float radius = prop(pawn, "SightRadius").as_float();
+        const float cone = prop(pawn, "PeripheralVision").as_float();
+        // Unreal looks along the controller's rotation; here AI pawns turn to
+        // their controller's focus, so the pawn's rotation stands for it.
+        const Vec facing = dir_of(prop(pawn, "Rotation"));
+        for (Object* p : players) {
+            const Vec target = vec_of(prop(p, "Location"));
+            const Vec d{target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]};
+            const float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (dist > radius || dist <= 0) continue;
+            if ((d[0] * facing[0] + d[1] * facing[1] + d[2] * facing[2]) / dist < cone) continue;
+            if (trace(eye, target)) continue;
+            if (log) std::fprintf(stderr, "sight: %s sees %s\n", rt.describe(Value::object(c)).c_str(), rt.describe(Value::object(p)).c_str());
+            rt.call(c, "SeePlayer", {Value::object(p)});
+            break;
+        }
     }
 }
 

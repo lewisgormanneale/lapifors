@@ -29,6 +29,7 @@
 #include "app/particle_draw.h"
 #include "app/actor_draw.h"
 #include "render/types.h"
+#include "app/material_switches.h"
 #include "scene/actor_mesh.h"
 #include "scene/level_scene.h"
 #include "scene/soft_raster.h"
@@ -163,6 +164,7 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
     }
     auto level = scene::build_level_scene(engine.map_path(), error);
     if (!level) return false;
+    update_material_switches(rt, *level, find_material_switches(rt, *level));
     const float aspect = static_cast<float>(w) / static_cast<float>(h);
     const float fov_y = 2.0f * std::atan(std::tan(v.fov * 3.14159265f / 360.0f) / aspect);
     const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);

@@ -1,5 +1,6 @@
 #include "unreal/material.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "platform/text.h"
@@ -17,7 +18,7 @@ constexpr std::uint8_t kFbTranslucent = 4, kFbDarken = 5, kFbBrighten = 6;
 }  // namespace
 
 std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package& pkg, ObjectRef ref,
-                                                 std::string& error) {
+                                                 std::string& error, int switch_index) {
     ResolvedMaterial out;
     const Package* p = &pkg;
     for (int depth = 0; depth < 16; ++depth) {
@@ -81,8 +82,45 @@ std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package&
             out.pan_u += rate * std::cos(pitch) * std::cos(yaw);
             out.pan_v += rate * std::cos(pitch) * std::sin(yaw);
             next = props->get_object("Material");
+        } else if (iequals(cls, "MaterialSequence")) {
+            // A timed run of materials, each shown or faded to over its
+            // Time: drawn as it looks a while after it starts (Glacius's
+            // floors fade to frost in a second, then back to fire over a
+            // hundred thousand).
+            constexpr float kSettled = 10.0f;
+            constexpr std::uint8_t kFadeToMaterial = 1;
+            const auto items = props->struct_array(*p, "SequenceItems");
+            float start = 0;
+            ObjectRef shown = 0;
+            for (const auto& item : items) {
+                const ObjectRef m = item.get_object("Material");
+                const float time = item.get_float("Time");
+                const bool fade = item.get_byte("Action") == kFadeToMaterial;
+                if (start + time > kSettled) {
+                    // Mid-item: a fade still shows mostly what came before.
+                    const bool before_half = time > 0 && (kSettled - start) / time < 0.5f;
+                    if (!(fade && before_half && shown)) shown = m;
+                    break;
+                }
+                shown = m;
+                start += time;
+            }
+            next = shown;
         } else if (iequals(cls, "MaterialSwitch")) {
-            next = props->get_object("Current");
+            // Current is the index of the shown material; a level starts at
+            // its first (MaterialTrigger resets switches when play begins).
+            // Scripts step it on (Glacius turns fire to ice): see
+            // material_switch_index.
+            const auto materials = props->object_array("Materials");
+            if (!out.material_switch) {
+                out.material_switch = h;
+                out.switch_count = static_cast<int>(materials.size());
+                const auto current = static_cast<std::size_t>(std::max(0, switch_index));
+                if (!materials.empty()) next = materials[std::min(current, materials.size() - 1)];
+            } else if (!materials.empty()) {
+                next = materials[0];
+            }
+            if (!next) next = props->get_object("Material");
         } else {
             // FinalBlend and every TexModifier wrap a single Material.
             if (iequals(cls, "FinalBlend") && out.blend == BlendMode::Opaque) {

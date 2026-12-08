@@ -22,6 +22,7 @@
 
 #include "app/particle_draw.h"
 #include "vm/fluid.h"
+#include "app/material_switches.h"
 #include "app/scene_gpu.h"
 #include "media/movie.h"
 #include "platform/paths.h"
@@ -289,12 +290,17 @@ public:
             fluid_meshes_.clear();
             std::string error;
             scene_ = scene::build_level_scene(loaded_, error);
-            if (scene_) uploaded_ = upload_scene(r_, *scene_);
+            material_switches_.clear();
+            if (scene_) {
+                uploaded_ = upload_scene(r_, *scene_);
+                material_switches_ = find_material_switches(engine.world().rt, *scene_);
+            }
             else std::fprintf(stderr, "lapifors run: cannot draw %s: %s\n", path_to_utf8(loaded_).c_str(), error.c_str());
         }
         const auto v = engine.view();
         if (!scene_ || !v.valid || engine.world_hidden()) return render::Mat4{};
         place_movers(engine.world());
+        update_material_switches(engine.world().rt, *scene_, material_switches_);
         pan_scene_textures(r_, *scene_, uploaded_, engine.world().rt.time);
         queue_scene(r_, *scene_, uploaded_);
         queue_actors(engine.world());
@@ -714,6 +720,7 @@ private:
     fs::path loaded_;
     int serial_ = 0;
     std::optional<scene::Scene> scene_;
+    std::vector<vm::Object*> material_switches_;  // the game's object for each of scene_->material_switches
     UploadedScene uploaded_;
 };
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 // The UnrealScript runtime: classes linked from script packages, objects with
 // their property values, and the interpreter that runs compiled bytecode.
 
@@ -130,6 +132,12 @@ struct Object {
     std::shared_ptr<struct Frame> state_frame;  // running state code, if any
     double sleep_until = 0;                     // latent Sleep: state code waits until then
     int latent_action = 0;  // a latent native the state code waits on (its native index: 502 MoveToward...), 0: none
+    // Engine events (probes such as Tick, Touch, SeePlayer) switched off by
+    // Disable; a state change switches them back on, as in Unreal.
+    std::vector<NameId> disabled_probes;
+    bool probing(NameId event) const {
+        return disabled_probes.empty() || std::find(disabled_probes.begin(), disabled_probes.end(), event) == disabled_probes.end();
+    }
     bool is_a(const Class* c) const { return cls && cls->is_a(c); }
 };
 
