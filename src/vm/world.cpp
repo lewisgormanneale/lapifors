@@ -840,6 +840,15 @@ void World::walk_or_fall(Object* a, float dt) {
             set_vec(normal, floor->normal);
             rt.call(a, "Landed", {normal});
         }
+    } else if (floor && floor->time > 0 && physics == kPhysFalling) {
+        // Too steep to stand on: a falling actor does not drop through it but
+        // rests against it and slides down (its speed into the slope is lost).
+        const unreal::Vec3& n = floor->normal;
+        target = {floor->location[0] + n[0] * kFloorGap, floor->location[1] + n[1] * kFloorGap,
+                  floor->location[2] + height + kFloorGap};
+        const float vin = vel[0] * n[0] + vel[1] * n[1] + vel[2] * n[2];
+        if (vin < 0)
+            for (int k = 0; k < 3; ++k) vel[static_cast<std::size_t>(k)] -= n[static_cast<std::size_t>(k)] * vin;
     } else if (physics == kPhysWalking && ai_moving(a) &&
                !trace(target, {target[0], target[1], target[2] - height - kMaxStepHeight - kMaxAiDrop})) {
         // A pawn an AI move steers does not walk off a ledge with no floor
