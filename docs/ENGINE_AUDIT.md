@@ -49,11 +49,15 @@ Items marked *(fixed)* are done; the text says what the gap was.
    (`body_root`), students' item handover, Patronum moves, Bundimun goo.
    The renderer already poses bones (`unreal/pose`), so the VM can use the
    same posing at the animation state it keeps.
-3. **Rotation is pawn-yaw only.** UE2's `physicsRotation` turns *any* actor
+3. *(fixed)* **Rotation is pawn-yaw only.** UE2's `physicsRotation` turns *any* actor
    with `bRotateToDesired` toward `DesiredRotation` at `RotationRate` (pitch,
    yaw and roll), spins `bFixedRotationDir` actors, and sends `EndedRotation`.
-   Lapifors turns AI pawns toward their Focus or move goal and the player's
-   pawn toward its controller's DesiredRotation, yaw only.
+   Lapifors turned AI pawns toward their Focus or move goal and the player's
+   pawn toward its controller's DesiredRotation, yaw only, and spun every
+   PHYS_Rotating actor at its RotationRate, so cameras (HPCam, BaseCamTarget),
+   poxies and flying books that should turn to DesiredRotation spun instead.
+   Fixed: `World::physics_rotation` (any actor) and `World::pawn_rotation`
+   (pitch when flying or swimming, roll for bRollToDesired pawns).
 4. **Physics modes missing:** Flying (Dementors, KWPawn movement physics),
    Swimming, Spider, Ladder, Interpolating (KW spline paths:
    `KWPawnNative.FollowSplinePath` with an `InterpolationManager` and

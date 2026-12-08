@@ -326,9 +326,13 @@ void World::tick_move(Object* controller, Object* pawn, Move& m, float dt) {
         if (prop(m.target, "bCollideActors").as_bool() && prop(m.target, "bBlockActors").as_bool())
             goal_radius = prop(m.target, "CollisionRadius").as_float();
     }
-    const float d = dist2d(loc, m.destination);
+    // Flying and swimming pawns move in three dimensions: the goal is reached
+    // in space, not at its height.
+    const int physics = prop(pawn, "Physics").as_int();
+    const bool airborne = physics == kPhysFlying || physics == kPhysSwimming;
+    const float d = airborne ? std::hypot(dist2d(loc, m.destination), loc[2] - m.destination[2]) : dist2d(loc, m.destination);
     const float threshold = (goal_radius > 0 ? radius + goal_radius + 2.0f : 6.0f) + m.offset;
-    const bool level = std::fabs(loc[2] - m.destination[2]) <= height + goal_height + kMaxStepHeight;
+    const bool level = airborne || std::fabs(loc[2] - m.destination[2]) <= height + goal_height + kMaxStepHeight;
     auto finish = [&](bool success) {
         prop(controller, "bMoveToSuccess") = Value::boolean(success);
         set_vec(prop(pawn, "Acceleration"), {0, 0, 0});
@@ -353,7 +357,14 @@ void World::tick_move(Object* controller, Object* pawn, Move& m, float dt) {
     if (m.timer <= 0 || m.stuck > 2.0f) return finish(false);
     // Steer: full acceleration toward the goal, less on the last step so the
     // pawn stops on it instead of overshooting.
-    if (prop(pawn, "Physics").as_int() != kPhysWalking) return;
+    if (airborne) {
+        const float accel = std::max(1.0f, prop(pawn, "AccelRate").as_float());
+        const float inv = 1.0f / std::max(d, 0.001f);
+        set_vec(prop(pawn, "Acceleration"), {(m.destination[0] - loc[0]) * inv * accel, (m.destination[1] - loc[1]) * inv * accel,
+                                             (m.destination[2] - loc[2]) * inv * accel});
+        return;
+    }
+    if (physics != kPhysWalking) return;
     const float accel = std::max(1.0f, prop(pawn, "AccelRate").as_float());
     float speed = prop(pawn, "GroundSpeed").as_float();
     if (prop(pawn, "bIsWalking").as_bool() && prop(pawn, "WalkingPct").as_float() > 0) speed *= prop(pawn, "WalkingPct").as_float();
@@ -384,20 +395,16 @@ void World::turn_pawn(Object* controller, Object* pawn, float dt) {
         if (controller->latent_action == kLatentFinishRotation) controller->latent_action = 0;
         return;
     }
-    Value& rot = prop(pawn, "Rotation");
+    const Value& rot = prop(pawn, "Rotation");
     if (rot.elems.size() < 3) return;
     const int want = static_cast<int>(std::lround(std::atan2(look[1] - loc[1], look[0] - loc[0]) * 32768.0f / kPi)) & 0xFFFF;
-    const int yaw = rot.elems[1].as_int() & 0xFFFF;
-    int diff = (want - yaw) & 0xFFFF;
-    if (diff > 32768) diff -= 65536;
-    const Value& rate_v = prop(pawn, "RotationRate");
-    int rate = rate_v.elems.size() >= 2 ? std::abs(rate_v.elems[1].as_int()) : 0;
-    if (rate <= 0) rate = 20000;
-    const int turn = std::max(1, static_cast<int>(static_cast<float>(rate) * dt));
-    const int new_yaw = (std::abs(diff) <= turn ? want : yaw + (diff > 0 ? turn : -turn)) & 0xFFFF;
-    rot.elems[1] = Value::integer(new_yaw);
+    // Pitch toward the focus only when flying or swimming (Unreal's rotateToward).
+    const int physics = prop(pawn, "Physics").as_int();
+    int pitch = 0;
+    if (physics == kPhysFlying || physics == kPhysSwimming)
+        pitch = static_cast<int>(std::lround(std::atan2(look[2] - loc[2], dist2d(loc, look)) * 32768.0f / kPi)) & 0xFFFF;
+    const int new_yaw = pawn_rotation(pawn, {pitch, want, 0}, dt, 20000);
     if (Value& cr = prop(controller, "Rotation"); cr.elems.size() >= 3) cr.elems[1] = Value::integer(new_yaw);
-    if (Value& dr = prop(pawn, "DesiredRotation"); dr.elems.size() >= 3) dr.elems[1] = Value::integer(want);
     if (controller->latent_action == kLatentFinishRotation) {
         int left = (want - new_yaw) & 0xFFFF;
         if (left > 32768) left -= 65536;
@@ -413,21 +420,37 @@ void World::turn_player_pawn(Object* controller, Object* pawn, float dt) {
     if (!prop(controller, "bRotateToDesired").as_bool() || prop(pawn, "Controller").o != controller) return;
     if (prop(controller, "bStasis").as_bool()) return;
     const int phys = prop(pawn, "Physics").as_int();
-    if (phys != kPhysWalking && phys != kPhysFalling) return;
+    if (phys == 0 || phys == kPhysInterpolating || phys == kPhysMovingBrush) return;
     const Value& desired = prop(controller, "DesiredRotation");
+    if (desired.elems.size() < 3) return;
+    pawn_rotation(pawn, {desired.elems[0].as_int(), desired.elems[1].as_int(), desired.elems[2].as_int()}, dt, 45000);
+}
+
+// Unreal's APawn::physicsRotation: the pawn turns toward `desired` (pitch,
+// yaw, roll) at its RotationRate. Walking or falling pawns stay level unless
+// they roll to desired (the hippogriff banks and dives); roll is kept only by
+// bRollToDesired pawns. Returns the new yaw.
+int World::pawn_rotation(Object* pawn, std::array<int, 3> desired, float dt, int default_yaw_rate) {
     Value& rot = prop(pawn, "Rotation");
-    if (desired.elems.size() < 3 || rot.elems.size() < 3) return;
-    const int want = desired.elems[1].as_int() & 0xFFFF;
-    const int yaw = rot.elems[1].as_int() & 0xFFFF;
-    int diff = (want - yaw) & 0xFFFF;
-    if (diff > 32768) diff -= 65536;
-    if (diff == 0) return;
+    if (rot.elems.size() < 3) return 0;
+    const int physics = prop(pawn, "Physics").as_int();
+    const bool roll_to_desired = prop(pawn, "bRollToDesired").as_bool();
+    if (!roll_to_desired && (physics == kPhysWalking || physics == kPhysFalling)) desired[0] = 0;
+    if (!roll_to_desired) desired[2] = 0;
     const Value& rate_v = prop(pawn, "RotationRate");
-    int rate = rate_v.elems.size() >= 2 ? std::abs(rate_v.elems[1].as_int()) : 0;
-    if (rate <= 0) rate = 45000;
-    const int turn = std::max(1, static_cast<int>(static_cast<float>(rate) * dt));
-    rot.elems[1] = Value::integer((std::abs(diff) <= turn ? want : yaw + (diff > 0 ? turn : -turn)) & 0xFFFF);
-    if (Value& dr = prop(pawn, "DesiredRotation"); dr.elems.size() >= 3) dr.elems[1] = Value::integer(want);
+    std::array<int, 3> rate{};
+    for (std::size_t k = 0; k < 3 && k < rate_v.elems.size(); ++k) rate[k] = std::abs(rate_v.elems[k].as_int());
+    if (rate[1] <= 0) rate[1] = default_yaw_rate;
+    for (std::size_t k = 0; k < 3; ++k) {
+        const int now = rot.elems[k].as_int() & 0xFFFF;
+        if (rate[k] <= 0 || ((desired[k] - now) & 0xFFFF) == 0) continue;
+        // At least a unit a tick, so a slow rate still gets there.
+        const int step = std::max(1, static_cast<int>(static_cast<float>(rate[k]) * dt));
+        rot.elems[k] = Value::integer(fixed_turn(now, desired[k], step));
+    }
+    if (Value& dr = prop(pawn, "DesiredRotation"); dr.elems.size() >= 3)
+        for (std::size_t k = 0; k < 3; ++k) dr.elems[k] = Value::integer(desired[k] & 0xFFFF);
+    return rot.elems[1].as_int() & 0xFFFF;
 }
 
 // Pawns that ask the engine to animate their movement (bPhysicsAnimUpdate)

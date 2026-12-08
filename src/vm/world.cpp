@@ -1107,9 +1107,13 @@ void World::tick_physics(float dt) {
         if (prop(a, "bDeleteMe").as_bool()) continue;
         const int physics = prop(a, "Physics").as_int();
         if (physics == kPhysProjectile) move_projectile(a, dt);
-        else if (physics == kPhysRotating) rotate_actor(a, dt);
         else if (physics == kPhysTrailer) trail_owner(a);
         else if ((physics == kPhysWalking || physics == kPhysFalling) && prop(a, "bCollideWorld").as_bool()) walk_or_fall(a, dt);
+        else if (physics == kPhysFlying || physics == kPhysSwimming) fly_or_swim(a, dt);
+        // Turning: a pawn with a controller is turned by it (World::turn_pawn);
+        // movers and interpolating actors follow their keys.
+        if (physics != 0 && physics != kPhysMovingBrush && physics != kPhysInterpolating && !(prop(a, "Controller").o && a->is_a(pawn_class())))
+            physics_rotation(a, dt);
     }
     // Bump once when an actor walks into a mover (not every tick it pushes).
     for (const auto& [pawn, mover] : mover_contacts_now_) {

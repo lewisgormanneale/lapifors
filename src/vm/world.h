@@ -28,6 +28,9 @@ namespace lapifors::vm {
 class ParticleSystem;
 class FluidSystem;
 
+// Unreal's fixedTurn (rotator units): toward desired the short way, at most delta.
+int fixed_turn(int current, int desired, int delta);
+
 struct World {
     explicit World(Runtime& r);
 
@@ -242,9 +245,11 @@ private:
     void set_floor_base(Object* pawn, Object* floor_actor);
     void walk_or_fall(Object* a, float dt);
     // traces.cpp: the simple physics modes.
-    static constexpr int kPhysRotating = 5, kPhysProjectile = 6, kPhysTrailer = 10;
+    static constexpr int kPhysFlying = 4, kPhysSwimming = 3, kPhysRotating = 5, kPhysProjectile = 6, kPhysInterpolating = 7, kPhysMovingBrush = 8, kPhysTrailer = 10;
     void move_projectile(Object* a, float dt);
-    void rotate_actor(Object* a, float dt);
+    void physics_rotation(Object* a, float dt);
+    void fly_or_swim(Object* a, float dt);
+    int pawn_rotation(Object* pawn, std::array<int, 3> desired, float dt, int default_yaw_rate);
     void trail_owner(Object* a);
     // Navigation (navigation.cpp)
     struct Move {
@@ -296,6 +301,10 @@ private:
     Class* volume_class_ = nullptr;
     Class* physics_volume_class_ = nullptr;
     Class* pawn_class_ = nullptr;
+    Class* pawn_class() {
+        if (!pawn_class_) pawn_class_ = rt.find_class("Engine", "Pawn");
+        return pawn_class_;
+    }
     const VolumeShape* volume_shape(Object* volume);
     void start_zones();
     void note_spawned_volume(Object* actor);

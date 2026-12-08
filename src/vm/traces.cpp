@@ -171,14 +171,127 @@ void World::move_projectile(Object* a, float dt) {
     put(end);
 }
 
-// PHYS_Rotating: turn by RotationRate (spinning pickups).
-void World::rotate_actor(Object* a, float dt) {
+// Unreal's fixedTurn: from `current` toward `desired` the short way round,
+// at most `delta` (all in rotator units).
+int fixed_turn(int current, int desired, int delta) {
+    current &= 0xFFFF;
+    desired &= 0xFFFF;
+    if (delta == 0) return current;
+    delta = std::abs(delta);
+    int result = current;
+    if (current > desired) {
+        if (current - desired < 32768) result -= std::min(current - desired, delta);
+        else result += std::min(desired + 65536 - current, delta);
+    } else {
+        if (desired - current < 32768) result += std::min(desired - current, delta);
+        else result -= std::min(current + 65536 - desired, delta);
+    }
+    return result & 0xFFFF;
+}
+
+// Unreal's AActor::physicsRotation, for any actor with physics that is not a
+// controlled pawn: bFixedRotationDir spins it by RotationRate; bRotateToDesired
+// turns each axis toward DesiredRotation at RotationRate (pickups spin,
+// cameras and flying creatures turn), and EndedRotation is sent on arrival.
+void World::physics_rotation(Object* a, float dt) {
+    const bool to_desired = prop(a, "bRotateToDesired").as_bool(), fixed = prop(a, "bFixedRotationDir").as_bool();
+    if (!to_desired && !fixed) return;
     Value& rot = prop(a, "Rotation");
     const Value& rate = prop(a, "RotationRate");
-    for (std::size_t k = 0; k < 3 && k < rot.elems.size() && k < rate.elems.size(); ++k) {
-        const int step = static_cast<int>(std::lround(rate.elems[k].as_float() * dt));
-        rot.elems[k] = Value::integer((rot.elems[k].as_int() + step) & 65535);
+    const Value& desired = prop(a, "DesiredRotation");
+    if (rot.elems.size() < 3 || rate.elems.size() < 3 || desired.elems.size() < 3) return;
+    bool turned = false, there = true;
+    for (std::size_t k = 0; k < 3; ++k) {
+        const int now = rot.elems[k].as_int(), want = desired.elems[k].as_int();
+        const int delta = static_cast<int>(rate.elems[k].as_float() * dt);
+        int next = now;
+        if (delta != 0 && (!to_desired || ((want - now) & 0xFFFF) != 0))
+            next = fixed ? (now + delta) & 0xFFFF : fixed_turn(now, want, delta);
+        if (next != now) {
+            rot.elems[k] = Value::integer(next);
+            turned = true;
+        }
+        if (((want - next) & 0xFFFF) != 0) there = false;
     }
+    if (turned && to_desired && there && !fixed) rt.call(a, "EndedRotation", {});
+}
+
+// PHYS_Flying and PHYS_Swimming (Unreal's physFlying, physSwimming and
+// calcVelocity): Acceleration steers the velocity in three dimensions, the
+// volume's fluid friction slows it, a swimmer sinks or floats by Buoyancy
+// against Mass, and speed is held to AirSpeed or WaterSpeed. The move stops
+// at walls and slides along them. A swimmer that leaves the water falls.
+void World::fly_or_swim(Object* a, float dt) {
+    const int physics = prop(a, "Physics").as_int();
+    const bool swimming = physics == kPhysSwimming;
+    Object* volume = prop(a, "PhysicsVolume").o;
+    if (swimming && !(volume && prop(volume, "bWaterVolume").as_bool())) {
+        prop(a, "Physics") = Value::byte(2);  // PHYS_Falling
+        return;
+    }
+    const float friction = 0.5f * (volume ? prop(volume, "FluidFriction").as_float() : 0.0f);
+    Vec3 vel = vec_of(prop(a, "Velocity"));
+    const Vec3 acc = vec_of(prop(a, "Acceleration"));
+    const float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
+    const float speed_now = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+    for (std::size_t k = 0; k < 3; ++k) {
+        const float dir = acc_len > 0 ? acc[k] / acc_len : 0.0f;
+        vel[k] -= (vel[k] - dir * speed_now) * dt * friction;  // turn toward the acceleration
+        vel[k] = vel[k] * (1.0f - friction * dt) + acc[k] * dt;
+    }
+    if (swimming) {
+        const float mass = prop(a, "Mass").as_float();
+        const float buoyancy = mass > 0 ? prop(a, "Buoyancy").as_float() / mass : 1.0f;
+        const float gravity = volume ? vec_of(prop(volume, "Gravity"))[2] : -950.0f;  // PhysicsVolume's default
+        vel[2] += gravity * dt * (1.0f - buoyancy);
+    }
+    const float max_speed = prop(a, swimming ? "WaterSpeed" : "AirSpeed").as_float();
+    const float speed = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+    if (max_speed > 0 && speed > max_speed)
+        for (float& v : vel) v *= max_speed / speed;
+    const Vec3 loc = vec_of(prop(a, "Location"));
+    Vec3 delta{vel[0] * dt, vel[1] * dt, vel[2] * dt};
+    if (prop(a, "bCollideWorld").as_bool()) {
+        const float radius = prop(a, "CollisionRadius").as_float(), height = prop(a, "CollisionHeight").as_float();
+        // The cylinder's leading edge, at its middle, top and bottom.
+        auto blocked = [&](const Vec3& d, float& time, Vec3& normal) {
+            const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (len < 0.001f) return false;
+            const float hl = std::hypot(d[0], d[1]);
+            const Vec3 lead{hl > 0.001f ? d[0] / hl * radius : 0.0f, hl > 0.001f ? d[1] / hl * radius : 0.0f,
+                            d[2] > 0 ? height : (d[2] < 0 ? -height : 0.0f)};
+            bool any = false;
+            time = 2;
+            for (float dz : {0.0f, height * 0.9f, -height * 0.9f}) {
+                const Vec3 from{loc[0], loc[1], loc[2] + dz};
+                const Vec3 to{loc[0] + d[0] + lead[0], loc[1] + d[1] + lead[1], loc[2] + dz + d[2] + (dz == 0 ? lead[2] : 0.0f)};
+                if (auto h = trace(from, to); h && h->time < time) {
+                    time = h->time;
+                    normal = h->normal;
+                    any = true;
+                }
+            }
+            return any;
+        };
+        float time = 2;
+        Vec3 n{};
+        if (blocked(delta, time, n)) {
+            // Slide: lose the part of the move (and of the velocity) into it.
+            const float into = delta[0] * n[0] + delta[1] * n[1] + delta[2] * n[2];
+            if (into < 0)
+                for (std::size_t k = 0; k < 3; ++k) delta[k] -= n[k] * into;
+            const float vin = vel[0] * n[0] + vel[1] * n[1] + vel[2] * n[2];
+            if (vin < 0)
+                for (std::size_t k = 0; k < 3; ++k) vel[k] -= n[k] * vin;
+            float t2 = 2;
+            Vec3 n2{};
+            if (blocked(delta, t2, n2)) delta = {0, 0, 0};
+        }
+    }
+    Value& lv = prop(a, "Location");
+    for (std::size_t k = 0; k < 3 && k < lv.elems.size(); ++k) lv.elems[k] = Value::flt(loc[k] + delta[k]);
+    Value& vv = prop(a, "Velocity");
+    for (std::size_t k = 0; k < 3 && k < vv.elems.size(); ++k) vv.elems[k] = Value::flt(vel[k]);
 }
 
 // PHYS_Trailer: stay on the owner (a spell charging on the wand tip follows
