@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -33,6 +34,7 @@
 #include "render/renderer.h"
 #include "scene/actor_mesh.h"
 #include "scene/level_scene.h"
+#include "scene/static_mesh_parts.h"
 #include "unreal/material.h"
 #include "vm/canvas.h"
 #include "vm/game_engine.h"
@@ -273,6 +275,7 @@ public:
             particle_meshes_.clear();
             particle_textures_.clear();
             particle_mesh_parts_.clear();
+            static_mesh_parts_.clear();
             fluid_meshes_.clear();
         }
         if (engine.map_path() != loaded_) {
@@ -289,6 +292,7 @@ public:
             particle_meshes_.clear();
             particle_textures_.clear();
             particle_mesh_parts_.clear();
+            static_mesh_parts_.clear();
             fluid_meshes_.clear();
             std::string error;
             scene_ = scene::build_level_scene(loaded_, error);
@@ -505,14 +509,22 @@ private:
         // looked up every frame (by name, in the scene's actors).
         if (!movers_found_) {
             movers_found_ = true;
+            movers_.clear();
+            seen_scene_actors_.clear();
             mover_draws_.clear();
             for (const auto& [name, draws] : scene_->actor_draws) mover_draws_[lower(name)] = &draws;
         }
-        movers_.clear();
-        for (vm::Object* a : world.actors)
-            if (world.is_mover(a))
-                if (auto it = mover_draws_.find(lower(std::string(vm::name_text(a->name)))); it != mover_draws_.end())
-                    movers_.push_back({a, it->second});
+        // Movers, and any other actor of the scene that can change (a placed
+        // pickup taken, an actor hidden or moved by script), follow the actor;
+        // bStatic ones stay as the scene placed them. Actors once seen stay on
+        // the list, so one destroyed is drawn nowhere.
+        for (vm::Object* a : world.actors) {
+            if (seen_scene_actors_.count(a)) continue;
+            seen_scene_actors_.insert(a);
+            if (!world.is_mover(a) && rt.prop(a, "bStatic").as_bool()) continue;
+            if (auto it = mover_draws_.find(lower(std::string(vm::name_text(a->name)))); it != mover_draws_.end())
+                movers_.push_back({a, it->second});
+        }
         constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
         for (const auto& [a, draws] : movers_) {
             render::Mat4 t;
@@ -541,6 +553,7 @@ private:
     std::vector<std::pair<vm::Object*, const std::vector<std::size_t>*>> movers_;
     std::map<std::string, const std::vector<std::size_t>*> mover_draws_;  // by lower-case actor name
     bool movers_found_ = false;
+    std::set<vm::Object*> seen_scene_actors_;
 
     std::array<render::MeshId, 3> cylinders_{};
     bool have_cylinders_ = false;
@@ -574,6 +587,10 @@ private:
     void queue_actor(vm::World& world, vm::Object* a) {
         vm::Runtime& rt = world.rt;
         if (!actor_drawn(rt, a)) return;
+        if (rt.prop(a, "DrawType").as_int() == 8) {
+            queue_static_mesh_actor(world, a);
+            return;
+        }
         if (rt.prop(a, "DrawType").as_int() != 2) return;
         vm::Object* mesh = rt.prop(a, "Mesh").o;
         if (!mesh || !mesh->source) return;
@@ -653,6 +670,53 @@ private:
             r_.draw(up.parts[p], mat.texture, t);
         }
     }
+
+    // An actor drawn with a static mesh (DrawType DT_StaticMesh) that is not
+    // part of the level's scene: one spawned at run time (a Bertie Bott's
+    // bean from a chest). Each section takes the actor's Skins entry for it
+    // when it has one, else the mesh's own material.
+    void queue_static_mesh_actor(vm::World& world, vm::Object* a) {
+        vm::Runtime& rt = world.rt;
+        vm::Object* mesh = rt.prop(a, "StaticMesh").o;
+        if (!mesh || !mesh->source) return;
+        if (scene_ && scene_->actor_draws.count(std::string(vm::name_text(a->name)))) return;  // the scene draws it
+        auto it = static_mesh_parts_.find(mesh);
+        if (it == static_mesh_parts_.end()) {
+            std::vector<StaticPart> parts;
+            std::string error;
+            if (auto built = scene::build_static_mesh_parts(rt.packages(), mesh->source, error)) {
+                for (const auto& part : *built) parts.push_back({r_.add_mesh(part.vertices, part.indices), part.material});
+            } else {
+                std::fprintf(stderr, "lapifors run: static mesh %s: %s\n", rt.describe(vm::Value::object(mesh)).c_str(), error.c_str());
+            }
+            it = static_mesh_parts_.emplace(mesh, std::move(parts)).first;
+        }
+        constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
+        std::array<float, 3> location{}, rotation{}, scale{1, 1, 1};
+        const vm::Value& l = rt.prop(a, "Location");
+        const vm::Value& r = rt.prop(a, "Rotation");
+        const vm::Value& s3 = rt.prop(a, "DrawScale3D");
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (i < l.elems.size()) location[i] = l.elems[i].as_float();
+            if (i < r.elems.size()) rotation[i] = static_cast<float>(r.elems[i].as_int()) * kRotToRad;
+            if (i < s3.elems.size()) scale[i] = s3.elems[i].as_float();
+        }
+        for (auto& c : scale) c *= rt.prop(a, "DrawScale").as_float();
+        const render::Mat4 t = render::unreal_transform(location, rotation, scale);
+        const vm::Value& skins = rt.prop(a, "Skins");
+        for (std::size_t p = 0; p < it->second.size(); ++p) {
+            unreal::ObjectHandle source = it->second[p].material;
+            if (p < skins.elems.size() && skins.elems[p].o && skins.elems[p].o->source) source = skins.elems[p].o->source;
+            const GpuMaterial& mat = material(rt.packages(), source, 0);
+            if (mat.blend == unreal::BlendMode::Modulated) continue;
+            r_.draw(it->second[p].mesh, mat.texture, t, scene::render_blend(mat.blend));
+        }
+    }
+    struct StaticPart {
+        render::MeshId mesh;
+        unreal::ObjectHandle material;
+    };
+    std::map<vm::Object*, std::vector<StaticPart>> static_mesh_parts_;
 
     // A material on the GPU, decoded once and shared by every actor using it
     // with the same poly flags. No material draws white.

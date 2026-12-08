@@ -200,6 +200,21 @@ Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* locatio
     // Engine-made parts of some actors: a HUD's movie player.
     if (Property* movie = cls->find_property(intern("Movie")); movie && movie->kind == PropKind::Object && !prop(a, "Movie").o)
         if (Class* mc = rt.find_class("Engine", "Movie")) prop(a, "Movie") = Value::object(rt.new_object(mc, a, intern("Movie")));
+    // A spawned Emitter gets its own copies of its class's particle emitters,
+    // as UE2's AEmitter makes on spawning: they are not shared with others of
+    // the class, which a Kill or a script's change (the spell cursor sets its
+    // texture and respawning) would otherwise reach too.
+    static Class* emitter_class = rt.find_class("Engine", "Emitter");
+    if (emitter_class && cls->is_a(emitter_class))
+        for (Value& e : prop(a, "Emitters").elems) {
+            if (!e.o || !e.o->outer || !e.o->outer->as_class) continue;
+            Object* t = e.o;
+            Object* c = rt.new_object(t->cls, a, t->name);
+            const Value outer = prop(c, "Outer");
+            c->props = t->props;
+            prop(c, "Outer") = outer;
+            e.o = c;
+        }
     rt.call(a, "Spawned", {});
     if (begun_play) begin_play(a);
     if (owner) rt.call(owner, "GainedChild", {Value::object(a)});

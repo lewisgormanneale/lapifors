@@ -33,6 +33,7 @@
 #include "app/material_switches.h"
 #include "scene/actor_mesh.h"
 #include "scene/level_scene.h"
+#include "scene/static_mesh_parts.h"
 #include "scene/soft_raster.h"
 #include "vm/runtime.h"
 #include "vm/world.h"
@@ -221,8 +222,49 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
     std::size_t drawn = 0;
     std::map<vm::Object*, std::pair<render::Mat4, std::vector<unreal::BoneTransform>>> placed;
     std::vector<unreal::BoneTransform> bones;
+    std::map<vm::Object*, std::optional<std::vector<scene::StaticMeshPart>>> static_parts;
     const auto draw_actor = [&](vm::Object* a) {
         if (!actor_drawn(rt, a)) return;
+        if (rt.prop(a, "DrawType").as_int() == 8) {
+            // A static mesh actor the level's scene doesn't have (spawned at run time).
+            vm::Object* sm = rt.prop(a, "StaticMesh").o;
+            if (!sm || !sm->source || level->actor_draws.count(std::string(vm::name_text(a->name)))) return;
+            auto pit = static_parts.find(sm);
+            if (pit == static_parts.end()) {
+                std::string merr;
+                pit = static_parts.emplace(sm, scene::build_static_mesh_parts(rt.packages(), sm->source, merr)).first;
+            }
+            if (!pit->second) return;
+            constexpr float kRotToRad = 3.14159265f / 32768.0f;
+            std::array<float, 3> location{}, rotation{}, scale{1, 1, 1};
+            const vm::Value& l = rt.prop(a, "Location");
+            const vm::Value& r = rt.prop(a, "Rotation");
+            const vm::Value& s3 = rt.prop(a, "DrawScale3D");
+            for (std::size_t i = 0; i < 3; ++i) {
+                if (i < l.elems.size()) location[i] = l.elems[i].as_float();
+                if (i < r.elems.size()) rotation[i] = static_cast<float>(r.elems[i].as_int()) * kRotToRad;
+                if (i < s3.elems.size()) scale[i] = s3.elems[i].as_float();
+            }
+            for (auto& c : scale) c *= rt.prop(a, "DrawScale").as_float();
+            const render::Mat4 mvp = render::multiply(vp, render::unreal_transform(location, rotation, scale));
+            const vm::Value& skins = rt.prop(a, "Skins");
+            for (std::size_t p = 0; p < pit->second->size(); ++p) {
+                const auto& part = (*pit->second)[p];
+                unreal::ObjectHandle source = part.material;
+                if (p < skins.elems.size() && skins.elems[p].o && skins.elems[p].o->source) source = skins.elems[p].o->source;
+                auto key = std::make_tuple(source.pkg, source.ref, std::uint32_t{0});
+                auto it = materials.find(key);
+                if (it == materials.end()) {
+                    std::string merr;
+                    it = materials.emplace(key, source ? scene::load_actor_material(rt.packages(), source, 0, merr) : std::nullopt).first;
+                }
+                if (it->second && it->second->blend == unreal::BlendMode::Modulated) continue;
+                raster.draw(part.vertices, part.indices, it->second ? &it->second->image : nullptr, mvp,
+                            it->second ? scene::render_blend(it->second->blend) : render::Blend::Opaque);
+            }
+            ++drawn;
+            return;
+        }
         if (rt.prop(a, "DrawType").as_int() != 2) return;
         vm::Object* mesh = rt.prop(a, "Mesh").o;
         if (!mesh || !mesh->source) return;
@@ -350,11 +392,11 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
             }
             if (std::getenv("LAPIFORS_PARTICLE_LOG")) {
                 const auto& p0 = d.particles.front();
-                std::printf("particles: %zu of %d from %s (%s) at %.0f %.0f %.0f, size %.1f, rgba %.2f %.2f %.2f %.2f, texture %s, blend %d\n",
+                std::printf("particles: %zu of %d from %s (%s) at %.0f %.0f %.0f, size %.1f, rgba %.2f %.2f %.2f %.2f, texture %s, blend %d, direction %d, spin %.2f\n",
                             d.particles.size(), d.capacity, rt.describe(vm::Value::object(d.actor)).c_str(),
                             rt.describe(vm::Value::object(d.emitter)).c_str(), p0.location[0], p0.location[1], p0.location[2],
                             p0.size[0], p0.colour[0], p0.colour[1], p0.colour[2], p0.colour[3],
-                            rt.describe(vm::Value::object(d.texture)).c_str(), static_cast<int>(d.blend));
+                            rt.describe(vm::Value::object(d.texture)).c_str(), static_cast<int>(d.blend), d.direction, p0.spin);
             }
             indices.clear();
             vm::particle_quads(d, v.location, right, up, verts, indices);
