@@ -1866,7 +1866,6 @@ void register_engine_natives(Runtime& rt) {
         const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
         r = Value::boolean(!W(rt).trace(s3, e3));
     });
-    A(PlayerCanSeeMe) { USE; r = Value::boolean(true); });
     A(MakeNoise) { USE; });
     A(OnlyAffectPawns) { USE; });
     A(ConsoleCommand) { USE; r = Value::string(rt.console_command ? rt.console_command(a[0]->s) : ""); });

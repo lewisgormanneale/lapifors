@@ -233,6 +233,8 @@ struct World {
     Object* physics_volume_at(const unreal::Vec3& point);
     Object* zone_at(const unreal::Vec3& point);
     void update_zone(Object* actor, bool quiet = false);
+    // Actor.PlayerCanSeeMe: whether some player's view can see the actor.
+    bool player_can_see(Object* actor);
 
 private:
     bool ticked_ = false;

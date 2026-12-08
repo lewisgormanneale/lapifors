@@ -89,7 +89,8 @@ Items marked *(fixed)* are done; the text says what the gap was.
    `SetCollisionSize` and `SetLocation` update Touching immediately (Touch
    and UnTouch run inside the call); `SetBase` should send `Attach`/`Detach`
    to the old and new base.
-9. **Perception:** `PlayerCanSeeMe` always says yes; `MakeNoise` does
+9. **Perception:** `PlayerCanSeeMe` always said yes (fixed: UE2's
+   TestCanSeeMe distance and line-of-sight test from each player's view); `MakeNoise` does
    nothing, so `HearNoise`/`AIHearSound` never run; `EnemyNotVisible`,
    `SeeMonster`, `MayFall`, `LongFall` are never sent.
 10. **Missing natives the game calls:** (`Object.Copy`,

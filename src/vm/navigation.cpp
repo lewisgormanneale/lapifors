@@ -601,8 +601,35 @@ void World::check_sight() {
     }
 }
 
+// Unreal's AActor::PlayerCanSeeMe / TestCanSeeMe: some player's view target
+// is the actor, or the actor is close enough for its size (distance squared
+// under 100000 x (its larger collision size + 3.6)) with a clear line from
+// the view target's eyes.
+bool World::player_can_see(Object* a) {
+    static Class* player_controller = nullptr;
+    if (!player_controller) player_controller = rt.find_class("Engine.PlayerController");
+    const Vec at = vec_of(prop(a, "Location"));
+    const float size = std::max(prop(a, "CollisionRadius").as_float(), prop(a, "CollisionHeight").as_float());
+    for (Object* c : actors) {
+        if (!player_controller || !c->is_a(player_controller) || prop(c, "bDeleteMe").as_bool() || !prop(c, "Player").o) continue;
+        Object* view = prop(c, "ViewTarget").o;
+        if (!view || prop(view, "bDeleteMe").as_bool()) view = prop(c, "Pawn").o;
+        if (!view) continue;
+        if (view == a) return true;
+        Vec eye = vec_of(prop(view, "Location"));
+        eye[2] += prop(view, "BaseEyeHeight").as_float();
+        const float dx = at[0] - eye[0], dy = at[1] - eye[1], dz = at[2] - eye[2];
+        if (dx * dx + dy * dy + dz * dz >= 100000.0f * (size + 3.6f)) continue;
+        if (!trace_level(eye, at)) return true;
+    }
+    return false;
+}
+
 void register_navigation_natives(Runtime& rt) {
     auto reg = [&](const char* cls, const char* name, NativeFn fn) { rt.register_native(cls, name, std::move(fn)); };
+    reg("Actor", "PlayerCanSeeMe", [&rt](Frame&, Object* self, Args&, Value& r) {
+        r = Value::boolean(rt.world && rt.world->player_can_see(self));
+    });
     auto pawn_of = [&rt](Object* controller) -> Object* {
         Object* p = rt.prop(controller, "Pawn").o;
         return p && !rt.prop(p, "bDeleteMe").as_bool() ? p : nullptr;
