@@ -29,6 +29,9 @@ struct ActorMesh {
     std::vector<unreal::ObjectHandle> slot_materials;
     // Mesh space to actor space: the mesh's own scale, origin and rotation.
     render::Mat4 local;
+    // The lowest point of the reference pose, in actor space (after `local`):
+    // the bottom of the mesh's visual bounds.
+    float bottom = 0;
 };
 
 // A material decoded for drawing on a skeletal mesh: its texture, and how it
@@ -81,10 +84,23 @@ struct AnimLayer {
     // face shape such as a mouth position, kept as rest and target frames).
     bool changed_only = false;
 };
+// A turn a script gives one bone on top of its animation (UE2's
+// SetBoneRotation): an Unreal rotator, in radians, in the bone's own space,
+// weighted by alpha.
+struct BoneTurn {
+    std::string bone;
+    float pitch = 0, yaw = 0, roll = 0;
+    float alpha = 1;
+};
 // Poses with the layers (a base layer whose sequence is missing leaves the
-// reference pose); false when no layer could be posed.
+// reference pose), then the bone turns; false when no layer could be posed.
 bool pose_actor_layers(const ActorModel& model, const std::vector<AnimLayer>& layers,
-                       std::vector<std::vector<render::Vertex>>& parts, std::vector<unreal::BoneTransform>& bones);
+                       std::vector<std::vector<render::Vertex>>& parts, std::vector<unreal::BoneTransform>& bones,
+                       const std::vector<BoneTurn>& turns = {});
+// The same pose's bones only (mesh space), without skinning the mesh: for
+// the game logic's bone queries.
+bool pose_actor_bones(const ActorModel& model, const std::vector<AnimLayer>& layers,
+                      std::vector<unreal::BoneTransform>& bones_out, const std::vector<BoneTurn>& turns = {});
 
 // Only the bones (mesh space) of that pose.
 bool pose_actor_bones(const ActorModel& model, const std::vector<AnimLayer>& layers,

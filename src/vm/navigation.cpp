@@ -274,7 +274,11 @@ Object* World::find_path(Object* controller, Object* goal_actor, const Vec* goal
     if (route.size() > 1) {
         const Vec first = vec_of(prop(route[0], "Location"));
         const Vec second = vec_of(prop(route[1], "Location"));
-        const bool at_first = dist2d(from, first) <= std::max(radius, 16.0f) && std::fabs(from[2] - first[2]) <= height + kMaxStepHeight;
+        // Heights as tick_move reaches a point: the pawn's and the point's
+        // own (a small creature's middle is well below a path node's).
+        const bool at_first = dist2d(from, first) <= std::max(radius, 16.0f) &&
+                              std::fabs(from[2] - first[2]) <=
+                                  height + prop(route[0], "CollisionHeight").as_float() + kMaxStepHeight;
         if (at_first || (dist2d(from, second) < dist2d(from, first) + dist2d(first, second) &&
                          walk_reachable(from, second, radius, height, prop(route[1], "CollisionRadius").as_float(),
                                         prop(route[1], "CollisionHeight").as_float())))
@@ -391,7 +395,11 @@ void World::turn_pawn(Object* controller, Object* pawn, float dt) {
         have = true;
     }
     if (have) set_vec(prop(controller, "FocalPoint"), look);
-    if (!have || dist2d(loc, look) < 1.0f) {
+    // A pawn standing on the point it faces (a move that ended a step past
+    // its mark) keeps its heading rather than turning about to face its feet.
+    const bool on_it = have && moves_.find(controller) == moves_.end() &&
+                       dist2d(loc, look) < prop(pawn, "CollisionRadius").as_float();
+    if (!have || dist2d(loc, look) < 1.0f || (on_it && controller->latent_action != kLatentFinishRotation)) {
         if (controller->latent_action == kLatentFinishRotation) controller->latent_action = 0;
         return;
     }

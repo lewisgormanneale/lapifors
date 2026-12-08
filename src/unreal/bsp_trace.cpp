@@ -4,6 +4,8 @@
 
 namespace lapifors::unreal {
 
+bool bsp_point_solid(const Model& model, const Vec3& point);
+
 namespace {
 
 // In an Unreal BSP the front of a node's plane is open space: a missing
@@ -122,11 +124,52 @@ namespace {
 
 }  // namespace
 
+// The first polygon whose front the segment passes through, from every
+// polygon in the level: for a segment that runs inside space the tree calls
+// solid all the way (a floor under a doorway the tree left closed), where
+// the tree has no plane to cross.
+static std::optional<BspHit> polygon_scan(const Model& model, const Vec3& start, const Vec3& end) {
+    std::optional<BspHit> best;
+    for (std::size_t i = 0; i < model.nodes.size(); ++i) {
+        const BspNode& n = model.nodes[i];
+        if (n.num_vertices < 3) continue;
+        const float da = side(n.plane, start), db = side(n.plane, end);
+        if (da < 0 || db >= 0) continue;  // must go from the front to the back
+        const float t = da / (da - db);
+        if (best && t >= best->time) continue;
+        const Vec3 p = lerp(start, end, t);
+        // This node's own polygon (coplanar ones are nodes of their own).
+        bool inside = true;
+        const Vec3 normal{n.plane[0], n.plane[1], n.plane[2]};
+        int sign = 0;
+        for (int k = 0; k < n.num_vertices && inside; ++k) {
+            const std::size_t va = static_cast<std::size_t>(n.vert_pool + k);
+            const std::size_t vb = static_cast<std::size_t>(n.vert_pool + (k + 1) % n.num_vertices);
+            if (va >= model.verts.size() || vb >= model.verts.size()) { inside = false; break; }
+            const std::size_t pa = static_cast<std::size_t>(model.verts[va].point), pb = static_cast<std::size_t>(model.verts[vb].point);
+            if (pa >= model.points.size() || pb >= model.points.size()) { inside = false; break; }
+            const Vec3 edge = sub3(model.points[pb], model.points[pa]);
+            const float len = std::sqrt(dot3(edge, edge));
+            if (len < 1e-4f) continue;
+            const float d = dot3(cross3(edge, sub3(p, model.points[pa])), normal) / len;
+            if (std::fabs(d) <= 1.0f) continue;
+            const int sd = d > 0 ? 1 : -1;
+            if (sign == 0) sign = sd;
+            else if (sd != sign) inside = false;
+        }
+        if (inside) best = BspHit{t, p, normal, static_cast<std::int32_t>(i)};
+    }
+    return best;
+}
+
 std::optional<BspHit> bsp_line_trace(const Model& model, const Vec3& start, const Vec3& end, bool through_solid) {
     if (model.nodes.empty()) return std::nullopt;
     Tracer t{model, start, end, std::nullopt};
     t.through_solid = through_solid;
     t.trace(0, true, 0, 1, start, end, Vec3{0, 0, 0}, -1);
+    // Started inside solid and crossed no surface the tree knows: look for
+    // the level's polygons along the way instead.
+    if (through_solid && !t.hit && bsp_point_solid(model, start)) return polygon_scan(model, start, end);
     return t.hit;
 }
 

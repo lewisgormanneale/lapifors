@@ -598,6 +598,15 @@ private:
         UploadedActor& up = it->second;
         // Posed by every animation channel playing on it, when any changed.
         std::vector<scene::AnimLayer> layers = actor_anim_layers(world, a);
+        std::vector<scene::BoneTurn> turns = actor_bone_turns(world, a);
+        const auto same_turns = [](const std::vector<scene::BoneTurn>& x, const std::vector<scene::BoneTurn>& y) {
+            if (x.size() != y.size()) return false;
+            for (std::size_t i = 0; i < x.size(); ++i)
+                if (x[i].bone != y[i].bone || x[i].pitch != y[i].pitch || x[i].yaw != y[i].yaw || x[i].roll != y[i].roll ||
+                    x[i].alpha != y[i].alpha)
+                    return false;
+            return true;
+        };
         const auto same = [](const std::vector<scene::AnimLayer>& x, const std::vector<scene::AnimLayer>& y) {
             if (x.size() != y.size()) return false;
             for (std::size_t i = 0; i < x.size(); ++i)
@@ -607,10 +616,12 @@ private:
         };
         const auto tint = actor_skin_tint(rt, a);
         bool reupload = tint != up.tint;
-        if (!layers.empty() && !same(layers, up.layers) && scene::pose_actor_layers(*model, layers, posed_, bones_)) {
+        if (!layers.empty() && (!same(layers, up.layers) || !same_turns(turns, up.turns)) &&
+            scene::pose_actor_layers(*model, layers, posed_, bones_, turns)) {
             up.posed = posed_;
             up.bones = bones_;
             up.layers = std::move(layers);
+            up.turns = std::move(turns);
             reupload = true;
         }
         if (reupload) {
@@ -720,6 +731,7 @@ private:
         std::vector<render::MeshId> parts;
         std::vector<unreal::BoneTransform> bones;  // as last posed (mesh space)
         std::vector<scene::AnimLayer> layers;      // what it was last posed with
+        std::vector<scene::BoneTurn> turns;
         std::vector<std::vector<render::Vertex>> posed;  // as last posed, per part (empty: reference pose)
         std::array<float, 3> tint{1, 1, 1};              // the skin tint its vertices have
     };

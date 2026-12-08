@@ -3,7 +3,9 @@
 // (GetBoneCoords, GetBoneRotation, HasBone, GetRootLocation) and for actors
 // attached to a bone (AttachToBone), which ride on it.
 
-#include "vm/bones.h"
+#include "app/actor_draw.h"
+#include "scene/actor_mesh.h"
+#include "vm/world.h"
 
 #include <cmath>
 
@@ -59,7 +61,7 @@ const World::BonePose* World::bone_pose(Object* a) {
     if (sk == skeletons_.end()) {
         std::string error;
         std::shared_ptr<const scene::ActorModel> model;
-        if (auto m = scene::build_actor_model(rt.packages(), mesh->source, error, false); m && !m->mesh.bones.empty())
+        if (auto m = scene::build_actor_model(rt.packages(), mesh->source, error); m && !m->mesh.bones.empty())
             model = std::make_shared<const scene::ActorModel>(std::move(*m));
         sk = skeletons_.emplace(mesh, std::move(model)).first;
     }
@@ -75,7 +77,7 @@ const World::BonePose* World::bone_pose(Object* a) {
         pose->sequence = seq;
         pose->frame = frame;
         pose->bones.clear();
-        if (!scene::pose_actor_bones(*pose->model, actor_anim_layers(*this, a), pose->bones))
+        if (!scene::pose_actor_bones(*pose->model, actor_anim_layers(*this, a), pose->bones, actor_bone_turns(*this, a)))
             pose->bones = unreal::reference_pose(pose->model->mesh);
     }
     return pose.get();
@@ -96,6 +98,15 @@ bool World::bone_coords(Object* a, NameId bone, render::Mat4& out) {
     const BonePose* p = bone_pose(a);
     const render::Mat4 to_world = actor_mesh_transform(rt, a, p->model->drawable);
     out = unit_axes(render::multiply(to_world, scene::bone_matrix(p->bones[static_cast<std::size_t>(i)])));
+    return true;
+}
+
+// The same as origin and X/Y/Z axes.
+bool World::bone_coords(Object* a, NameId bone, unreal::Vec3& origin, unreal::Vec3 axes[3]) {
+    render::Mat4 m;
+    if (!bone_coords(a, bone, m)) return false;
+    origin = {m.m[12], m.m[13], m.m[14]};
+    for (std::size_t c = 0; c < 3; ++c) axes[c] = {m.m[c * 4], m.m[c * 4 + 1], m.m[c * 4 + 2]};
     return true;
 }
 

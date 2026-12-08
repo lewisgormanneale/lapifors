@@ -175,7 +175,9 @@ std::optional<unreal::BspHit> World::trace(const Vec3& start, const Vec3& end, O
 // rim at several heights) against the mover's triangles.
 bool World::encroaches(const MoverShape& shape, const MoverPose& pose, Object* other) const {
     const Vec3 c = vec_of(rt.prop(other, "Location"));
-    const float r = rt.prop(other, "CollisionRadius").as_float();
+    // An actor only touching the mover's surface (a pawn pressed against a
+    // sliding door) is not cut into: the probes stop a little inside its rim.
+    const float r = rt.prop(other, "CollisionRadius").as_float() - 2.0f;
     const float h = rt.prop(other, "CollisionHeight").as_float();
     if (r <= 0 || h <= 0) return false;
     if (length(sub(c, pose.location)) > shape.radius + r + h) return false;
@@ -227,8 +229,9 @@ bool World::move_mover(Object* m, const Vec3& location, const Value& rotation) {
             }
             if (!encroaches(*shape, after, o)) continue;
             if (debug_log())
-                std::fprintf(stderr, "mover: %s encroaches on %s\n", rt.describe(Value::object(m)).c_str(),
-                             rt.describe(Value::object(o)).c_str());
+                std::fprintf(stderr, "mover: %s (key %d, alpha %.2f) encroaches on %s at (%.0f,%.0f,%.0f)\n",
+                             rt.describe(Value::object(m)).c_str(), prop(m, "KeyNum").as_int(), prop(m, "PhysAlpha").as_float(),
+                             rt.describe(Value::object(o)).c_str(), ol[0], ol[1], ol[2]);
             if (rt.call(m, "EncroachingOn", {Value::object(o)}).as_bool()) {
                 prop(m, "Location") = old_loc;
                 prop(m, "Rotation") = old_rot;

@@ -18,7 +18,6 @@
 #include "vm/names.h"
 #include "vm/runtime.h"
 #include "vm/world.h"
-#include "vm/bones.h"
 
 namespace lapifors {
 
@@ -50,6 +49,89 @@ inline std::vector<render::Vertex> tinted(const std::vector<render::Vertex>& v, 
         for (std::size_t i = 0; i < 3; ++i)
             x.colour[i] = static_cast<std::uint8_t>(std::min(255.0f, static_cast<float>(x.colour[i]) * tint[i]));
     return out;
+}
+
+// The animation channels playing on an actor, for posing: channel 0, then
+// each higher channel with a weight above zero, in channel order. Empty when
+// nothing plays on channel 0 or above.
+inline std::vector<scene::AnimLayer> actor_anim_layers(vm::World& world, vm::Object* a) {
+    std::vector<scene::AnimLayer> layers;
+    auto base = world.anims.find(a);
+    const bool have_base = base != world.anims.end() && base->second.sequence;
+    layers.push_back(have_base ? scene::AnimLayer{vm::name_text(base->second.sequence), base->second.frame, 1, ""} : scene::AnimLayer{});
+    for (auto it = world.channel_anims.lower_bound({a, 1}); it != world.channel_anims.end() && it->first.first == a; ++it) {
+        if (!it->second.sequence) continue;
+        auto b = world.channel_blends.find(it->first);
+        if (b == world.channel_blends.end() || b->second.alpha <= 0) continue;
+        layers.push_back({vm::name_text(it->second.sequence), it->second.frame, b->second.alpha,
+                          b->second.bone ? vm::name_text(b->second.bone) : std::string()});
+    }
+    // Talking: the line's lip-sync curves weight the mouth shapes. Its first
+    // 15 channels are speech targets; each is shown with the nearest of the
+    // characters' shapes (the shapes the game's engine names).
+    if (auto sp = world.speech.find(a); sp != world.speech.end()) {
+        static constexpr const char* kShape[15] = {
+            "AI", "AI", "AI", "AI", "AI",                                     // vowels
+            "WQ", "CDGKNRSthYZ", "CDGKNRSthYZ", "FV", "CDGKNRSthYZ",
+            "CDGKNRSthYZ", "MBP", "WQ", "CDGKNRSthYZ", "CDGKNRSthYZ"};
+        std::map<std::string, float> weight;
+        for (int c = 0; c < 15; ++c) {
+            const float w = sp->second.lip->at(c, sp->second.time);
+            if (w > 0.01f) weight[kShape[c]] = std::max(weight[kShape[c]], std::min(w, 1.0f));
+        }
+        for (const auto& [shape, w] : weight) {
+            scene::AnimLayer layer{shape, 0.5f, w, ""};
+            layer.changed_only = true;
+            layers.push_back(std::move(layer));
+        }
+    }
+    if (!have_base && layers.size() == 1) layers.clear();
+    return layers;
+}
+
+// The bone turns scripts have given an actor (SetBoneRotation), for posing.
+inline std::vector<scene::BoneTurn> actor_bone_turns(vm::World& world, vm::Object* a) {
+    std::vector<scene::BoneTurn> turns;
+    constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
+    for (auto it = world.bone_turns.lower_bound({a, 0}); it != world.bone_turns.end() && it->first.first == a; ++it)
+        turns.push_back({vm::name_text(it->first.second), static_cast<float>(it->second.pitch) * kRotToRad,
+                         static_cast<float>(it->second.yaw) * kRotToRad, static_cast<float>(it->second.roll) * kRotToRad,
+                         it->second.alpha});
+    return turns;
+}
+
+// Mesh space to world space: the actor's location, rotation and draw scale,
+// after the mesh's own transform.
+inline render::Mat4 actor_mesh_transform(vm::Runtime& rt, vm::Object* a, const scene::ActorMesh& mesh) {
+    constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
+    const auto vec = [&](const char* name) {
+        const vm::Value& v = rt.prop(a, name);
+        std::array<float, 3> out{};
+        for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
+        return out;
+    };
+    const vm::Value& rot = rt.prop(a, "Rotation");
+    std::array<float, 3> rotation{};
+    for (std::size_t i = 0; i < 3 && i < rot.elems.size(); ++i) rotation[i] = static_cast<float>(rot.elems[i].as_int()) * kRotToRad;
+    const float draw_scale = rt.prop(a, "DrawScale").as_float();
+    std::array<float, 3> scale = vec("DrawScale3D");
+    if (scale == std::array<float, 3>{0, 0, 0}) scale = {1, 1, 1};
+    for (auto& c : scale) c *= draw_scale;
+    // The mesh is drawn at Location + PrePivot (world space). KW's
+    // Actor.bAlignBottom (with bCollideWorld) and bAlignBottomAlways also
+    // line up the bottom of the mesh's visual bounds with the bottom of the
+    // collision cylinder; without them the mesh origin is the cylinder's
+    // middle. Character meshes have their feet at the mesh origin, so the
+    // player's characters (bAlignBottom off) set PrePivot.Z = -42 instead.
+    std::array<float, 3> location = vec("Location");
+    std::array<float, 3> pivot = vec("PrePivot");
+    if (rt.prop(a, "bAlignBottomAlways").as_bool() ||
+        (rt.prop(a, "bAlignBottom").as_bool() && rt.prop(a, "bCollideWorld").as_bool())) {
+        const float bottom = rt.prop(a, "CollisionHeight").as_float() + vm::cylinder_drop(rt, a);
+        pivot[2] -= bottom + mesh.bottom * scale[2];
+    }
+    for (std::size_t i = 0; i < 3; ++i) location[i] += pivot[i];
+    return render::multiply(render::unreal_transform(location, rotation, scale), mesh.local);
 }
 
 // An actor attached to another's bone (AttachToBone): the bone in the

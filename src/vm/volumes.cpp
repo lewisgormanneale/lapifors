@@ -170,7 +170,8 @@ bool World::volume_line(Object* v, const Vec3& start, const Vec3& end, float& ti
 // top, bottom or the four sides of its middle (Unreal tests the brush against
 // the cylinder's box).
 bool World::volume_overlaps(Object* v, Object* a) {
-    const Vec3 l = vec_of(prop(a, "Location"));
+    Vec3 l = vec_of(prop(a, "Location"));
+    l[2] -= cylinder_drop(rt, a);
     const float r = prop(a, "CollisionRadius").as_float(), h = prop(a, "CollisionHeight").as_float();
     if (!volume_shape(v)) return false;
     const VolumePlace& pl = volume_place(v);

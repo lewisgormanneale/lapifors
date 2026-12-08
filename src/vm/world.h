@@ -31,6 +31,13 @@ class FluidSystem;
 // Unreal's fixedTurn (rotator units): toward desired the short way, at most delta.
 int fixed_turn(int current, int desired, int delta);
 
+// KW's Actor.CollideType CT_Cylinder (0) uses CollisionWidth as the
+// cylinder's vertical offset: its middle sits CollisionWidth / 2 below
+// Location. (CT_Box, 1, uses it as the box's half size on Y.)
+inline float cylinder_drop(Runtime& rt, Object* a) {
+    return rt.prop(a, "CollideType").as_int() == 0 ? rt.prop(a, "CollisionWidth").as_float() * 0.5f : 0.0f;
+}
+
 struct World {
     explicit World(Runtime& r);
 
@@ -106,6 +113,22 @@ struct World {
         float target = 0, rate = 0;  // weight per second while fading
     };
     std::map<std::pair<Object*, int>, ChannelBlend> channel_blends;
+    // Turns scripts give bones on top of their animation (SetBoneRotation):
+    // the rotator (Unreal units) and its weight, by actor and bone.
+    struct BoneTurn {
+        int pitch = 0, yaw = 0, roll = 0;
+        float alpha = 0;
+    };
+    std::map<std::pair<Object*, NameId>, BoneTurn> bone_turns;
+    // Where a bone of an actor's skeletal mesh is now, in the world (its
+    // animation posed, the mesh placed as it is drawn): origin and X/Y/Z
+    // axes. False when the actor has no such bone.
+    bool bone_coords(Object* actor, NameId bone, unreal::Vec3& origin, unreal::Vec3 axes[3]);
+    // The static mesh actor or volume a collision triangle belongs to (a hit's owner), or nullptr.
+    Object* collision_owner(std::uint32_t owner) const {
+        return owner > 0 && owner <= collision_owners_.size() ? collision_owners_[owner - 1] : nullptr;
+    }
+
     // Dialogue an actor is saying: the sound's lip-sync curves and how far in
     // it is (PlaySound of a line that carries them; ends with the curves or
     // StopSound).
@@ -183,6 +206,7 @@ struct World {
     bool bone_coords(Object* actor, NameId bone, render::Mat4& out);
     bool bone_rotation(Object* actor, NameId bone, bool world_space, std::array<int, 3>& out);
     int bone_index(Object* actor, NameId bone);
+    void forget_bone_pose(Object* actor) { bone_poses_.erase(actor); }
     // Whether Lapifors could read any animation sequences for a mesh.
     bool mesh_has_sequences(Object* mesh) { return mesh && !sequences(mesh).empty(); }
     // A mover's bounds where it is now (for the native GetMoverCollision).
@@ -242,6 +266,14 @@ private:
     bool move_mover(Object* m, const unreal::Vec3& location, const Value& rotation);
     void tick_movers(float dt);
     void note_mover_contact(Object* pawn, Object* mover) { mover_contacts_now_.insert({pawn, mover}); }
+    // Engine notifications that a pawn's controller sees first, as Unreal
+    // sends them: NotifyBump, NotifyLanded, NotifyHitWall; when the
+    // controller returns true the pawn's own event is not sent.
+    Object* pawn_controller(Object* actor);
+    void notify_bump(Object* actor, Object* other);
+    void notify_landed(Object* actor, const Value& normal);
+    void notify_hit_wall(Object* actor, const Value& normal, Object* wall);
+    bool try_mount(Object* pawn, const unreal::Vec3& wall_normal, Object* wall);
     void set_floor_base(Object* pawn, Object* floor_actor);
     void walk_or_fall(Object* a, float dt);
     // traces.cpp: the simple physics modes.
