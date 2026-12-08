@@ -915,39 +915,90 @@ void World::walk_or_fall(Object* a, float dt) {
             unreal::bsp_line_trace(*model, {loc[0], loc[1], loc[2]}, {target[0], target[1], loc[2]}))
             target = {loc[0], loc[1], target[2]};
     }
-    // Blocking actors: a cylinder that would overlap one is pushed back out
-    // sideways, and both get Bump (once per contact, not every tick).
+    // Blocking actors stop the move where the cylinders meet, and the rest
+    // of the move slides along the one met (Unreal's MoveActor sweeps the
+    // cylinder; a blocking hit ends the move, then the walker slides). Both
+    // get Bump, once per contact. Nobody is pushed sideways: a push could
+    // put a pawn inside furniture it could not leave.
     if (prop(a, "bBlockActors").as_bool()) {
+        struct Blocker {
+            unreal::Vec3 at;
+            float r;
+            Object* o;
+        };
+        std::vector<Blocker> blockers;
         for (Object* o : actors) {
             if (o == a || prop(o, "bDeleteMe").as_bool()) continue;
             if (!prop(o, "bCollideActors").as_bool() || !prop(o, "bBlockActors").as_bool()) continue;
             if (!collides_as_cylinder(o)) continue;
             const unreal::Vec3 ol = vec_of(prop(o, "Location"));
-            const float r = radius + prop(o, "CollisionRadius").as_float();
             const float h = height + prop(o, "CollisionHeight").as_float();
             if (std::fabs(target[2] - cylinder_drop(rt, a) - ol[2] + cylinder_drop(rt, o)) >= h) continue;
-            const float dx = target[0] - ol[0], dy = target[1] - ol[1];
-            const float d2 = dx * dx + dy * dy;
-            if (d2 >= r * r) continue;
-            // Already overlapping before the move: let it walk out.
-            const float bx = loc[0] - ol[0], by = loc[1] - ol[1];
-            if (bx * bx + by * by < r * r && d2 >= bx * bx + by * by) continue;
-            const float d = std::sqrt(d2);
-            const float nx = d > 0.001f ? dx / d : 1.0f, ny = d > 0.001f ? dy / d : 0.0f;
-            if (std::getenv("LAPIFORS_PHYS_LOG") && controlled_by_player(a))
-                std::fprintf(stderr, "phys: player blocked by %s (radius %.0f, height %.0f) at (%.0f %.0f %.0f)\n",
-                             rt.describe(Value::object(o)).c_str(), prop(o, "CollisionRadius").as_float(),
-                             prop(o, "CollisionHeight").as_float(), ol[0], ol[1], ol[2]);
-            target[0] = ol[0] + nx * r;
-            target[1] = ol[1] + ny * r;
-            const float vin = vel[0] * nx + vel[1] * ny;
-            if (vin < 0) {
-                vel[0] -= nx * vin;
-                vel[1] -= ny * vin;
+            blockers.push_back({ol, radius + prop(o, "CollisionRadius").as_float(), o});
+        }
+        // Where a 2D move from `from` by `d` first enters a blocker (0..1),
+        // or 2 when it does not; one already overlapped only blocks moves
+        // that go further in.
+        const auto sweep = [&](const unreal::Vec3& from, float dx, float dy, unreal::Vec3& normal, Object*& who) {
+            float best = 2;
+            for (const Blocker& b : blockers) {
+                const float fx = from[0] - b.at[0], fy = from[1] - b.at[1];
+                const float c = fx * fx + fy * fy - b.r * b.r;
+                const float bb = fx * dx + fy * dy;
+                if (c < 0) {
+                    if (bb < 0 && 0 < best) {
+                        best = 0;
+                        const float l = std::max(0.001f, std::sqrt(fx * fx + fy * fy));
+                        normal = {fx / l, fy / l, 0};
+                        who = b.o;
+                    }
+                    continue;
+                }
+                const float aa = dx * dx + dy * dy;
+                if (aa < 1e-6f || bb >= 0) continue;
+                const float disc = bb * bb - aa * c;
+                if (disc < 0) continue;
+                const float t = (-bb - std::sqrt(disc)) / aa;
+                if (t < 0 || t > 1 || t >= best) continue;
+                best = t;
+                const float hx = fx + dx * t, hy = fy + dy * t;
+                const float l = std::max(0.001f, std::sqrt(hx * hx + hy * hy));
+                normal = {hx / l, hy / l, 0};
+                who = b.o;
             }
-            if (bumped_.insert(a < o ? std::make_pair(a, o) : std::make_pair(o, a)).second) {
-                notify_bump(a, o);
-                notify_bump(o, a);
+            return best;
+        };
+        const float mx = target[0] - loc[0], my = target[1] - loc[1];
+        unreal::Vec3 n{};
+        Object* who = nullptr;
+        const float t = blockers.empty() ? 2.0f : sweep(loc, mx, my, n, who);
+        if (t <= 1) {
+            if (std::getenv("LAPIFORS_PHYS_LOG") && controlled_by_player(a))
+                std::fprintf(stderr, "phys: player blocked by %s at %.2f of the move\n", rt.describe(Value::object(who)).c_str(), t);
+            const float keep = std::max(0.0f, t - 0.01f);
+            unreal::Vec3 stop{loc[0] + mx * keep, loc[1] + my * keep, target[2]};
+            // The rest of the move, less the part into the blocker.
+            float rx = mx * (1 - keep), ry = my * (1 - keep);
+            const float into = rx * n[0] + ry * n[1];
+            if (into < 0) {
+                rx -= n[0] * into;
+                ry -= n[1] * into;
+            }
+            const float vin = vel[0] * n[0] + vel[1] * n[1];
+            if (vin < 0) {
+                vel[0] -= n[0] * vin;
+                vel[1] -= n[1] * vin;
+            }
+            target = stop;
+            unreal::Vec3 n2{};
+            Object* who2 = nullptr;
+            float tw = 2;
+            unreal::Vec3 nw{};
+            const unreal::Vec3 slid{stop[0] + rx, stop[1] + ry, stop[2]};
+            if ((rx != 0 || ry != 0) && sweep(stop, rx, ry, n2, who2) > 1 && !blocked(slid, tw, nw)) target = slid;
+            if (who && bumped_.insert(a < who ? std::make_pair(a, who) : std::make_pair(who, a)).second) {
+                notify_bump(a, who);
+                notify_bump(who, a);
             }
         }
     }
