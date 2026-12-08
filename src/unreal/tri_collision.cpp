@@ -15,10 +15,10 @@ float dot(const Vec3& a, const Vec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2
 
 }  // namespace
 
-void TriangleCollision::add(const Vec3& a, const Vec3& b, const Vec3& c, std::uint32_t tag) {
+void TriangleCollision::add(const Vec3& a, const Vec3& b, const Vec3& c, std::uint32_t tag, std::uint32_t owner) {
     const Vec3 n = cross(sub(b, a), sub(c, a));
     if (dot(n, n) < 1e-8f) return;  // degenerate
-    tris_.push_back({a, b, c, tag});
+    tris_.push_back({a, b, c, tag, owner});
 }
 
 void TriangleCollision::build(float cell_size) {
@@ -56,7 +56,8 @@ void TriangleCollision::build(float cell_size) {
     }
 }
 
-std::optional<BspHit> TriangleCollision::line_trace(const Vec3& start, const Vec3& end) const {
+std::optional<BspHit> TriangleCollision::line_trace(const Vec3& start, const Vec3& end,
+                                                    const std::function<bool(std::uint32_t)>& ignore_owner) const {
     if (cells_.empty()) return std::nullopt;
     const Vec3 dir = sub(end, start);
     if (++stamp_ == 0) {
@@ -73,13 +74,14 @@ std::optional<BspHit> TriangleCollision::line_trace(const Vec3& start, const Vec
         return std::nullopt;
     float best = 2;
     Vec3 best_normal{};
-    std::uint32_t best_tag = 0;
+    std::uint32_t best_tag = 0, best_owner = 0;
     for (int y = y0; y <= y1; ++y)
         for (int x = x0; x <= x1; ++x)
             for (std::uint32_t i : cells_[static_cast<std::size_t>(y) * static_cast<std::size_t>(nx_) + static_cast<std::size_t>(x)]) {
                 if (seen_[i] == stamp_) continue;
                 seen_[i] = stamp_;
                 const Tri& t = tris_[i];
+                if (t.owner && ignore_owner && ignore_owner(t.owner)) continue;
                 // Moller-Trumbore, both faces.
                 const Vec3 e1 = sub(t.b, t.a), e2 = sub(t.c, t.a);
                 const Vec3 p = cross(dir, e2);
@@ -97,6 +99,7 @@ std::optional<BspHit> TriangleCollision::line_trace(const Vec3& start, const Vec
                 best = time;
                 best_normal = cross(e1, e2);
                 best_tag = t.tag;
+                best_owner = t.owner;
             }
     if (best > 1) return std::nullopt;
     const float len = std::sqrt(dot(best_normal, best_normal));
@@ -108,6 +111,7 @@ std::optional<BspHit> TriangleCollision::line_trace(const Vec3& start, const Vec
     hit.location = {start[0] + dir[0] * best, start[1] + dir[1] * best, start[2] + dir[2] * best};
     hit.normal = best_normal;
     hit.tag = best_tag;
+    hit.owner = best_owner;
     return hit;
 }
 

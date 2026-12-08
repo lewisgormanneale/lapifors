@@ -635,6 +635,8 @@ int run_vm(std::span<char*> args) {
                                 l.elems.size() > 2 ? l.elems[2].as_float() : 0.0f,
                                 state ? vm::name_text(pawn->state->name).c_str() : "None", v.rotation[1] * 57.2958f,
                                 v.rotation[0] * 57.2958f);
+                    const vm::Value& pr = rt.prop(pawn, "Rotation");
+                    if (pr.elems.size() > 1) std::printf("           facing yaw %.0f\n", static_cast<float>(pr.elems[1].as_int() & 0xFFFF) * 360.0f / 65536.0f);
                 }
                 for (auto& [when, file] : shots_at)
                     if (when >= 0 && t + dt > when) {

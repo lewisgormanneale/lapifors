@@ -734,7 +734,9 @@ void Runtime::goto_state(Object* self, NameId state, NameId label) {
                 return;
             }
         }
-        return;
+        // Not here: a state's labels include those of the states it extends
+        // (TriggerOpenTimed's own code is a bare stop; its Open label is in
+        // OpenTimedMover).
     }
 }
 

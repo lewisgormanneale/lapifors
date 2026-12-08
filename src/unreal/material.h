@@ -12,7 +12,9 @@
 
 namespace lapifors::unreal {
 
-enum class BlendMode : std::uint8_t { Opaque, Masked, Translucent, Modulated };
+// Translucent adds the colour over what is behind it; Alpha blends by the
+// texture's alpha (bAlphaTexture, FinalBlend's alpha blending).
+enum class BlendMode : std::uint8_t { Opaque, Masked, Translucent, Modulated, Alpha };
 
 struct ResolvedMaterial {
     ObjectHandle texture;  // the base (diffuse) texture

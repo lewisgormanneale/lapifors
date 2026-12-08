@@ -469,6 +469,8 @@ void set_vec(Value& v, const unreal::Vec3& x) {
 // Blocking static mesh actors and terrain, as triangles for traces.
 void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<unreal::ObjectRef>& refs) {
     mesh_collision = unreal::TriangleCollision{};
+    collision_owners_.clear();
+    collision_owner_gone_.clear();
     collision_materials_.clear();
     constexpr float kRotToRad = 2.0f * 3.14159265f / 65536.0f;
     for (auto ref : refs) {
@@ -506,6 +508,8 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
         }
         if (!it->second) continue;
         const unreal::StaticMesh& m = *it->second;
+        collision_owners_.push_back(a);
+        const std::uint32_t owner = static_cast<std::uint32_t>(collision_owners_.size());
         const float scale = prop(a, "DrawScale").as_float();
         std::array<float, 3> scale3 = vec_of(prop(a, "DrawScale3D"));
         for (float& v : scale3) v *= scale;
@@ -536,7 +540,7 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
                 if (idx[0] >= m.vertices.size() || idx[1] >= m.vertices.size() || idx[2] >= m.vertices.size()) continue;
                 mesh_collision.add(render::transform_point(t, m.vertices[idx[0]].position),
                                    render::transform_point(t, m.vertices[idx[1]].position),
-                                   render::transform_point(t, m.vertices[idx[2]].position), tag);
+                                   render::transform_point(t, m.vertices[idx[2]].position), tag, owner);
             }
         }
     }
@@ -552,6 +556,8 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
         std::string error;
         auto bm = unreal::read_model(*brush->source.pkg, brush->source.ref, error);
         if (!bm) continue;
+        collision_owners_.push_back(a);
+        const std::uint32_t owner = static_cast<std::uint32_t>(collision_owners_.size());
         const Value& r = prop(a, "Rotation");
         std::array<float, 3> rot{};
         for (std::size_t i = 0; i < 3 && i < r.elems.size(); ++i) rot[i] = static_cast<float>(r.elems[i].as_int()) * kRotToRad;
@@ -570,7 +576,7 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
                 if (pi >= bm->points.size()) break;
                 poly.push_back(place(bm->points[pi]));
             }
-            for (std::size_t k = 2; k < poly.size(); ++k) mesh_collision.add(poly[0], poly[k - 1], poly[k]);
+            for (std::size_t k = 2; k < poly.size(); ++k) mesh_collision.add(poly[0], poly[k - 1], poly[k], 0, owner);
         }
     }
     mesh_collision.build();
@@ -589,8 +595,13 @@ Object* World::hit_material(const unreal::BspHit& hit) {
 
 std::optional<unreal::BspHit> World::trace_level(const unreal::Vec3& start, const unreal::Vec3& end) const {
     std::optional<unreal::BspHit> hit;
-    if (model) hit = unreal::bsp_line_trace(*model, start, end);
-    if (auto m = mesh_collision.line_trace(start, end); m && (!hit || m->time < hit->time)) hit = m;
+    if (model) hit = unreal::bsp_line_trace(*model, start, end, polygon_traces_);
+    // Static meshes and blocking volumes stop blocking when a script turns
+    // their collision off or destroys them.
+    auto gone = [this](std::uint32_t owner) {
+        return owner > 0 && owner <= collision_owner_gone_.size() && collision_owner_gone_[owner - 1];
+    };
+    if (auto m = mesh_collision.line_trace(start, end, gone); m && (!hit || m->time < hit->time)) hit = m;
     return hit;
 }
 
@@ -604,6 +615,15 @@ void World::walk_or_fall(Object* a, float dt) {
     const float height = std::max(1.0f, prop(a, "CollisionHeight").as_float());
     const float radius = std::max(1.0f, prop(a, "CollisionRadius").as_float());
     unreal::Vec3 loc = vec_of(prop(a, "Location"));
+    // A walking or falling actor's traces count only the surfaces they cross,
+    // not solid space they start in: the level's tree calls some openings
+    // solid (the doorways between the train's carriages, entered through a
+    // plane with no polygon), and actors walk through them.
+    struct PolygonMode {
+        bool& flag;
+        ~PolygonMode() { flag = false; }
+    } polygon_mode{polygon_traces_};
+    polygon_traces_ = !std::getenv("LAPIFORS_NO_THROUGH");
     unreal::Vec3 vel = vec_of(prop(a, "Velocity"));
     if (physics == kPhysWalking) {
         // Acceleration (set by the controller) drives horizontal velocity.
@@ -641,6 +661,9 @@ void World::walk_or_fall(Object* a, float dt) {
     const float low = physics == kPhysWalking ? -(height - kMaxStepHeight - 1.0f) : -height * 0.9f;
     const float levels[3] = {0.0f, std::min(0.0f, low), height * 0.8f};
     Object* wall_actor = nullptr;  // a mover in the way, if it is one
+    std::uint32_t wall_owner = 0;  // the static mesh or volume in the way, if it is one
+    std::int32_t wall_node = -1;    // the BSP node in the way, if it is one
+    float wall_z = 0;               // the height it was met at
     auto blocked = [&](const unreal::Vec3& to, float& time, unreal::Vec3& normal) {
         const float dx = to[0] - loc[0], dy = to[1] - loc[1];
         const float len = std::sqrt(dx * dx + dy * dy);
@@ -648,11 +671,15 @@ void World::walk_or_fall(Object* a, float dt) {
         bool any = false;
         time = 2;
         wall_actor = nullptr;
+        wall_owner = 0;
         for (float dz : levels) {
             const unreal::Vec3 from{loc[0], loc[1], loc[2] + dz};
             const unreal::Vec3 end{to[0] + dx / len * radius, to[1] + dy / len * radius, loc[2] + dz};
             Object* who = nullptr;
             if (auto h = trace(from, end, &who); h && std::fabs(h->normal[2]) < kMinFloorZ && h->time < time) {
+                wall_owner = h->owner;
+                wall_node = h->node;
+                wall_z = h->location[2];
                 time = h->time;
                 normal = h->normal;
                 wall_actor = who;
@@ -668,8 +695,26 @@ void World::walk_or_fall(Object* a, float dt) {
             // Walking into a mover bumps it (a door opens).
             if (wall_actor) note_mover_contact(a, wall_actor);
             if (std::getenv("LAPIFORS_PHYS_LOG") && controlled_by_player(a))
-                std::fprintf(stderr, "phys: player meets a wall at (%.0f %.0f %.0f), normal (%.2f %.2f %.2f)\n", loc[0], loc[1],
-                             loc[2], n[0], n[1], n[2]);
+                std::fprintf(stderr, "phys: player meets a wall at (%.0f %.0f %.0f), normal (%.2f %.2f %.2f)%s%s\n", loc[0], loc[1],
+                             loc[2], n[0], n[1], n[2], wall_owner && wall_owner <= collision_owners_.size() ? " of " : "",
+                             wall_owner && wall_owner <= collision_owners_.size()
+                                 ? rt.describe(Value::object(collision_owners_[wall_owner - 1])).c_str()
+                                 : "");
+            if (std::getenv("LAPIFORS_PHYS_LOG") && controlled_by_player(a) && model && wall_node >= 0 &&
+                static_cast<std::size_t>(wall_node) < model->nodes.size()) {
+                const auto& nd = model->nodes[static_cast<std::size_t>(wall_node)];
+                const std::uint32_t pf = nd.surf >= 0 && static_cast<std::size_t>(nd.surf) < model->surfs.size()
+                                             ? model->surfs[static_cast<std::size_t>(nd.surf)].poly_flags
+                                             : 0;
+                std::string what;
+                if (nd.surf >= 0 && static_cast<std::size_t>(nd.surf) < model->surfs.size() && level_pkg_) {
+                    const auto& sf = model->surfs[static_cast<std::size_t>(nd.surf)];
+                    if (sf.material) what += " material " + level_pkg_->object_path(sf.material);
+                    if (sf.actor) what += " brush " + level_pkg_->object_path(sf.actor);
+                }
+                std::fprintf(stderr, "phys:   BSP node %d at z %.0f flags 0x%02x surf %d poly flags 0x%08x plane %.2f %.2f %.2f %.1f%s\n", wall_node, wall_z,
+                             nd.flags, nd.surf, pf, nd.plane[0], nd.plane[1], nd.plane[2], nd.plane[3], what.c_str());
+            }
             // Remove the part of the move into the wall (in the horizontal plane).
             float nx = n[0], ny = n[1];
             const float nl = std::sqrt(nx * nx + ny * ny);
@@ -692,9 +737,12 @@ void World::walk_or_fall(Object* a, float dt) {
             unreal::Vec3 n2{};
             if (blocked(target, t2, n2)) target = {loc[0], loc[1], target[2]};
         }
-        // Never end a move with the cylinder's centre inside solid space.
+        // Never end a move with the cylinder's centre inside solid space (the
+        // tree can call an opening solid where the level has no polygon, as in
+        // some doorways: only a surface actually crossed counts).
         if (unreal::bsp_point_solid(*model, {target[0], target[1], loc[2]}) &&
-            !unreal::bsp_point_solid(*model, {loc[0], loc[1], loc[2]}))
+            !unreal::bsp_point_solid(*model, {loc[0], loc[1], loc[2]}) &&
+            unreal::bsp_line_trace(*model, {loc[0], loc[1], loc[2]}, {target[0], target[1], loc[2]}))
             target = {loc[0], loc[1], target[2]};
     }
     // Blocking actors: a cylinder that would overlap one is pushed back out
@@ -869,6 +917,14 @@ void World::update_touching() {
 
 void World::tick_physics(float dt) {
     if (!model || dt <= 0) return;
+    // Which static meshes and blocking volumes scripts have switched off (read
+    // once a tick: traces test many triangles).
+    collision_owner_gone_.assign(collision_owners_.size(), 0);
+    for (std::size_t i = 0; i < collision_owners_.size(); ++i) {
+        Object* o = collision_owners_[i];
+        collision_owner_gone_[i] = prop(o, "bDeleteMe").as_bool() || !prop(o, "bCollideActors").as_bool() ||
+                                   !(prop(o, "bBlockActors").as_bool() || prop(o, "bBlockPlayers").as_bool());
+    }
     tick_movers(dt);
     mover_contacts_now_.clear();
     for (Object* a : std::vector<Object*>(actors)) {
