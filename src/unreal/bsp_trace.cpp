@@ -1,5 +1,7 @@
 #include "unreal/bsp_trace.h"
 
+#include <cmath>
+
 namespace lapifors::unreal {
 
 namespace {
@@ -14,11 +16,62 @@ Vec3 lerp(const Vec3& a, const Vec3& b, float t) {
     return {a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t};
 }
 
+Vec3 sub3(const Vec3& a, const Vec3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+Vec3 cross3(const Vec3& a, const Vec3& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+float dot3(const Vec3& a, const Vec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+// Whether a point on a node's plane lies on one of the polygons in that
+// plane (the node's own or a coplanar one), within `slack` units of it.
+bool on_polygon(const Model& model, std::int32_t node, const Vec3& p, float slack) {
+    int guard = 0;
+    bool any_polygon = false;
+    for (std::int32_t i = node; i >= 0 && static_cast<std::size_t>(i) < model.nodes.size() && ++guard < 4096;
+         i = model.nodes[static_cast<std::size_t>(i)].coplanar) {
+        const BspNode& n = model.nodes[static_cast<std::size_t>(i)];
+        if (n.num_vertices < 3) continue;
+        any_polygon = true;
+        const Vec3 normal{n.plane[0], n.plane[1], n.plane[2]};
+        bool inside = true;
+        bool ok = true;
+        // Convex polygon: the point is inside when it is on the same side of
+        // every edge (either winding).
+        int sign = 0;
+        for (int k = 0; k < n.num_vertices && inside; ++k) {
+            const std::size_t va = static_cast<std::size_t>(n.vert_pool + k);
+            const std::size_t vb = static_cast<std::size_t>(n.vert_pool + (k + 1) % n.num_vertices);
+            if (va >= model.verts.size() || vb >= model.verts.size()) {
+                ok = false;
+                break;
+            }
+            const std::size_t pa = static_cast<std::size_t>(model.verts[va].point), pb = static_cast<std::size_t>(model.verts[vb].point);
+            if (pa >= model.points.size() || pb >= model.points.size()) {
+                ok = false;
+                break;
+            }
+            const Vec3 edge = sub3(model.points[pb], model.points[pa]);
+            const float len = std::sqrt(dot3(edge, edge));
+            if (len < 1e-4f) continue;
+            // Distance of the point from the edge's line, inward positive for one winding.
+            const float d = dot3(cross3(edge, sub3(p, model.points[pa])), normal) / len;
+            if (std::fabs(d) <= slack) continue;
+            const int sd = d > 0 ? 1 : -1;
+            if (sign == 0) sign = sd;
+            else if (sd != sign) inside = false;
+        }
+        if (!ok) return true;  // unreadable: trust the BSP
+        if (inside) return true;
+    }
+    return !any_polygon;  // a plane with no polygons: trust the BSP
+}
+
 struct Tracer {
     const Model& model;
     Vec3 start, end;
     std::optional<BspHit> hit;
     int depth = 0;
+    bool through_solid = false;  // solid space the segment is already in is not a hit
 
     // Traces the part of the segment between times t0 and t1 (points a and b)
     // through the subtree at `node`; true when it hit something.
@@ -30,7 +83,12 @@ struct Tracer {
         if (node < 0) {
             if (front_leaf) return false;
             // A solid leaf: the hit is where this piece begins (with no
-            // normal when the segment started inside solid).
+            // normal when the segment started inside solid). Entering it
+            // through a plane where the level has no polygon (an opening the
+            // tree left closed, as in some doorways) is not a hit, as the
+            // engine's own polygon-based collision would not see one.
+            if (t0 > 0 && entry_node >= 0 && !on_polygon(model, entry_node, a, 1.0f)) return false;
+            if (through_solid && (t0 <= 0 || entry_node < 0)) return false;
             hit = BspHit{t0, a, t0 > 0 ? entry : Vec3{0, 0, 0}, t0 > 0 ? entry_node : -1};
             return true;
         }
@@ -48,7 +106,9 @@ struct Tracer {
         const std::int32_t far = near_front ? n.back : n.front;
         const Vec3 normal{n.plane[0], n.plane[1], n.plane[2]};
         if (far < 0 && near_front) {
-            // Into solid space through this plane: here is the surface.
+            // Into solid space through this plane: here is the surface,
+            // unless the level has no polygon there (see above).
+            if (!on_polygon(model, node, mid, 1.0f)) return false;
             hit = BspHit{tm, mid, normal, node};
             return true;
         }
@@ -58,24 +118,44 @@ struct Tracer {
 
 }  // namespace
 
-std::optional<BspHit> bsp_line_trace(const Model& model, const Vec3& start, const Vec3& end) {
+namespace {
+
+}  // namespace
+
+std::optional<BspHit> bsp_line_trace(const Model& model, const Vec3& start, const Vec3& end, bool through_solid) {
     if (model.nodes.empty()) return std::nullopt;
     Tracer t{model, start, end, std::nullopt};
+    t.through_solid = through_solid;
     t.trace(0, true, 0, 1, start, end, Vec3{0, 0, 0}, -1);
     return t.hit;
 }
 
-bool bsp_point_solid(const Model& model, const Vec3& point) {
+namespace {
+
+// The tree's own answer: whether the point is in a solid leaf, and the node
+// whose missing back child that leaf is.
+bool tree_solid(const Model& model, const Vec3& point, std::int32_t& last) {
     std::int32_t node = 0;
+    last = -1;
     for (std::size_t steps = 0; steps <= model.nodes.size(); ++steps) {
         if (node < 0 || static_cast<std::size_t>(node) >= model.nodes.size()) return false;
         const BspNode& n = model.nodes[static_cast<std::size_t>(node)];
         const bool front = side(n.plane, point) >= 0;
         const std::int32_t next = front ? n.front : n.back;
-        if (next < 0) return !front;
+        if (next < 0) {
+            last = node;
+            return !front;
+        }
         node = next;
     }
     return false;
+}
+
+}  // namespace
+
+bool bsp_point_solid(const Model& model, const Vec3& point) {
+    std::int32_t last = -1;
+    return tree_solid(model, point, last);
 }
 
 }  // namespace lapifors::unreal

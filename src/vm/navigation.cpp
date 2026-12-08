@@ -398,6 +398,31 @@ void World::turn_pawn(Object* controller, Object* pawn, float dt) {
     }
 }
 
+// The player's pawn turns (at its RotationRate) toward the rotation its
+// controller wants: KW's hero controller sets DesiredRotation to the camera's
+// rotation each move, so the mouse turns Harry; scripts that want him to face
+// something (a vendor, say) set DesiredRotation themselves.
+void World::turn_player_pawn(Object* controller, Object* pawn, float dt) {
+    if (!prop(controller, "bRotateToDesired").as_bool() || prop(pawn, "Controller").o != controller) return;
+    if (prop(controller, "bStasis").as_bool()) return;
+    const int phys = prop(pawn, "Physics").as_int();
+    if (phys != kPhysWalking && phys != kPhysFalling) return;
+    const Value& desired = prop(controller, "DesiredRotation");
+    Value& rot = prop(pawn, "Rotation");
+    if (desired.elems.size() < 3 || rot.elems.size() < 3) return;
+    const int want = desired.elems[1].as_int() & 0xFFFF;
+    const int yaw = rot.elems[1].as_int() & 0xFFFF;
+    int diff = (want - yaw) & 0xFFFF;
+    if (diff > 32768) diff -= 65536;
+    if (diff == 0) return;
+    const Value& rate_v = prop(pawn, "RotationRate");
+    int rate = rate_v.elems.size() >= 2 ? std::abs(rate_v.elems[1].as_int()) : 0;
+    if (rate <= 0) rate = 45000;
+    const int turn = std::max(1, static_cast<int>(static_cast<float>(rate) * dt));
+    rot.elems[1] = Value::integer((std::abs(diff) <= turn ? want : yaw + (diff > 0 ? turn : -turn)) & 0xFFFF);
+    if (Value& dr = prop(pawn, "DesiredRotation"); dr.elems.size() >= 3) dr.elems[1] = Value::integer(want);
+}
+
 // Pawns that ask the engine to animate their movement (bPhysicsAnimUpdate)
 // loop MovementAnims (forward, back, left, right, by the way they move
 // relative to their facing) while they walk, and stand again when they stop.
@@ -479,6 +504,7 @@ void World::tick_ai(float dt) {
             }
         }
         if (pawn && !prop(pawn, "bDeleteMe").as_bool() && !(player_class && a->is_a(player_class))) turn_pawn(a, pawn, dt);
+        else if (pawn && !prop(pawn, "bDeleteMe").as_bool()) turn_player_pawn(a, pawn, dt);
         else if (a->latent_action == kLatentFinishRotation) a->latent_action = 0;
     }
 }

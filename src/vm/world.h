@@ -181,6 +181,9 @@ private:
     const std::map<std::string, std::pair<float, float>>& sequences(Object* mesh);
     std::map<Object*, std::map<std::string, std::pair<float, float>>> anim_sets_;
     const unreal::Package* level_pkg_ = nullptr;
+    mutable bool polygon_traces_ = false;      // trace_level ignores solid space it starts in (see walk_or_fall)
+    std::vector<Object*> collision_owners_;     // static meshes and volumes by triangle owner - 1
+    std::vector<char> collision_owner_gone_;   // per owner: no longer blocks (refreshed each tick)
     std::vector<Object*> collision_materials_;  // static mesh materials by triangle tag - 1
     void tick_anims(float dt);
     std::set<Object*> notifies_asked_;
@@ -232,6 +235,7 @@ private:
     void tick_ai(float dt);
     void tick_move(Object* controller, Object* pawn, Move& m, float dt);
     void turn_pawn(Object* controller, Object* pawn, float dt);
+    void turn_player_pawn(Object* controller, Object* pawn, float dt);
     void update_movement_anim(Object* pawn);
     void forget_navigation(Object* a);
     bool ai_moving(Object* pawn) const;  // an AI MoveTo/MoveToward steers it
