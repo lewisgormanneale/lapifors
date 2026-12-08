@@ -242,7 +242,9 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
             }
             if (it->second && it->second->blend == unreal::BlendMode::Modulated) continue;
             const auto& verts = is_posed && p < posed.size() ? posed[p] : model.drawable.meshes[p].vertices;
-            raster.draw(verts, model.drawable.meshes[p].indices, it->second ? &it->second->image : nullptr, mvp);
+            const auto tint = actor_skin_tint(rt, a);
+            raster.draw(neutral_tint(tint) ? verts : tinted(verts, tint), model.drawable.meshes[p].indices,
+                        it->second ? &it->second->image : nullptr, mvp);
         }
         ++drawn;
     };

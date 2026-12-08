@@ -603,10 +603,22 @@ private:
                     return false;
             return true;
         };
+        const auto tint = actor_skin_tint(rt, a);
+        bool reupload = tint != up.tint;
         if (!layers.empty() && !same(layers, up.layers) && scene::pose_actor_layers(*model, layers, posed_, bones_)) {
-            for (std::size_t p = 0; p < up.parts.size() && p < posed_.size(); ++p) r_.update_mesh(up.parts[p], posed_[p]);
+            up.posed = posed_;
             up.bones = bones_;
             up.layers = std::move(layers);
+            reupload = true;
+        }
+        if (reupload) {
+            // Posed vertices (or the reference pose), in the actor's tint.
+            for (std::size_t p = 0; p < up.parts.size(); ++p) {
+                const auto& verts = p < up.posed.size() ? up.posed[p] : model->drawable.meshes[p].vertices;
+                if (neutral_tint(tint)) r_.update_mesh(up.parts[p], verts);
+                else r_.update_mesh(up.parts[p], tinted(verts, tint));
+            }
+            up.tint = tint;
         }
         render::Mat4 t;
         vm::NameId bone_name = 0;
@@ -706,6 +718,8 @@ private:
         std::vector<render::MeshId> parts;
         std::vector<unreal::BoneTransform> bones;  // as last posed (mesh space)
         std::vector<scene::AnimLayer> layers;      // what it was last posed with
+        std::vector<std::vector<render::Vertex>> posed;  // as last posed, per part (empty: reference pose)
+        std::array<float, 3> tint{1, 1, 1};              // the skin tint its vertices have
     };
     std::map<vm::Object*, render::Mat4> placed_;  // this frame: actor -> mesh to world
     std::vector<vm::Object*> attached_;
