@@ -707,9 +707,19 @@ void Runtime::goto_state(Object* self, NameId state, NameId label) {
     }
     if (next == self->state && !label) return;
     if (next != self->state) {
-        if (self->state) call(self, "EndState", {});
+        // EndState runs once (not again for a GotoState it makes); if it
+        // goes to another state, that one stands.
+        if (self->state && !self->in_end_state) {
+            const std::uint32_t serial = ++self->state_serial;
+            self->in_end_state = true;
+            call(self, "EndState", {});
+            self->in_end_state = false;
+            if (self->state_serial != serial) return;
+        }
         self->state = next;
+        const std::uint32_t serial = ++self->state_serial;
         if (next) call(self, "BeginState", {});
+        if (self->state_serial != serial) return;  // BeginState went elsewhere
     }
     // State code starts at the label (Begin by default), from the nearest state that has code.
     self->state_frame.reset();

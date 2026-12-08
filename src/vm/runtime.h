@@ -130,6 +130,10 @@ struct Object {
     std::shared_ptr<struct Frame> state_frame;  // running state code, if any
     double sleep_until = 0;                     // latent Sleep: state code waits until then
     int latent_action = 0;  // a latent native the state code waits on (its native index: 502 MoveToward...), 0: none
+    // GotoState bookkeeping, as Unreal's RF_InEndState/RF_StateChanged: a
+    // GotoState inside EndState or BeginState wins over the one that ran it.
+    bool in_end_state = false;
+    std::uint32_t state_serial = 0;
     bool is_a(const Class* c) const { return cls && cls->is_a(c); }
 };
 
