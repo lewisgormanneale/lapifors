@@ -74,6 +74,7 @@ struct World {
     // Advances time: timers, Tick events and state code.
     void tick(float dt);
 
+    void default_label(Object* a);
     Object* spawn(Class* cls, Object* owner, NameId tag, const Value* location, const Value* rotation, Object* spawner);
     Object* default_physics_volume();
     bool destroy(Object* actor);

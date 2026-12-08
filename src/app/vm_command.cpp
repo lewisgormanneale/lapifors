@@ -15,6 +15,7 @@
 
 #include "platform/paths.h"
 #include "platform/text.h"
+#include "unreal/bsp_trace.h"
 #include "unreal/model.h"
 #include "unreal/package.h"
 #include "platform/png.h"
@@ -42,6 +43,27 @@ namespace {
 
 namespace fs = std::filesystem;
 
+// --probe: what a trace from a point (straight down unless given an offset)
+// meets, by kind of geometry.
+void probe_trace(vm::World& world, const unreal::Vec3& p, const unreal::Vec3& d) {
+    const unreal::Vec3 end{p[0] + d[0], p[1] + d[1], p[2] + d[2]};
+    std::printf("probe:     (%.0f %.0f %.0f)%s\n", p[0], p[1], p[2],
+                world.model && unreal::bsp_point_solid(*world.model, p) ? " starts in BSP solid" : "");
+    auto show = [](const char* what, const std::optional<unreal::BspHit>& h) {
+        if (h) std::printf("           %-12s hit (%.1f %.1f %.1f) normal (%.2f %.2f %.2f) node %d owner %u\n", what, h->location[0], h->location[1], h->location[2], h->normal[0],
+                           h->normal[1], h->normal[2], h->node, h->owner);
+        else std::printf("           %-12s no hit\n", what);
+    };
+    if (world.model) {
+        show("bsp", unreal::bsp_line_trace(*world.model, p, end, false));
+        show("bsp-through", unreal::bsp_line_trace(*world.model, p, end, true));
+    }
+    show("meshes", world.mesh_collision.line_trace(p, end, [](std::uint32_t) { return false; }));
+    vm::Object* mover = nullptr;
+    show("all", world.trace(p, end, &mover));
+    if (mover) std::printf("           mover %s\n", world.rt.describe(vm::Value::object(mover)).c_str());
+}
+
 int usage() {
     std::fprintf(stderr,
                  "usage: lapifors vm <system folder> --link-all\n"
@@ -53,7 +75,7 @@ int usage() {
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
                  "                                     [--look-at ACTOR[,DISTANCE]] [--sounds]\n"
-                 "                                     [--shot-at SECONDS,FILE] [--menu-tree]\n"
+                 "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "\n"
@@ -74,7 +96,8 @@ int usage() {
                  "prints where actors attached to bones are drawn.\n"
                  "Testing aids: --track prints where the player is twice a second, --warp\n"
                  "puts the player's pawn at X,Y,Z at time T, --look moves the mouse DX,DY\n"
-                 "pixels a tick from FROM to TO seconds, --exec runs a console command at T.\n"
+                 "pixels a tick from FROM to TO seconds, --exec runs a console command at T,\n"
+                 "--probe prints what a trace from X,Y,Z (down, or by DX,DY,DZ) meets at time T.\n"
                  "--dump '*' prints every actor.\n"
                  "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
                  "(load_object logs object loading).\n"
@@ -476,6 +499,8 @@ int run_vm(std::span<char*> args) {
         // Puts the player's pawn at a place at a time (a testing shortcut).
         struct Warp { float x, y, z, t; bool done = false; };
         std::vector<Warp> warps;
+        struct Probe { float x, y, z, t, dx = 0, dy = 0, dz = -4000; bool done = false; };
+        std::vector<Probe> probes;  // --probe: what a trace from a point meets, at a time
         // Console commands run at a time ("--exec 60,summon x").
         std::vector<std::pair<float, std::string>> execs;
         // Mouse look: pixels per tick from t0 to t1.
@@ -519,6 +544,11 @@ int run_vm(std::span<char*> args) {
             } else if (opt == "--warp") {
                 Warp wp{};
                 if (std::sscanf(args[i + 1], "%f,%f,%f,%f", &wp.x, &wp.y, &wp.z, &wp.t) == 4) warps.push_back(wp);
+                else return usage();
+            } else if (opt == "--probe") {
+                Probe pb{};
+                const int n = std::sscanf(args[i + 1], "%f,%f,%f,%f,%f,%f,%f", &pb.x, &pb.y, &pb.z, &pb.t, &pb.dx, &pb.dy, &pb.dz);
+                if (n == 4 || n == 7) probes.push_back(pb);
                 else return usage();
             } else if (opt == "--look") {
                 Look lk{};
@@ -605,6 +635,11 @@ int run_vm(std::span<char*> args) {
                         vm::Value& l = rt.prop(pawn, "Location");
                         if (l.elems.size() >= 3) l.elems[0] = vm::Value::flt(wp.x), l.elems[1] = vm::Value::flt(wp.y), l.elems[2] = vm::Value::flt(wp.z);
                         std::printf("warp:      %s to (%.0f %.0f %.0f) at %.2f s\n", rt.describe(vm::Value::object(pawn)).c_str(), wp.x, wp.y, wp.z, t);
+                    }
+                for (auto& pb : probes)
+                    if (!pb.done && t >= pb.t) {
+                        pb.done = true;
+                        probe_trace(engine.world(), {pb.x, pb.y, pb.z}, {pb.dx, pb.dy, pb.dz});
                     }
                 for (auto& [when, command] : execs)
                     if (when >= 0 && t >= when) {

@@ -59,6 +59,13 @@ ObjectHandle PackageSet::resolve(const Package& pkg, ObjectRef ref) {
         return {&pkg, ref};
     }
     if (ref == 0 || static_cast<std::size_t>(-ref) > pkg.imports().size()) return {};
+    // Scripts follow the same imports over and over: each is looked up once.
+    const auto key = std::make_pair(&pkg, ref);
+    if (auto it = resolved_.find(key); it != resolved_.end()) return it->second;
+    return resolved_[key] = find_import(pkg, ref);
+}
+
+ObjectHandle PackageSet::find_import(const Package& pkg, ObjectRef ref) {
     // Package.Group.Name: the first part names the package that holds it.
     const std::string path = pkg.object_path(ref);
     const auto dot = path.find('.');

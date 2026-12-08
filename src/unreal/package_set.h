@@ -40,10 +40,13 @@ public:
     static std::string class_of(const Package& pkg, ObjectRef ref);
 
 private:
+    ObjectHandle find_import(const Package& pkg, ObjectRef ref);
     std::filesystem::path root_;
     std::map<std::string, std::filesystem::path> index_;  // lower-case stem -> path
     bool indexed_ = false;
     std::map<std::string, std::unique_ptr<Package>> cache_;
+    // Imports already followed (packages stay open, so these stay valid).
+    std::map<std::pair<const Package*, ObjectRef>, ObjectHandle> resolved_;
 };
 
 // The data folder a package belongs to: <data>/<folder>/<Package.ext>.
