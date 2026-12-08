@@ -24,6 +24,10 @@ enum class Scene {
     Chamber,   // deep green night, mist
 };
 
+// A game's own app icon: its backdrop's castle and moon on a rounded tile
+// (the Dock or taskbar icon while that game runs).
+Image game_icon(Scene scene, int size);
+
 // A wide painted backdrop (the launcher's hero art). Seeded, so it is the same each time.
 Image backdrop(Scene scene, int w, int h);
 

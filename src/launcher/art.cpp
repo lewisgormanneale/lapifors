@@ -500,4 +500,40 @@ Image backdrop(Scene scene, int w, int h) {
     return cv.img;
 }
 
+Image game_icon(Scene scene, int size) {
+    // The backdrop at its usual 16:9 shape, but only the square around the
+    // castle and the moon.
+    const Theme th = theme_for(scene);
+    const float aspect = 16.0f / 9.0f;
+    Painter painter(th, aspect);
+    const float x0 = painter.castle_x - 0.30f, y0 = 0.03f, span = 0.72f;
+    Canvas cv(size, size);
+    const float pix = 2.0f / static_cast<float>(size);
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            const V2 p{(static_cast<float>(x) + 0.5f) * pix - 1, (static_cast<float>(y) + 0.5f) * pix - 1};
+            const float tile = sd_round_box(p, {0.805f, 0.805f}, 0.36f);
+            const float shadow = sd_round_box(p - V2{0, 0.025f}, {0.805f, 0.805f}, 0.36f);
+            Px px;
+            px.over(hex(0x000000), 0.45f * clamp01(1 - std::max(shadow, 0.0f) / 0.05f) * (1 - coverage(tile, pix)));
+            const float cov = coverage(tile, pix);
+            if (cov > 0) {
+                // p in [-0.805, 0.805] maps onto the square of the scene.
+                const float u = (p.x + 0.805f) / 1.61f, v = (p.y + 0.805f) / 1.61f;
+                const float spix = span / (static_cast<float>(size) * 0.805f);
+                C3 c = painter.paint(x0 + u * span, y0 + v * span, spix);
+                // Undo the backdrop's darkening for text (the icon has none), a little.
+                c = c * 1.25f;
+                // Gold rim inside the edge.
+                const float rim = std::abs(tile + 0.035f) - 0.012f;
+                c = mix(c, hex(0xE8C77A), 0.9f * coverage(rim, pix));
+                c = c + hex(0xC9B6FF) * (0.2f * coverage(std::abs(tile + 0.006f) - 0.004f, pix));
+                px.over(c, cov);
+            }
+            cv.put(x, y, px.c, px.a);
+        }
+    }
+    return cv.img;
+}
+
 }  // namespace lapifors::art

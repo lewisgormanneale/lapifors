@@ -919,7 +919,7 @@ int run_run(std::span<char*> args_in) {
         window = SDL_CreateWindow("Lapifors", static_cast<int>(static_cast<float>(width) * scale),
                                   static_cast<int>(static_cast<float>(height) * scale),
                                   SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-        if (window) set_window_icon(window);
+        if (window) set_game_window_icon(window);
         if (window && start_fullscreen) SDL_SetWindowFullscreen(window, true);
         if (window) renderer = render::Renderer::create_for_window(window, error);
         else error = SDL_GetError();
