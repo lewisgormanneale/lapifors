@@ -85,7 +85,9 @@ Items marked *(fixed)* are done; the text says what the gap was.
    (salamanders animate on channel 13; creatures play at 0.77 to 1.06 speed;
    characters tween in over 0.2 s). (`SetAnimFrame`, `SetAnimTime`,
    `GetAnimFrame`, `GetAnimRate`, `SetAnimRate` fixed earlier.)
-8. **Collision changes apply a tick late.** UE2's `SetCollision`,
+8. *(fixed for SetCollision, SetCollisionSize and SetBase; SetLocation still
+   touches on the next tick, which costs a full touch pass per call)*
+   **Collision changes apply a tick late.** UE2's `SetCollision`,
    `SetCollisionSize` and `SetLocation` update Touching immediately (Touch
    and UnTouch run inside the call); `SetBase` should send `Attach`/`Detach`
    to the old and new base.

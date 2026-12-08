@@ -1123,7 +1123,23 @@ bool World::controlled_by_player(Object* pawn) {
 
 // Touch and UnTouch: moving actors against everything that collides with
 // actors, as overlapping collision cylinders (Unreal's Touching list).
+// A change to an actor's collision (SetCollision, SetCollisionSize) touches
+// and untouches at once, as in Unreal: the actor counts as moved and the
+// touch pass runs now. A change made by a Touch handler during a pass waits
+// for the next tick.
+void World::touch_now(Object* a) {
+    if (in_touching_ || !begun_play) return;
+    last_location_.erase(a);
+    update_touching();
+}
+
 void World::update_touching() {
+    if (in_touching_) return;
+    struct Guard {
+        bool& flag;
+        explicit Guard(bool& f) : flag(f) { flag = true; }
+        ~Guard() { flag = false; }
+    } guard(in_touching_);
     std::set<std::pair<Object*, Object*>> now;
     std::vector<Object*> colliders;
     // Movers touch by their shape, not a cylinder: left out for now.
@@ -1508,10 +1524,18 @@ void register_engine_natives(Runtime& rt) {
         owner = Value::object(a[0]->o);
         if (a[0]->o) rt.call(a[0]->o, "GainedChild", {Value::object(self)});
     });
+    // SetBase(NewBase): Unreal's AActor::SetBase tells the old base
+    // (Detach) and the new one (Attach), then the actor (BaseChange).
     A(SetBase) {
         USE;
         if (!rt.world) return;
-        W(rt).prop(self, "Base") = Value::object(a[0]->o);
+        Value& base = W(rt).prop(self, "Base");
+        Object* old = base.o;
+        Object* now = a[0]->o == self ? nullptr : a[0]->o;
+        if (old == now) return;
+        if (old && !W(rt).prop(old, "bDeleteMe").as_bool()) rt.call(old, "Detach", {Value::object(self)});
+        W(rt).prop(self, "Base") = Value::object(now);
+        if (now && !W(rt).prop(now, "bDeleteMe").as_bool()) rt.call(now, "Attach", {Value::object(self)});
         rt.call(self, "BaseChange", {});
     });
     A(SetPhysics) { USE; if (rt.world) W(rt).prop(self, "Physics") = Value::byte(static_cast<std::uint8_t>(a[0]->i)); });
@@ -1521,12 +1545,15 @@ void register_engine_natives(Runtime& rt) {
         if (!(f.omitted & 1)) W(rt).prop(self, "bCollideActors") = Value::boolean(a[0]->as_bool());
         if (!(f.omitted & 2)) W(rt).prop(self, "bBlockActors") = Value::boolean(a[1]->as_bool());
         if (!(f.omitted & 4)) W(rt).prop(self, "bBlockPlayers") = Value::boolean(a[2]->as_bool());
+        // Unreal touches and untouches inside the call, not a tick later.
+        W(rt).touch_now(self);
     });
     A(SetCollisionSize) {
         USE;
         if (!rt.world) return;
         W(rt).prop(self, "CollisionRadius") = Value::flt(a[0]->f);
         W(rt).prop(self, "CollisionHeight") = Value::flt(a[1]->f);
+        W(rt).touch_now(self);
         r = Value::boolean(true);
     });
     A(SetDrawScale) { USE; if (rt.world) W(rt).prop(self, "DrawScale") = Value::flt(a[0]->f); });
