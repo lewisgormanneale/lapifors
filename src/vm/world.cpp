@@ -917,14 +917,51 @@ void World::update_touching() {
     // Each moved actor is tested against the colliders near it: the
     // colliders sit in a grid of cells on X and Y (large ones, like volumes
     // spanning a room, are tested by everything).
+    // KW's collision shapes (Actor.CollideType): CT_Cylinder, an upright
+    // cylinder (CollisionWidth lifts it), or CT_Box, a box turned with the
+    // actor, CollisionRadius/Width/Height its half sizes on X/Y/Z.
     struct Cyl {
         unreal::Vec3 l;
-        float r, h;
+        float r, h;      // cylinder radius and half height; a box's XY reach and half height
+        bool box = false;
+        float bx = 0, by = 0;            // a box's half sizes on its own X and Y
+        unreal::Vec3 ax{}, ay{}, az{};   // a box's axes
     };
+    constexpr float kRotToRad = 2.0f * 3.14159265f / 65536.0f;
     std::vector<Cyl> cyl(colliders.size());
-    for (std::size_t i = 0; i < colliders.size(); ++i)
-        cyl[i] = {vec_of(prop(colliders[i], "Location")), prop(colliders[i], "CollisionRadius").as_float(),
-                  prop(colliders[i], "CollisionHeight").as_float()};
+    for (std::size_t i = 0; i < colliders.size(); ++i) {
+        Object* o = colliders[i];
+        Cyl& c = cyl[i];
+        c.l = vec_of(prop(o, "Location"));
+        c.r = prop(o, "CollisionRadius").as_float();
+        c.h = prop(o, "CollisionHeight").as_float();
+        const float width = prop(o, "CollisionWidth").as_float();
+        if (prop(o, "CollideType").as_int() == 1) {
+            c.box = true;
+            c.bx = c.r;
+            c.by = width;
+            c.r = std::sqrt(c.bx * c.bx + c.by * c.by);
+            const Value& rv = prop(o, "Rotation");
+            std::array<float, 3> rot{};
+            for (std::size_t k = 0; k < 3 && k < rv.elems.size(); ++k) rot[k] = static_cast<float>(rv.elems[k].as_int()) * kRotToRad;
+            const render::Mat4 t = render::unreal_transform({0, 0, 0}, rot, {1, 1, 1});
+            for (std::size_t k = 0; k < 3; ++k) {
+                c.ax[k] = t.m[0 + k];
+                c.ay[k] = t.m[4 + k];
+                c.az[k] = t.m[8 + k];
+            }
+        } else {
+            c.l[2] += width;
+        }
+    }
+    // Whether a box and another shape (taken as an upright cylinder, or a
+    // box's bounding cylinder) overlap: the other's centre, in the box's
+    // frame, within the box grown by its radius and half height.
+    const auto box_overlaps = [](const Cyl& b, const Cyl& o) {
+        const unreal::Vec3 d{o.l[0] - b.l[0], o.l[1] - b.l[1], o.l[2] - b.l[2]};
+        const auto dot = [](const unreal::Vec3& u, const unreal::Vec3& v) { return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; };
+        return std::fabs(dot(d, b.ax)) <= b.bx + o.r && std::fabs(dot(d, b.ay)) <= b.by + o.r && std::fabs(dot(d, b.az)) <= b.h + o.h;
+    };
     constexpr float kCell = 512.0f;
     constexpr int kMaxSpan = 4;  // cells across; wider colliders go in `large`
     const auto cell_of = [](float v) { return static_cast<std::int64_t>(std::floor(v / kCell)); };
@@ -946,9 +983,13 @@ void World::update_touching() {
         if (mi == oi) return;
         const Cyl& m = cyl[mi];
         const Cyl& o = cyl[oi];
-        const float r = m.r + o.r, h = m.h + o.h;
-        const float dx = m.l[0] - o.l[0], dy = m.l[1] - o.l[1];
-        if (dx * dx + dy * dy > r * r || std::fabs(m.l[2] - o.l[2]) > h) return;
+        if (m.box || o.box) {
+            if (!(m.box ? box_overlaps(m, o) : box_overlaps(o, m))) return;
+        } else {
+            const float r = m.r + o.r, h = m.h + o.h;
+            const float dx = m.l[0] - o.l[0], dy = m.l[1] - o.l[1];
+            if (dx * dx + dy * dy > r * r || std::fabs(m.l[2] - o.l[2]) > h) return;
+        }
         // One record per pair, whichever moved.
         Object* a = colliders[mi];
         Object* b = colliders[oi];
