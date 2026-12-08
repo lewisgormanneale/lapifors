@@ -126,6 +126,10 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
         if (level) prop(level, "Game") = Value::object(game);
         if (game) rt.call(game, "InitGame", {Value::string(options), Value::string("")});
     }
+    // Level.bStartup is set while the map's actors begin play: pawns placed in
+    // the map spawn their ControllerClass then (Pawn.PostBeginPlay), the
+    // companions' AI controllers among them.
+    if (level) prop(level, "bStartup") = Value::boolean(true);
     for (std::size_t i = 0; i < actors.size(); ++i) {
         Object* a = actors[i];
         if (prop(a, "bDeleteMe").as_bool()) continue;
@@ -136,6 +140,7 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
     }
     for (std::size_t i = 0; i < actors.size(); ++i)
         if (!prop(actors[i], "bDeleteMe").as_bool()) rt.call(actors[i], "SetInitialState", {});
+    if (level) prop(level, "bStartup") = Value::boolean(false);
     begun_play = true;
     if (level) prop(level, "bBegunPlay") = Value::boolean(true);
     return true;
