@@ -46,7 +46,7 @@ std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package&
             out.texture = h;
             if (iequals(cls, "MovieTexture")) out.movie = props->get_string("MovieFilename");
             if (props->get_bool("bMasked") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Masked;
-            if (props->get_bool("bAlphaTexture") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Translucent;
+            if (props->get_bool("bAlphaTexture") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Alpha;
             return out;
         }
         // Procedural textures (UE1's fractal textures): a wet texture warps
@@ -62,7 +62,7 @@ std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package&
             iequals(cls, "WetTexture") || iequals(cls, "IceTexture") || iequals(cls, "FractalTexture")) {
             out.texture = h;
             if (props->get_bool("bMasked") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Masked;
-            if (props->get_bool("bAlphaTexture") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Translucent;
+            if (props->get_bool("bAlphaTexture") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Alpha;
             return out;
         }
         ObjectRef next = 0;
@@ -88,8 +88,8 @@ std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package&
             if (iequals(cls, "FinalBlend") && out.blend == BlendMode::Opaque) {
                 switch (props->get_byte("FrameBufferBlending", kFbOverwrite)) {
                     case kFbModulate: case kFbDarken: out.blend = BlendMode::Modulated; break;
-                    case kFbAlphaBlend: case kFbAlphaModulate: case kFbTranslucent: case kFbBrighten:
-                        out.blend = BlendMode::Translucent; break;
+                    case kFbAlphaBlend: case kFbAlphaModulate: out.blend = BlendMode::Alpha; break;
+                    case kFbTranslucent: case kFbBrighten: out.blend = BlendMode::Translucent; break;
                     default:
                         if (props->get_bool("AlphaTest")) out.blend = BlendMode::Masked;
                         break;

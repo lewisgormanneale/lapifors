@@ -92,6 +92,7 @@ inline render::Blend render_blend(unreal::BlendMode b) {
         case unreal::BlendMode::Masked: return render::Blend::Masked;
         case unreal::BlendMode::Translucent: return render::Blend::Translucent;
         case unreal::BlendMode::Modulated: return render::Blend::Modulated;
+        case unreal::BlendMode::Alpha: return render::Blend::Alpha;
         default: return render::Blend::Opaque;
     }
 }
