@@ -101,6 +101,7 @@ struct World {
         NameId sequence = 0;
         float frame = 0, rate = 0;
         bool looping = false, playing = false;
+        float tween = 0;  // seconds of blending in left before frame 0 plays (PlayAnim/TweenAnim TweenTime)
     };
     std::map<Object*, Anim> anims;  // channel 0
     std::map<std::pair<Object*, int>, Anim> channel_anims;  // the other channels
@@ -142,7 +143,16 @@ struct World {
     std::map<Object*, std::shared_ptr<const unreal::LipSync>> lip_syncs;  // by sound; null: none
     // Starts `sequence` on an actor (play_rate 1 is the sequence's own speed);
     // false when the actor's mesh has no such sequence.
-    bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel = 0);
+    bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel = 0, float tween = 0);
+    // TweenAnim: blend into the sequence's first frame over `time`, then stop
+    // (AnimEnd then, as an animation's end).
+    void tween_anim(Object* actor, NameId sequence, float time, int channel = 0);
+    // Latent FinishAnim: the actor's state code waits for the channel's
+    // animation to end (a looping one finishes its current loop), following
+    // whatever the channel plays meanwhile.
+    void finish_anim(Object* actor, int channel);
+    // AnimIsInGroup: whether the sequence playing on a channel is in a group.
+    bool anim_in_group(Object* actor, int channel, NameId group);
     // Animation sets linked to an actor at run time (LinkSkelAnim), searched
     // after its mesh's own; and a sequence's frames and fps from either.
     std::map<Object*, std::vector<Object*>> linked_anims;
@@ -223,6 +233,8 @@ struct World {
     Object* physics_volume_at(const unreal::Vec3& point);
     Object* zone_at(const unreal::Vec3& point);
     void update_zone(Object* actor, bool quiet = false);
+    // Actor.PlayerCanSeeMe: whether some player's view can see the actor.
+    bool player_can_see(Object* actor);
 
 private:
     bool ticked_ = false;
@@ -232,6 +244,9 @@ private:
     std::map<Object*, std::map<std::string, std::pair<float, float>>> sequences_;
     const std::map<std::string, std::pair<float, float>>& sequences(Object* mesh);
     std::map<Object*, std::map<std::string, std::pair<float, float>>> anim_sets_;
+    // Each sequence's groups (lower case), by mesh or animation set, then sequence.
+    std::map<Object*, std::map<std::string, std::vector<std::string>>> sequence_groups_;
+    std::map<Object*, int> finish_anim_waits_;  // actors in FinishAnim, by channel
     const unreal::Package* level_pkg_ = nullptr;
     mutable bool polygon_traces_ = false;      // trace_level ignores solid space it starts in (see walk_or_fall)
     std::vector<Object*> collision_owners_;     // static meshes and volumes by triangle owner - 1

@@ -224,6 +224,7 @@ bool World::destroy(Object* a) {
     std::erase_if(bone_turns, [a](const auto& e) { return e.first.first == a; });
     speech.erase(a);
     bone_poses_.erase(a);
+    finish_anim_waits_.erase(a);
     zone_watch_stale_ = true;
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
@@ -248,8 +249,10 @@ const std::map<std::string, std::pair<float, float>>& World::sequences(Object* m
     if (!anim) return it->second;
     auto a = unreal::read_mesh_animation(*anim.pkg, anim.ref, error);
     if (!a) return it->second;
-    for (const auto& seq : a->sequences)
+    for (const auto& seq : a->sequences) {
         it->second[to_lower(seq.name)] = {static_cast<float>(seq.num_frames), seq.rate};
+        for (const auto& g : seq.groups) sequence_groups_[mesh][to_lower(seq.name)].push_back(to_lower(g));
+    }
     return it->second;
 }
 
@@ -260,9 +263,32 @@ const std::map<std::string, std::pair<float, float>>& World::anim_set_sequences(
     std::string error;
     auto a = unreal::read_mesh_animation(*set->source.pkg, set->source.ref, error);
     if (!a) return it->second;
-    for (const auto& seq : a->sequences)
+    for (const auto& seq : a->sequences) {
         it->second[to_lower(seq.name)] = {static_cast<float>(seq.num_frames), seq.rate};
+        for (const auto& g : seq.groups) sequence_groups_[set][to_lower(seq.name)].push_back(to_lower(g));
+    }
     return it->second;
+}
+
+bool World::anim_in_group(Object* actor, int channel, NameId group) {
+    const Anim* a = anim(actor, channel);
+    if (!a || !a->sequence || !group) return false;
+    const std::string seq = to_lower(name_text(a->sequence)), want = to_lower(name_text(group));
+    const auto in = [&](Object* owner) {
+        auto g = sequence_groups_.find(owner);
+        if (g == sequence_groups_.end()) return false;
+        auto s = g->second.find(seq);
+        return s != g->second.end() && std::find(s->second.begin(), s->second.end(), want) != s->second.end();
+    };
+    Object* mesh = prop(actor, "Mesh").o;
+    sequences(mesh);
+    if (in(mesh)) return true;
+    if (auto l = linked_anims.find(actor); l != linked_anims.end())
+        for (Object* set : l->second) {
+            anim_set_sequences(set);
+            if (in(set)) return true;
+        }
+    return false;
 }
 
 // A sequence's frames and frames per second, from the actor's mesh or the
@@ -288,7 +314,7 @@ World::Anim* World::anim(Object* actor, int channel) {
     return it == channel_anims.end() ? nullptr : &it->second;
 }
 
-bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel) {
+bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel, float tween) {
     ask_anim_notifys(actor);
     const std::pair<float, float>* found = find_sequence(actor, sequence);
     if (rt.log && rt.trace.count(intern("play_anim")))
@@ -304,6 +330,7 @@ bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop
         a.rate = 1e6f;
         a.looping = false;
         a.playing = !loop;
+        a.tween = 0;
         return true;
     }
     const auto [frames, fps] = *found;
@@ -311,6 +338,9 @@ bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop
         // LoopAnim on the running loop only changes its speed.
     } else {
         a.frame = 0;
+        // A tween blends from the current pose into the first frame before
+        // the sequence plays (Unreal starts the channel's frame below 0).
+        a.tween = std::max(0.0f, tween);
     }
     a.sequence = sequence;
     if (play_rate == 0 && !loop) {
@@ -320,6 +350,7 @@ bool World::play_anim(Object* actor, NameId sequence, float play_rate, bool loop
         a.rate = 0;
         a.looping = false;
         a.playing = false;
+        a.tween = 0;
         return true;
     }
     a.rate = frames > 0 ? (play_rate > 0 ? play_rate : 1.0f) * fps / frames : 0;
@@ -334,6 +365,26 @@ float World::sequence_frames(Object* mesh, NameId sequence) {
     return it == seqs.end() ? 0.0f : it->second.first;
 }
 
+void World::tween_anim(Object* actor, NameId sequence, float time, int channel) {
+    Anim& a = channel == 0 ? anims[actor] : channel_anims[{actor, channel}];
+    a.sequence = sequence;
+    a.frame = 0;
+    a.rate = 0;
+    a.looping = false;
+    a.tween = std::max(0.0f, time);
+    a.playing = a.tween > 0;
+}
+
+void World::finish_anim(Object* actor, int channel) {
+    Anim* a = anim(actor, channel);
+    if (!a || !a->playing) return;
+    a->looping = false;  // a loop ends at the end of this pass
+    const float left = anim_time_left(actor, channel);
+    if (left <= 0) return;
+    actor->sleep_until = rt.time + left;
+    finish_anim_waits_[actor] = channel;
+}
+
 float World::anim_time_left(Object* actor, int channel) const {
     const Anim* a = nullptr;
     if (channel == 0) {
@@ -341,8 +392,9 @@ float World::anim_time_left(Object* actor, int channel) const {
     } else if (auto it = channel_anims.find({actor, channel}); it != channel_anims.end()) {
         a = &it->second;
     }
-    if (!a || !a->playing || a->looping || a->rate <= 0) return 0;
-    return (1 - a->frame) / a->rate;
+    if (!a || !a->playing || a->looping) return 0;
+    if (a->rate <= 0) return a->tween;
+    return a->tween + (1 - a->frame) / a->rate;
 }
 
 void World::ask_anim_notifys(Object* actor) {
@@ -427,8 +479,24 @@ void World::tick_anims(float dt) {
     };
     const auto advance = [&](Object* actor, int channel, Anim& a) {
         if (!a.playing) return;
+        float step = dt;
+        if (a.tween > 0) {
+            // Blending in: the sequence starts once the tween is over (a
+            // TweenAnim, with no rate, ends there).
+            if (a.tween > step) {
+                a.tween -= step;
+                return;
+            }
+            step -= a.tween;
+            a.tween = 0;
+            if (a.rate <= 0) {
+                a.playing = false;
+                ended.emplace_back(actor, channel);
+                return;
+            }
+        }
         const float from = a.frame;
-        a.frame += a.rate * dt;
+        a.frame += a.rate * step;
         if (a.frame < 1) {
             passed(actor, a.sequence, from == 0 ? -1.0f : from, a.frame);
             return;
@@ -460,6 +528,20 @@ void World::tick_anims(float dt) {
         } else {
             b.alpha += step;
         }
+    }
+    // FinishAnim waits follow the channel: a new animation started on it
+    // meanwhile is waited for too; the wait ends when the channel stops (or
+    // the state code was sent elsewhere, which clears its sleep).
+    for (auto it = finish_anim_waits_.begin(); it != finish_anim_waits_.end();) {
+        Object* actor = it->first;
+        if (actor->sleep_until <= rt.time || prop(actor, "bDeleteMe").as_bool()) {
+            it = finish_anim_waits_.erase(it);
+            continue;
+        }
+        const float left = anim_time_left(actor, it->second);
+        actor->sleep_until = left > 0 ? rt.time + left : 0;
+        if (left > 0) ++it;
+        else it = finish_anim_waits_.erase(it);
     }
     // After the loops: handlers can start animations or add notifies.
     for (const auto& [actor, e] : fired) fire_anim_notify(actor, e);
@@ -1440,17 +1522,31 @@ void register_engine_natives(Runtime& rt) {
         }
     });
     // Animation: one channel per actor, timed from the mesh's sequences.
+    // PlayAnim/LoopAnim(Sequence, Rate, TweenTime, Channel). KW's Actor
+    // fills what is left out from the actor's own defaults: fDefaultAnimRate,
+    // fDefaultTweenTime and DefaultAnimChannel (salamanders animate on
+    // channel 13, characters tween in over 0.2 s).
+    static constexpr auto default_rate = [](Runtime& rt, Object* self) {
+        const float d = rt.prop(self, "fDefaultAnimRate").as_float();
+        return d > 0 ? d : 1.0f;
+    };
+    static constexpr auto default_tween = [](Runtime& rt, Object* self) {
+        return std::max(0.0f, rt.prop(self, "fDefaultTweenTime").as_float());
+    };
+    static constexpr auto default_channel = [](Runtime& rt, Object* self) { return rt.prop(self, "DefaultAnimChannel").as_int(); };
     A(PlayAnim) {
         USE;
-        const float rate = (f.omitted & 2) ? 1.0f : a[1]->as_float();
-        const int channel = (f.omitted & 8) ? 0 : a[3]->as_int();
-        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, false, channel));
+        const float rate = (f.omitted & 2) ? default_rate(rt, self) : a[1]->as_float();
+        const float tween = (f.omitted & 4) ? default_tween(rt, self) : a[2]->as_float();
+        const int channel = (f.omitted & 8) ? default_channel(rt, self) : a[3]->as_int();
+        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, false, channel, tween));
     });
     A(LoopAnim) {
         USE;
-        const float rate = (f.omitted & 2) ? 1.0f : a[1]->as_float();
-        const int channel = (f.omitted & 8) ? 0 : a[3]->as_int();
-        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, true, channel));
+        const float rate = (f.omitted & 2) ? default_rate(rt, self) : a[1]->as_float();
+        const float tween = (f.omitted & 4) ? default_tween(rt, self) : a[2]->as_float();
+        const int channel = (f.omitted & 8) ? default_channel(rt, self) : a[3]->as_int();
+        r = Value::boolean(rt.world && W(rt).play_anim(self, a[0]->i, rate, true, channel, tween));
     });
     A(GetAnimSequence) {
         USE;
@@ -1470,15 +1566,19 @@ void register_engine_natives(Runtime& rt) {
         if (!an) return;
         r = Value::flt(W(rt).sequence_frames(W(rt).prop(self, "Mesh").o, an->sequence));
     });
-    A(TweenAnim) { USE; r = Value::boolean(true); });
-    // Latent: the state code waits until the animation ends.
+    // TweenAnim(Sequence, Time, Channel).
+    A(TweenAnim) {
+        USE;
+        const int channel = (f.omitted & 4) || a.size() < 3 ? default_channel(rt, self) : a[2]->as_int();
+        if (rt.world) W(rt).tween_anim(self, static_cast<NameId>(a[0]->i), a[1]->as_float(), channel);
+        r = Value::boolean(true);
+    });
+    // Latent: the state code waits until the animation ends; the channel
+    // left out is the actor's DefaultAnimChannel, where PlayFX played
+    // (a salamander's Spawning state waits on channel 13 this way).
     A(FinishAnim) {
         USE;
-        if (rt.world) {
-            const int channel = (f.omitted & 1) || a.empty() ? 0 : a[0]->as_int();
-            const float left = W(rt).anim_time_left(self, channel);
-            if (left > 0) self->sleep_until = rt.time + left;
-        }
+        if (rt.world) W(rt).finish_anim(self, (f.omitted & 1) || a.empty() ? default_channel(rt, self) : a[0]->as_int());
     });
     A(FinishInterpolation) { USE; if (rt.world) W(rt).wait_for_interpolation(self); });
     // KW's PersistentStore keeps saved values as parallel Keys and Values
@@ -1577,7 +1677,7 @@ void register_engine_natives(Runtime& rt) {
         *a[2] = Value::flt(an->frame);
         *a[3] = Value::flt(an->playing ? an->rate : 0);
     });
-    A(AnimIsInGroup) { USE; r = Value::boolean(false); });
+    A(AnimIsInGroup) { USE; r = Value::boolean(rt.world && W(rt).anim_in_group(self, a[0]->as_int(), static_cast<NameId>(a[1]->i))); });
     A(EnableChannelNotify) { USE; });
     // GetAnimTime(optional Channel): how far the channel's sequence has
     // played, as a fraction (KW's climbing waits for GetAnimTime() > 0.85).
@@ -1596,6 +1696,7 @@ void register_engine_natives(Runtime& rt) {
         World::Anim* an = W(rt).anim(self, (f.omitted & 2) || a.size() < 2 ? 0 : a[1]->as_int());
         if (!an) return;
         an->frame = std::clamp(a[0]->as_float(), 0.0f, 1.0f);
+        an->tween = 0;
         an->playing = false;
     });
     // Frames of the playing sequence: `frames` for the channel's anim.
@@ -1612,11 +1713,15 @@ void register_engine_natives(Runtime& rt) {
         float v = a[0]->as_float();
         if (!(f.omitted & 4) && a[2]->as_int() == 1) v /= anim_frames(self, *an);
         an->frame = std::clamp(v, 0.0f, 1.0f);
+        an->tween = 0;  // a frame set directly ends any tween (Unreal tweens below frame 0)
     });
     // SetAnimTime(Time, Channel): the same, as a fraction.
     reg("Actor", "SetAnimTime", [&rt](Frame& f, Object* self, Args& a, Value&) {
         if (!rt.world) return;
-        if (World::Anim* an = W(rt).anim(self, (f.omitted & 2) ? 0 : a[1]->as_int())) an->frame = std::clamp(a[0]->as_float(), 0.0f, 1.0f);
+        if (World::Anim* an = W(rt).anim(self, (f.omitted & 2) ? 0 : a[1]->as_int())) {
+            an->frame = std::clamp(a[0]->as_float(), 0.0f, 1.0f);
+            an->tween = 0;
+        }
     });
     // GetAnimFrame(Channel): the frame the sequence is at (0..its frame count).
     reg("Actor", "GetAnimFrame", [&rt, anim_frames](Frame& f, Object* self, Args& a, Value& r) {
@@ -1761,7 +1866,6 @@ void register_engine_natives(Runtime& rt) {
         const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
         r = Value::boolean(!W(rt).trace(s3, e3));
     });
-    A(PlayerCanSeeMe) { USE; r = Value::boolean(true); });
     A(MakeNoise) { USE; });
     A(OnlyAffectPawns) { USE; });
     A(ConsoleCommand) { USE; r = Value::string(rt.console_command ? rt.console_command(a[0]->s) : ""); });
