@@ -89,6 +89,17 @@ inline std::vector<scene::AnimLayer> actor_anim_layers(vm::World& world, vm::Obj
     return layers;
 }
 
+// The bone turns scripts have given an actor (SetBoneRotation), for posing.
+inline std::vector<scene::BoneTurn> actor_bone_turns(vm::World& world, vm::Object* a) {
+    std::vector<scene::BoneTurn> turns;
+    constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
+    for (auto it = world.bone_turns.lower_bound({a, 0}); it != world.bone_turns.end() && it->first.first == a; ++it)
+        turns.push_back({vm::name_text(it->first.second), static_cast<float>(it->second.pitch) * kRotToRad,
+                         static_cast<float>(it->second.yaw) * kRotToRad, static_cast<float>(it->second.roll) * kRotToRad,
+                         it->second.alpha});
+    return turns;
+}
+
 // Mesh space to world space: the actor's location, rotation and draw scale,
 // after the mesh's own transform.
 inline render::Mat4 actor_mesh_transform(vm::Runtime& rt, vm::Object* a, const scene::ActorMesh& mesh) {
@@ -106,15 +117,19 @@ inline render::Mat4 actor_mesh_transform(vm::Runtime& rt, vm::Object* a, const s
     std::array<float, 3> scale = vec("DrawScale3D");
     if (scale == std::array<float, 3>{0, 0, 0}) scale = {1, 1, 1};
     for (auto& c : scale) c *= draw_scale;
-    // The mesh is drawn at Location + PrePivot (world space). Character
-    // meshes have their feet at the mesh origin while a pawn's Location is
-    // the middle of its collision cylinder, so the game gives the player's
-    // characters PrePivot.Z = -42 for a CollisionHeight of 38; pawns that set
-    // no PrePivot are drawn with their feet at the bottom of the cylinder.
+    // The mesh is drawn at Location + PrePivot (world space). KW's
+    // Actor.bAlignBottom (with bCollideWorld) and bAlignBottomAlways also
+    // line up the bottom of the mesh's visual bounds with the bottom of the
+    // collision cylinder; without them the mesh origin is the cylinder's
+    // middle. Character meshes have their feet at the mesh origin, so the
+    // player's characters (bAlignBottom off) set PrePivot.Z = -42 instead.
     std::array<float, 3> location = vec("Location");
     std::array<float, 3> pivot = vec("PrePivot");
-    static vm::Class* pawn = rt.find_class("Engine", "Pawn");
-    if (pivot == std::array<float, 3>{0, 0, 0} && pawn && a->is_a(pawn)) pivot[2] = -rt.prop(a, "CollisionHeight").as_float();
+    if (rt.prop(a, "bAlignBottomAlways").as_bool() ||
+        (rt.prop(a, "bAlignBottom").as_bool() && rt.prop(a, "bCollideWorld").as_bool())) {
+        const float bottom = rt.prop(a, "CollisionHeight").as_float() + vm::cylinder_drop(rt, a);
+        pivot[2] -= bottom + mesh.bottom * scale[2];
+    }
     for (std::size_t i = 0; i < 3; ++i) location[i] += pivot[i];
     return render::multiply(render::unreal_transform(location, rotation, scale), mesh.local);
 }

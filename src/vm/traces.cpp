@@ -86,7 +86,9 @@ std::vector<World::ActorHit> World::trace_actors(const Vec3& start, const Vec3& 
         if (r <= 0 || h <= 0) continue;
         float t = 0;
         Vec3 n{};
-        if (!enter_cylinder(start, end, vec_of(prop(a, "Location")), r, h, t, n) || t >= stop) continue;
+        Vec3 centre = vec_of(prop(a, "Location"));
+        centre[2] -= cylinder_drop(rt, a);
+        if (!enter_cylinder(start, end, centre, r, h, t, n) || t >= stop) continue;
         ActorHit hit;
         hit.actor = a;
         hit.time = t;
@@ -126,7 +128,10 @@ void World::move_projectile(Object* a, float dt) {
             if (r <= 0 || h <= 0) continue;
             float t = 0;
             Vec3 n{};
-            if (enter_cylinder(start, end, vec_of(prop(o, "Location")), r, h, t, n) && t <= stop) met.push_back({t, o});
+            // Both cylinders may sit below their actors' locations.
+            Vec3 centre = vec_of(prop(o, "Location"));
+            centre[2] += cylinder_drop(rt, a) - cylinder_drop(rt, o);
+            if (enter_cylinder(start, end, centre, r, h, t, n) && t <= stop) met.push_back({t, o});
         }
         std::sort(met.begin(), met.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
         for (const auto& [t, o] : met) {

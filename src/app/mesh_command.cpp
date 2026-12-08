@@ -322,6 +322,10 @@ int run_mesh(std::span<char*> args) {
                     mesh->triangles.size(), mesh->bones.size());
         if (mesh->animation) std::printf(", animation %s", pkg->object_path(mesh->animation).c_str());
         std::printf(")\n");
+        std::printf("    bounds (%.1f %.1f %.1f)..(%.1f %.1f %.1f), origin (%.1f %.1f %.1f), rotation origin (%d %d %d), scale (%.2f %.2f %.2f)\n",
+                    mesh->bounds[0], mesh->bounds[1], mesh->bounds[2], mesh->bounds[3], mesh->bounds[4], mesh->bounds[5],
+                    mesh->origin[0], mesh->origin[1], mesh->origin[2], mesh->rotation_origin[0], mesh->rotation_origin[1],
+                    mesh->rotation_origin[2], mesh->scale[0], mesh->scale[1], mesh->scale[2]);
         for (const auto& p : validate(*mesh)) std::printf("    problem: %s\n", p.c_str());
         for (std::size_t s = 0; s < mesh->textures.size(); ++s) {
             if (mesh->textures[s]) std::printf("    skin %zu: %s\n", s, pkg->object_path(mesh->textures[s]).c_str());

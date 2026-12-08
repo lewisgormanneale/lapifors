@@ -381,7 +381,14 @@ void register_core_natives(Runtime& rt) {
     });
     N(Warn) { UNUSED; if (rt.log) rt.log("ScriptWarning: " + a[0]->s); });
     // States
-    N(GotoState) { UNUSED; rt.goto_state(self, a.empty() ? 0 : a[0]->i, a.size() > 1 && !(f.omitted & 2) ? a[1]->i : 0); });
+    // GotoState(, 'Label') (the state left out, not None) stays in the
+    // current state and jumps to the label, as Mover.MakeGroupReturn does.
+    N(GotoState) {
+        UNUSED;
+        NameId state = a.empty() ? 0 : a[0]->i;
+        if ((a.empty() || (f.omitted & 1)) && self && self->state) state = self->state->name;
+        rt.goto_state(self, state, a.size() > 1 && !(f.omitted & 2) ? a[1]->i : 0);
+    });
     N(IsInState) {
         UNUSED;
         bool yes = false;
