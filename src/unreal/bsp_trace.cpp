@@ -12,6 +12,14 @@ namespace {
 // front child is an empty leaf, a missing back child a solid one.
 constexpr float kEpsilon = 0.01f;
 
+// Unreal's BSP checks keep an Outside flag going down the tree: the front of
+// a CSG plane is outside (open space), its back inside (solid). A plane that
+// is no CSG splitter (zone portals and other non-solid surfaces, NF_NotCsg;
+// nodes with no polygon) leaves the flag as it was.
+constexpr std::uint8_t kNodeNotCsg = 0x01, kNodeIsNew = 0x20;
+
+bool node_is_csg(const BspNode& n) { return n.num_vertices > 0 && !(n.flags & (kNodeNotCsg | kNodeIsNew)); }
+
 float side(const Plane& p, const Vec3& v) { return p[0] * v[0] + p[1] * v[1] + p[2] * v[2] - p[3]; }
 
 Vec3 lerp(const Vec3& a, const Vec3& b, float t) {
@@ -80,10 +88,10 @@ struct Tracer {
     // `entry` is the normal of the last plane the segment crossed from its
     // front to its back: the surface a solid leaf further down was entered by
     // (entry_node is that plane's node).
-    bool trace(std::int32_t node, bool front_leaf, float t0, float t1, const Vec3& a, const Vec3& b, const Vec3& entry,
+    bool trace(std::int32_t node, bool outside, float t0, float t1, const Vec3& a, const Vec3& b, const Vec3& entry,
                std::int32_t entry_node) {
         if (node < 0) {
-            if (front_leaf) return false;
+            if (outside) return false;
             // A solid leaf: the hit is where this piece begins (with no
             // normal when the segment started inside solid). Entering it
             // through a plane where the level has no polygon (an opening the
@@ -96,25 +104,28 @@ struct Tracer {
         }
         if (++depth > 100000 || static_cast<std::size_t>(node) >= model.nodes.size()) return false;
         const BspNode& n = model.nodes[static_cast<std::size_t>(node)];
+        const bool csg = node_is_csg(n);
         const float da = side(n.plane, a), db = side(n.plane, b);
-        if (da >= -kEpsilon && db >= -kEpsilon) return trace(n.front, true, t0, t1, a, b, entry, entry_node);
-        if (da < kEpsilon && db < kEpsilon) return trace(n.back, false, t0, t1, a, b, entry, entry_node);
+        if (da >= -kEpsilon && db >= -kEpsilon) return trace(n.front, csg || outside, t0, t1, a, b, entry, entry_node);
+        if (da < kEpsilon && db < kEpsilon) return trace(n.back, !csg && outside, t0, t1, a, b, entry, entry_node);
         // The segment crosses the plane: the near side first, then the far.
         const bool near_front = da >= 0;
         const float f = da / (da - db);
         const float tm = t0 + (t1 - t0) * f;
         const Vec3 mid = lerp(a, b, f);
-        if (trace(near_front ? n.front : n.back, near_front, t0, tm, a, mid, entry, entry_node)) return true;
+        const bool near_outside = csg ? near_front : outside, far_outside = csg ? !near_front : outside;
+        if (trace(near_front ? n.front : n.back, near_outside, t0, tm, a, mid, entry, entry_node)) return true;
         const std::int32_t far = near_front ? n.back : n.front;
         const Vec3 normal{n.plane[0], n.plane[1], n.plane[2]};
-        if (far < 0 && near_front) {
+        const bool entering = csg && near_front;  // from open space into the plane's solid back
+        if (far < 0 && !far_outside && entering) {
             // Into solid space through this plane: here is the surface,
             // unless the level has no polygon there (see above).
             if (!on_polygon(model, node, mid, 1.0f)) return false;
             hit = BspHit{tm, mid, normal, node};
             return true;
         }
-        return trace(far, !near_front, tm, t1, mid, b, near_front ? normal : entry, near_front ? node : entry_node);
+        return trace(far, far_outside, tm, t1, mid, b, entering ? normal : entry, entering ? node : entry_node);
     }
 };
 
@@ -166,7 +177,7 @@ std::optional<BspHit> bsp_line_trace(const Model& model, const Vec3& start, cons
     if (model.nodes.empty()) return std::nullopt;
     Tracer t{model, start, end, std::nullopt};
     t.through_solid = through_solid;
-    t.trace(0, true, 0, 1, start, end, Vec3{0, 0, 0}, -1);
+    t.trace(0, model.root_outside != 0, 0, 1, start, end, Vec3{0, 0, 0}, -1);
     // Started inside solid and crossed no surface the tree knows: look for
     // the level's polygons along the way instead.
     if (through_solid && !t.hit && bsp_point_solid(model, start)) return polygon_scan(model, start, end);
@@ -181,10 +192,6 @@ namespace {
 // non-solid surface, flagged NF_NotCsg, or a node with no polygon) leaves the
 // answer as it was. The walk starts from the model's RootOutside. `last` is
 // the node whose missing child ended the walk.
-constexpr std::uint8_t kNodeNotCsg = 0x01, kNodeIsNew = 0x20;
-
-bool node_is_csg(const BspNode& n) { return n.num_vertices > 0 && !(n.flags & (kNodeNotCsg | kNodeIsNew)); }
-
 bool tree_solid(const Model& model, const Vec3& point, std::int32_t& last) {
     std::int32_t node = 0;
     last = -1;
