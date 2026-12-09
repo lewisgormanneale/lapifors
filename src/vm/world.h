@@ -341,12 +341,17 @@ private:
     struct VolumePlace {
         unreal::Vec3 loc{}, post{1, 1, 1}, main{1, 1, 1}, pivot{};
         bool turned = false;
+        bool fixed = false;  // bStatic: placed once
         render::Mat4 rot;
         unreal::Vec3 lo{}, hi{};
     };
     std::map<Object*, std::shared_ptr<VolumePlace>> volume_places_;
     const VolumePlace& volume_place(Object* volume);
+    static unreal::Vec3 place_local(const VolumePlace& place, const unreal::Vec3& point, bool direction = false);
+    bool shape_contains(const VolumeShape& shape, const VolumePlace& place, const unreal::Vec3& point);
     std::map<const Object*, std::shared_ptr<VolumeShape>> volume_shapes_;  // by brush model
+    std::unordered_map<const Object*, const VolumeShape*> volume_shape_by_brush_;
+    const VolumeShape* load_volume_shape(Object* brush);
     std::vector<Object*> physics_volumes_;
     // Per physics volume (same order): its world box, and whether it can move.
     struct PhysicsVolumeBox { const VolumePlace* place; bool fixed; };

@@ -54,6 +54,14 @@ const World::VolumeShape* World::volume_shape(Object* v) {
     if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");
     if (!v || !volume_class_ || !v->is_a(volume_class_)) return nullptr;
     Object* brush = prop(v, "Brush").o;
+    // Asked many times a tick (touch checks): remember the answer per brush.
+    if (auto known = volume_shape_by_brush_.find(brush); known != volume_shape_by_brush_.end()) return known->second;
+    const VolumeShape* shape = load_volume_shape(brush);
+    volume_shape_by_brush_.emplace(brush, shape);
+    return shape;
+}
+
+const World::VolumeShape* World::load_volume_shape(Object* brush) {
     if (!brush || !brush->source) return nullptr;
     auto it = volume_shapes_.find(brush);
     if (it == volume_shapes_.end()) {
@@ -82,10 +90,12 @@ const World::VolumeShape* World::volume_shape(Object* v) {
 // brush in the world.
 const World::VolumePlace& World::volume_place(Object* v) {
     auto& slot = volume_places_[v];
+    if (slot && slot->fixed) return *slot;
     const Vec3 loc = vec_of(prop(v, "Location"));
-    if (slot && (prop(v, "bStatic").as_bool() || slot->loc == loc)) return *slot;
+    if (slot && slot->loc == loc) return *slot;
     if (!slot) slot = std::make_shared<VolumePlace>();
     VolumePlace& pl = *slot;
+    pl.fixed = prop(v, "bStatic").as_bool();
     constexpr float kRotToRad = 2.0f * 3.14159265f / 65536.0f;
     const Value& r = prop(v, "Rotation");
     std::array<float, 3> rot{};
@@ -114,8 +124,9 @@ const World::VolumePlace& World::volume_place(Object* v) {
 }
 
 // A world point (or direction) in a volume's brush space.
-Vec3 World::volume_local(Object* v, const Vec3& p, bool direction) {
-    const VolumePlace& pl = volume_place(v);
+Vec3 World::volume_local(Object* v, const Vec3& p, bool direction) { return place_local(volume_place(v), p, direction); }
+
+Vec3 World::place_local(const VolumePlace& pl, const Vec3& p, bool direction) {
     const Vec3 loc = direction ? Vec3{} : pl.loc;
     const Vec3 d{(p[0] - loc[0]) / pl.post[0], (p[1] - loc[1]) / pl.post[1], (p[2] - loc[2]) / pl.post[2]};
     Vec3 local = d;
@@ -129,10 +140,14 @@ Vec3 World::volume_local(Object* v, const Vec3& p, bool direction) {
 bool World::volume_contains(Object* v, const Vec3& p) {
     const VolumeShape* shape = volume_shape(v);
     if (!shape) return false;
-    const VolumePlace& pl = volume_place(v);
+    return shape_contains(*shape, volume_place(v), p);
+}
+
+bool World::shape_contains(const VolumeShape& s, const VolumePlace& pl, const Vec3& p) {
+    const VolumeShape* shape = &s;
     for (std::size_t k = 0; k < 3; ++k)
         if (p[k] < pl.lo[k] - 1 || p[k] > pl.hi[k] + 1) return false;
-    const Vec3 local = volume_local(v, p);
+    const Vec3 local = place_local(pl, p);
     for (std::size_t k = 0; k < 3; ++k)
         if (local[k] < shape->lo[k] - 0.5f || local[k] > shape->hi[k] + 0.5f) return false;
     return unreal::bsp_point_solid(*shape->model, local);
@@ -173,7 +188,8 @@ bool World::volume_overlaps(Object* v, Object* a) {
     Vec3 l = vec_of(prop(a, "Location"));
     l[2] -= cylinder_drop(rt, a);
     const float r = prop(a, "CollisionRadius").as_float(), h = prop(a, "CollisionHeight").as_float();
-    if (!volume_shape(v)) return false;
+    const VolumeShape* shape = volume_shape(v);
+    if (!shape) return false;
     const VolumePlace& pl = volume_place(v);
     const Vec3 ext{r, r, h};
     for (std::size_t k = 0; k < 3; ++k)
@@ -181,7 +197,7 @@ bool World::volume_overlaps(Object* v, Object* a) {
     const Vec3 points[7] = {l, {l[0], l[1], l[2] + h}, {l[0], l[1], l[2] - h}, {l[0] + r, l[1], l[2]},
                             {l[0] - r, l[1], l[2]}, {l[0], l[1] + r, l[2]}, {l[0], l[1] - r, l[2]}};
     for (const Vec3& p : points)
-        if (volume_contains(v, p)) return true;
+        if (shape_contains(*shape, pl, p)) return true;
     return false;
 }
 
