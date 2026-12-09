@@ -58,6 +58,55 @@ inline bool actor_drawn(vm::Runtime& rt, vm::Object* a) {
     return !rt.prop(a, "bDeleteMe").as_bool() && !rt.prop(a, "bHidden").as_bool() && !rt.prop(a, "bSpecialHidden").as_bool();
 }
 
+// KW's Lumos surfaces (Actor.LumosType: Lumos_Appear 1, Lumos_Disappear 2).
+// While the hero's Lumos is lit (Pawn.bLumosOn, until bLumosOff asks for
+// the surfaces back) the engine works out each surface's alpha from how far
+// it is from the hero, within Pawn.fLumosRadius: Lumos_Disappear walls fade
+// away near the light and Lumos_Appear ones show only there.
+struct LumosLight {
+    bool on = false;
+    std::array<float, 3> centre{};
+    float radius = 0;
+};
+
+inline LumosLight lumos_light(vm::Runtime& rt, vm::World& world) {
+    LumosLight l;
+    vm::Object* hero = world.level ? rt.prop(world.level, "PlayerHeroActor").o : nullptr;
+    if (!hero || !rt.prop(hero, "bLumosOn").as_bool() || rt.prop(hero, "bLumosOff").as_bool()) return l;
+    const vm::Value& loc = rt.prop(hero, "Location");
+    for (std::size_t i = 0; i < 3 && i < loc.elems.size(); ++i) l.centre[i] = loc.elems[i].as_float();
+    l.radius = rt.prop(hero, "fLumosRadius").as_float();
+    l.on = l.radius > 0;
+    return l;
+}
+
+// How much of a Lumos surface shows at a point: 1 as placed, 0 gone. Fully
+// lit within half the radius, fading out to the radius's edge.
+inline float lumos_visibility(int type, const LumosLight& l, const std::array<float, 3>& p) {
+    float lit = 0;
+    if (l.on) {
+        const float dx = p[0] - l.centre[0], dy = p[1] - l.centre[1], dz = p[2] - l.centre[2];
+        const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const float t = std::clamp((d - 0.5f * l.radius) / (0.5f * l.radius), 0.0f, 1.0f);
+        lit = 1 - t * t * (3 - 2 * t);
+    }
+    return type == 2 ? 1 - lit : lit;
+}
+
+// A Lumos surface's vertices with their alpha scaled by how much shows at
+// each, placed by `to_world`. False when none of it shows.
+inline bool lumos_vertices(int type, const LumosLight& l, const render::Mat4& to_world, const std::vector<render::Vertex>& in,
+                           std::vector<render::Vertex>& out) {
+    out = in;
+    bool any = false;
+    for (render::Vertex& v : out) {
+        const float f = lumos_visibility(type, l, render::transform_point(to_world, {v.position[0], v.position[1], v.position[2]}));
+        v.colour[3] = static_cast<std::uint8_t>(static_cast<float>(v.colour[3]) * f + 0.5f);
+        any = any || v.colour[3] > 0;
+    }
+    return any;
+}
+
 // The animation channels playing on an actor, for posing: channel 0, then
 // each higher channel with a weight above zero, in channel order. Empty when
 // nothing plays on channel 0 or above.

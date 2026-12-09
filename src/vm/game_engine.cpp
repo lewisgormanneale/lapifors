@@ -255,11 +255,16 @@ void GameEngine::save_queued_game() {
         if (rt_.log) rt_.log("save: not saving inside the Lapifors source folder");
         return;
     }
+    // Unreal's SaveGame shows the save on screen: LevelInfo.LevelAction is
+    // LEVACT_Saving (2) while it saves, and the HUD's DrawLevelAction draws
+    // its "Saving" title. Saving here takes a moment, so the title stays up
+    // for kSavingTitleSeconds (about as long as the original's save took).
+    if (world_->level) rt_.prop(world_->level, "LevelAction") = Value::byte(2);
+    saving_title_left_ = kSavingTitleSeconds;
     for (Object* a : std::vector<Object*>(world_->actors)) rt_.call(a, "PreSaveGame", {});
     std::string error;
     if (!world_->save_game(rt_.save_file(slot), engine_objects(), error) && rt_.log) rt_.log("save: " + error);
     for (Object* a : std::vector<Object*>(world_->actors)) rt_.call(a, "PostSaveGame", {});
-    if (world_->level) rt_.prop(world_->level, "LevelAction") = Value::byte(0);
     Value& more = rt_.prop(controller, "AdditionalSaveGameCommand");
     if (more.type == ValueType::String && !more.s.empty()) {
         const std::string command = more.s;
@@ -473,6 +478,9 @@ void GameEngine::tick(float dt) {
     }
     if (world_ && !held_still) world_->tick(dt);
     dev_.after_world_tick();
+    if (saving_title_left_ > 0 && (saving_title_left_ -= dt) <= 0 && world_ && world_->level &&
+        rt_.prop(world_->level, "LevelAction").as_int() == 2)
+        rt_.prop(world_->level, "LevelAction") = Value::byte(0);
     save_queued_game();
     view_ = world_ ? compute_view() : View{};
     sound_.update(world_.get(), {view_.valid, view_.location, view_.rotation}, dt,

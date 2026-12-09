@@ -90,6 +90,7 @@ int usage() {
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
                  "                                     [--look-at ACTOR[,DISTANCE]] [--sounds] [--trigger T,EVENT]\n"
+                 "                                     [--goto T,ACTOR,STATE]\n"
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
@@ -115,6 +116,8 @@ int usage() {
                  "pixels a tick from FROM to TO seconds, --exec runs a console command at T,\n"
                  "--probe prints what a trace from X,Y,Z (down, or by DX,DY,DZ) meets at time T.\n"
                  "--trigger sends EVENT (as the level's TriggerEvent) at time T.\n"
+                 "--goto puts the actor named ACTOR in state STATE at time T (a chest opening\n"
+                 "as if a spell hit it, for instance).\n"
                  "--dev-tools turns on the F1 developer tools menu (key 112 opens it).\n"
                  "--dump '*' prints every actor.\n"
                  "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
@@ -213,11 +216,28 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
     const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);
     const render::Mat4 vp = render::multiply(projection, render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
     scene::SoftRaster raster(w, h, {0, 0, 0});
+    // Lumos surfaces (see lumos_light): by scene draw, the actor's LumosType.
+    const LumosLight lumos = lumos_light(rt, engine.world());
+    std::map<std::size_t, int> lumos_type;
+    for (vm::Object* a : engine.world().actors)
+        if (const int type = rt.prop(a, "LumosType").as_int(); type != 0 && actor_drawn(rt, a))
+            if (auto it = level->actor_draws.find(std::string(vm::name_text(a->name))); it != level->actor_draws.end())
+                for (std::size_t d : it->second) lumos_type[d] = type;
+    std::vector<render::Vertex> lumos_verts;
     auto draw_level = [&](const render::Mat4& view) {
         for (int pass = 0; pass < 2; ++pass)
-            for (const auto& d : level->draws) {
+            for (std::size_t di = 0; di < level->draws.size(); ++di) {
+                const auto& d = level->draws[di];
                 const auto& m = level->meshes[d.mesh];
                 if (m.blend == unreal::BlendMode::Modulated) continue;
+                if (auto lt = lumos_type.find(di); lt != lumos_type.end() && (lumos.on || lt->second == 1)) {
+                    if (pass == 1 && lumos.on && lumos_vertices(lt->second, lumos, d.transform, m.vertices, lumos_verts))
+                        raster.draw(lumos_verts, m.indices,
+                                    m.texture >= 0 ? &level->textures[static_cast<std::size_t>(m.texture)].image : nullptr,
+                                    render::multiply(view, d.transform),
+                                    m.blend == unreal::BlendMode::Translucent ? render::Blend::Translucent : render::Blend::Alpha);
+                    continue;
+                }
                 if ((m.blend == unreal::BlendMode::Opaque || m.blend == unreal::BlendMode::Masked) != (pass == 0)) continue;
                 raster.draw(m.vertices, m.indices, m.texture >= 0 ? &level->textures[static_cast<std::size_t>(m.texture)].image : nullptr,
                             render::multiply(view, d.transform), scene::render_blend(m.blend));
@@ -259,8 +279,11 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
                 if (i < s3.elems.size()) scale[i] = s3.elems[i].as_float();
             }
             for (auto& c : scale) c *= rt.prop(a, "DrawScale").as_float();
-            const render::Mat4 mvp = render::multiply(vp, render::unreal_transform(location, rotation, scale));
+            const render::Mat4 to_world = render::unreal_transform(location, rotation, scale);
+            const render::Mat4 mvp = render::multiply(vp, to_world);
             const vm::Value& skins = rt.prop(a, "Skins");
+            const int lumos_type = rt.prop(a, "LumosType").as_int();
+            if (lumos_type == 1 && !lumos.on) return;
             for (std::size_t p = 0; p < pit->second->size(); ++p) {
                 const auto& part = (*pit->second)[p];
                 unreal::ObjectHandle source = part.material;
@@ -272,6 +295,13 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
                     it = materials.emplace(key, source ? scene::load_actor_material(rt.packages(), source, 0, merr) : std::nullopt).first;
                 }
                 if (it->second && it->second->blend == unreal::BlendMode::Modulated) continue;
+                if (lumos_type != 0 && lumos.on) {
+                    if (lumos_vertices(lumos_type, lumos, to_world, part.vertices, lumos_verts))
+                        raster.draw(lumos_verts, part.indices, it->second ? &it->second->image : nullptr, mvp,
+                                    it->second && it->second->blend == unreal::BlendMode::Translucent ? render::Blend::Translucent
+                                                                                                         : render::Blend::Alpha);
+                    continue;
+                }
                 raster.draw(part.vertices, part.indices, it->second ? &it->second->image : nullptr, mvp,
                             it->second ? scene::render_blend(it->second->blend) : render::Blend::Opaque);
             }
@@ -615,6 +645,7 @@ int run_vm(std::span<char*> args) {
         // Console commands run at a time ("--exec 60,summon x").
         std::vector<std::pair<float, std::string>> execs;
         std::vector<std::pair<float, std::string>> triggers;
+        std::vector<std::pair<float, std::string>> gotos;  // "ACTOR,STATE"
         // Mouse look: pixels per tick from t0 to t1.
         struct Look { float dx, dy, t0, t1; };
         std::vector<Look> looks;
@@ -672,6 +703,11 @@ int run_vm(std::span<char*> args) {
                 const auto comma = text.find(',');
                 if (comma == std::string::npos) return usage();
                 execs.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
+            } else if (opt == "--goto") {
+                const std::string text = args[i + 1];
+                const auto comma = text.find(',');
+                if (comma == std::string::npos || text.find(',', comma + 1) == std::string::npos) return usage();
+                gotos.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
             } else if (opt == "--trigger") {
                 const std::string text = args[i + 1];
                 const auto comma = text.find(',');
@@ -772,6 +808,17 @@ int run_vm(std::span<char*> args) {
                         std::printf("trigger:   %s at %.2f s\n", event.c_str(), t);
                         rt.call(engine.world().level, "TriggerEvent",
                                 {vm::Value::name(vm::intern(event)), vm::Value::object(engine.world().level), vm::Value::object(nullptr)});
+                    }
+                for (auto& [when, what] : gotos)
+                    if (when >= 0 && t >= when) {
+                        when = -1;
+                        const std::string name = what.substr(0, what.find(','));
+                        const std::string state = what.substr(what.find(',') + 1);
+                        vm::Object* target = nullptr;
+                        for (vm::Object* a : engine.world().actors)
+                            if (iequals(vm::name_text(a->name), name)) target = a;
+                        std::printf("goto:      %s to %s at %.2f s%s\n", name.c_str(), state.c_str(), t, target ? "" : " (no such actor)");
+                        if (target) rt.goto_state(target, vm::intern(state));
                     }
                 for (const auto& lk : looks)
                     if (t >= lk.t0 && t < lk.t1) engine.mouse_look(lk.dx, lk.dy);

@@ -323,8 +323,12 @@ void ParticleSystem::update(State& s, float dt) {
         s.pps_fraction += pps * dt;
         const int count = static_cast<int>(s.pps_fraction);
         s.pps_fraction -= static_cast<float>(count);
+        const int spawned_before = s.spawned;
         spawn_particles(s, std::min(count, std::max(max, 1)), dt);
-        if (count > 0) alive = 1;
+        // Only particles actually made keep the emitter going: one that has
+        // used up its MaxParticles without RespawnDeadParticles goes inactive
+        // once they die, and an AutoDestroy emitter is then destroyed.
+        if (s.spawned != spawned_before) alive = 1;
     }
     // Done for good: no particles left and none to come.
     const bool can_spawn = !disabled && (r.b("RespawnDeadParticles") || s.spawned < static_cast<int>(s.particles.size()));
