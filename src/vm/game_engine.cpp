@@ -445,6 +445,19 @@ void GameEngine::travel(const std::string& url) {
 }
 
 void GameEngine::tick(float dt) {
+    // A song that does not loop is over once it has played through: it is no
+    // longer the current music (FindCurrentMusic, so a saved game does not
+    // start it again when loaded).
+    for (auto it = music_playing_.begin(); it != music_playing_.end();) {
+        Song& song = it->second;
+        if (song.left < 0 || (song.left -= dt) > 0) {
+            ++it;
+            continue;
+        }
+        const int handle = it->first;
+        it = music_playing_.erase(it);
+        if (on_music_stop) on_music_stop(handle, 0);
+    }
     if (!pending_travel_.empty()) {
         const std::string url = std::move(pending_travel_);
         pending_travel_.clear();
@@ -1097,7 +1110,8 @@ int GameEngine::play_music(const std::string& song, float fade_in, bool loop, bo
         for (int h : songs) stop_music(h, fade_in);
     }
     const int handle = next_music_handle_++;
-    music_playing_[handle] = Song{stab, sound_.play_music(clip, fade_in, loop), song};
+    music_playing_[handle] = Song{stab, sound_.play_music(clip, fade_in, loop), song,
+                                  loop ? -1.0f : static_cast<float>(clip->seconds())};
     if (!stab) {
         current_song_ = song;
         current_song_handle_ = handle;

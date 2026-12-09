@@ -2,8 +2,8 @@ id = "train-03-load-save-book"
 title = "Load Game from the front end puts Harry back at the save book, playing"
 covers = ["HP3_Adv1Express", "load game", "music across loads"]
 reports = ["Lewis 2026-12-09: after Load Game to the first save book, the opening cutscene's music cue played in the background"]
-expect = "known-failure"
-start = "load:train-02-save-book"
+expect = "pass"
+start = "load:train-06-save-book-late"
 seconds = 40
 inputs = [
   "key 87 30 33",   # W: walk forward once loaded

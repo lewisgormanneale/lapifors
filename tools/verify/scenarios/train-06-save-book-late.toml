@@ -1,0 +1,26 @@
+id = "train-06-save-book-late"
+title = "Saving at the first save book after the intro's song has ended"
+covers = ["HP3_Adv1Express", "save book", "music across loads"]
+reports = ["Lewis 2026-12-09: after Load Game to the first save book, the opening cutscene's music cue played in the background (he reached the book well after the intro)"]
+start = "new-game"
+seconds = 141
+skip_cutscenes = true
+sources = ["system/Cutscenes/0010Intro.int line_13: PlayMusic hogwarts_intro Loop=False (93 s song, so it ends about 110 s into this run)",
+           "HGame.HGame.PreSaveGame: FindCurrentMusic(LastPlayingMusic); PostLoadGame plays LastPlayingMusic again"]
+inputs = [
+  "key 13 45 45.2",
+  "warp 1882 0 -58 115",  # onto the save tutorial trigger (Trigger19), after the intro song ends
+  "key 13 119 119.2",
+  "key 13 123 123.2",
+  "key 13 127 127.2",
+  "route 131 SaveBook4",
+  "key 87 132 133.5",     # walk into the book: SavePoint.Touch saves
+]
+
+[[check]]
+name = "the intro's song plays through once and ends"
+expr = "no-music hogwarts_intro from 112"
+
+[[check]]
+name = "touching the book saves the game to slot 0"
+expr = "log /saved Save0.lapsave: HP3_Adv1Express/ by 139"

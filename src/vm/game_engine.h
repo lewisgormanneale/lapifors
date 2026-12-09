@@ -180,6 +180,7 @@ private:
         bool stab = false;
         int voice = 0;  // the mixer's
         std::string name;  // as the game named it
+        float left = -1;   // seconds until a song that does not loop ends (-1: loops)
     };
     std::map<int, Song> music_playing_;
     int next_music_handle_ = 1;
