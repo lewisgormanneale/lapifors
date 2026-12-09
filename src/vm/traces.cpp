@@ -71,6 +71,44 @@ bool enter_cylinder(const Vec3& s, const Vec3& e, const Vec3& c, float r, float 
 
 }  // namespace
 
+// Unreal's Trace with an Extent sweeps a box (half sizes `extent`) and
+// returns where the box's centre stops. Lines run from points on the box's
+// leading faces (its corners, edge middles and face centres) and the
+// earliest hit stops the box; only surfaces the lines cross count, so a box
+// resting against a wall or floor isn't stuck in it.
+std::optional<unreal::BspHit> World::trace_extent(const Vec3& start, const Vec3& end, const Vec3& extent, Object** hit_actor) const {
+    if (extent[0] <= 0 && extent[1] <= 0 && extent[2] <= 0) return trace(start, end, hit_actor);
+    const Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
+    struct PolygonMode {
+        bool& flag;
+        bool old;
+        ~PolygonMode() { flag = old; }
+    } polygon_mode{polygon_traces_, polygon_traces_};
+    polygon_traces_ = true;
+    std::optional<unreal::BspHit> best;
+    Object* best_actor = nullptr;
+    for (int i = -1; i <= 1; ++i)
+        for (int j = -1; j <= 1; ++j)
+            for (int k = -1; k <= 1; ++k) {
+                const int o[3] = {i, j, k};
+                bool leading = false;
+                for (int ax = 0; ax < 3; ++ax)
+                    if (o[ax] != 0 && d[ax] != 0 && (o[ax] > 0) == (d[ax] > 0)) leading = true;
+                if (!leading) continue;
+                const Vec3 off{extent[0] * i, extent[1] * j, extent[2] * k};
+                Object* who = nullptr;
+                auto hit = trace({start[0] + off[0], start[1] + off[1], start[2] + off[2]}, {end[0] + off[0], end[1] + off[1], end[2] + off[2]}, &who);
+                if (hit && (!best || hit->time < best->time)) {
+                    best = hit;
+                    best_actor = who;
+                }
+            }
+    if (!best) return best;
+    for (int ax = 0; ax < 3; ++ax) best->location[ax] = start[ax] + d[ax] * best->time;
+    if (hit_actor) *hit_actor = best_actor;
+    return best;
+}
+
 std::vector<World::ActorHit> World::trace_actors(const Vec3& start, const Vec3& end, const Vec3& extent, Object* source) {
     std::vector<ActorHit> hits;
     if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");

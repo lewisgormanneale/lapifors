@@ -80,10 +80,14 @@ Items marked *(fixed)* are done; the text says what the gap was.
    *Partly fixed:* `SetLocation` now runs Unreal's FindSpot for actors that
    collide with the world (nudged out of a wall, or refused, which KWPawn's
    MountSetLocation relies on) and updates Touching at once. `Move` and
-   `MoveSmooth` sweep against world geometry only with
-   `LAPIFORS_MOVE_COLLIDE=1`: with it on, the mount's root-bone moves catch
-   the crate's top edge and the climb stalls, so the climb's path needs
-   checking against the original first.
+   `MoveSmooth` now sweep the cylinder against world geometry too (stop,
+   or slide for MoveSmooth). They had stalled the crate climb because
+   **`Trace` ignored its Extent**: KWPawn.Mount traces the pawn's box down
+   onto the ledge and stands it where the box stops (`HitLocation.Z + 0.8`),
+   but got the surface point, so the climb aimed Harry's centre at the
+   crate's top. Trace now sweeps the box (lines from its leading faces) and
+   returns where its centre stops. LAPIFORS_NO_MOVE_COLLIDE=1 turns the
+   Move sweep off for comparisons.
 6. *(fixed)* **Pause and time dilation are ignored.** The game pauses with
    `Level.Pauser` (the Marauder's Map, the debug pause button, menus through
    `SetPause`); UE2 then stops game time and ticks only the player's
