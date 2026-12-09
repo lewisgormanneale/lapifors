@@ -1298,10 +1298,8 @@ bool World::move_actor(Object* a, const unreal::Vec3& delta, bool slide) {
     const float h = prop(a, "CollisionHeight").as_float();
     bool whole = true;
     unreal::Vec3 d = delta;
-    // Off until the climb's root-bone path is checked against the original:
-    // with world collision on, KW's mount moves (bUseCollisionDuringMount)
-    // catch the crate's top edge and the climb stalls.
-    static const bool collide = std::getenv("LAPIFORS_MOVE_COLLIDE") != nullptr;
+    // LAPIFORS_NO_MOVE_COLLIDE=1 turns the sweep off (for comparing runs).
+    static const bool collide = std::getenv("LAPIFORS_NO_MOVE_COLLIDE") == nullptr;
     if (collide && len > 0.001f && prop(a, "bCollideWorld").as_bool() && r > 0 && h > 0) {
         struct PolygonMode {
             bool& flag;
@@ -2155,8 +2153,12 @@ void register_engine_natives(Runtime& rt) {
         if (!rt.world || !W(rt).model || start.elems.size() < 3 || end.elems.size() < 3) return;
         const unreal::Vec3 s3{start.elems[0].as_float(), start.elems[1].as_float(), start.elems[2].as_float()};
         const unreal::Vec3 e3{end.elems[0].as_float(), end.elems[1].as_float(), end.elems[2].as_float()};
+        // optional Extent (a[5]): a box swept along the line.
+        unreal::Vec3 extent{0, 0, 0};
+        if (a.size() > 5 && !(f.omitted & 32) && a[5]->elems.size() >= 3)
+            extent = {std::fabs(a[5]->elems[0].as_float()), std::fabs(a[5]->elems[1].as_float()), std::fabs(a[5]->elems[2].as_float())};
         Object* mover = nullptr;
-        if (auto hit = W(rt).trace(s3, e3, &mover)) {
+        if (auto hit = W(rt).trace_extent(s3, e3, extent, &mover)) {
             for (std::size_t k = 0; k < 3; ++k) {
                 a[0]->elems[k] = Value::flt(hit->location[k]);
                 if (a[1]->elems.size() >= 3) a[1]->elems[k] = Value::flt(hit->normal[k]);

@@ -54,6 +54,10 @@ struct World {
     // movers where they are now; `hit_actor` gets the mover hit (nullptr for
     // the level's own geometry).
     std::optional<unreal::BspHit> trace(const unreal::Vec3& start, const unreal::Vec3& end, Object** hit_actor = nullptr) const;
+    // A box (half sizes `extent`) swept from start to end: the hit's location
+    // is where the box's centre stops (Unreal's Trace with an Extent).
+    std::optional<unreal::BspHit> trace_extent(const unreal::Vec3& start, const unreal::Vec3& end, const unreal::Vec3& extent,
+                                               Object** hit_actor = nullptr) const;
     // Everything a segment (grown by an extent) meets, nearest first: actors'
     // collision cylinders, then the level (as the LevelInfo, or the mover it
     // hit), where tracing stops. `source` is left out.
