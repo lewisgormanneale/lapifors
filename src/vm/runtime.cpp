@@ -1,12 +1,14 @@
 #include "vm/runtime.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <deque>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <stdexcept>
 
 #include "platform/paths.h"
@@ -125,7 +127,17 @@ struct Runtime::Impl {
     std::size_t functions = 0, states = 0, structs = 0;
     std::set<Class*> linking;  // classes whose fields are being linked right now
     std::filesystem::path system_dir;
-    std::map<std::pair<Class*, NameId>, Property*> prop_cache;
+    struct PropKeyHash {
+        std::size_t operator()(const std::pair<Class*, NameId>& k) const {
+            return std::hash<const void*>()(k.first) * 31u ^ std::hash<NameId>()(k.second);
+        }
+    };
+    std::unordered_map<std::pair<Class*, NameId>, Property*, PropKeyHash> prop_cache;
+    // Which runtime this is, for per-thread caches that outlive one.
+    const std::uint64_t serial = [] {
+        static std::atomic<std::uint64_t> next{1};
+        return next++;
+    }();
     Value scratch;
     unreal::IniFile system_ini, user_ini;
     unreal::IniFile system_settings, user_settings;  // what the player changed
@@ -930,10 +942,27 @@ Class* Runtime::find_class(std::string_view qualified) {
 
 Value& Runtime::prop(Object* o, std::string_view name) {
     if (!o || !o->cls) return impl_->scratch = Value();
-    const auto key = std::make_pair(o->cls, intern(name));
-    auto it = impl_->prop_cache.find(key);
-    if (it == impl_->prop_cache.end()) it = impl_->prop_cache.emplace(key, o->cls->find_property(key.second)).first;
-    Property* p = it->second;
+    // The engine's C++ asks for a few properties by literal name, many times
+    // a tick: a small per-thread cache keyed by the class and where the text
+    // lives skips interning and the table (the text is compared too, so a
+    // reused buffer holding other text misses).
+    struct Entry { std::uint64_t serial = 0; const Class* cls = nullptr; const char* data = nullptr; std::string copy; Property* p = nullptr; };
+    thread_local Entry cache[1024];
+    Entry& e = cache[((reinterpret_cast<std::uintptr_t>(o->cls) >> 4) * 31u ^ (reinterpret_cast<std::uintptr_t>(name.data()) >> 2) ^ name.size()) & 1023];
+    Property* p;
+    if (e.serial == impl_->serial && e.cls == o->cls && e.data == name.data() && std::string_view(e.copy) == name) {
+        p = e.p;
+    } else {
+        const auto key = std::make_pair(o->cls, intern(name));
+        auto it = impl_->prop_cache.find(key);
+        if (it == impl_->prop_cache.end()) it = impl_->prop_cache.emplace(key, o->cls->find_property(key.second)).first;
+        p = it->second;
+        e.serial = impl_->serial;
+        e.cls = o->cls;
+        e.data = name.data();
+        e.copy.assign(name);
+        e.p = p;
+    }
     if (!p || static_cast<std::size_t>(p->slot) >= o->props.size()) return impl_->scratch = Value();
     return o->props[static_cast<std::size_t>(p->slot)];
 }
