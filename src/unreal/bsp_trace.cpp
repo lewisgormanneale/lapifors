@@ -175,19 +175,29 @@ std::optional<BspHit> bsp_line_trace(const Model& model, const Vec3& start, cons
 
 namespace {
 
-// The tree's own answer: whether the point is in a solid leaf, and the node
-// whose missing back child that leaf is.
+// The tree's own answer, as Unreal's point and line checks keep it: going
+// down, the front of a CSG plane is outside (open space) and its back inside
+// (solid); a plane that is not a CSG splitter (a zone portal or other
+// non-solid surface, flagged NF_NotCsg, or a node with no polygon) leaves the
+// answer as it was. The walk starts from the model's RootOutside. `last` is
+// the node whose missing child ended the walk.
+constexpr std::uint8_t kNodeNotCsg = 0x01, kNodeIsNew = 0x20;
+
+bool node_is_csg(const BspNode& n) { return n.num_vertices > 0 && !(n.flags & (kNodeNotCsg | kNodeIsNew)); }
+
 bool tree_solid(const Model& model, const Vec3& point, std::int32_t& last) {
     std::int32_t node = 0;
     last = -1;
+    bool outside = model.root_outside != 0;
     for (std::size_t steps = 0; steps <= model.nodes.size(); ++steps) {
         if (node < 0 || static_cast<std::size_t>(node) >= model.nodes.size()) return false;
         const BspNode& n = model.nodes[static_cast<std::size_t>(node)];
         const bool front = side(n.plane, point) >= 0;
+        if (node_is_csg(n)) outside = front;
         const std::int32_t next = front ? n.front : n.back;
         if (next < 0) {
             last = node;
-            return !front;
+            return !outside;
         }
         node = next;
     }

@@ -302,6 +302,7 @@ private:
     bool try_mount(Object* pawn, const unreal::Vec3& wall_normal, Object* wall);
     void set_floor_base(Object* pawn, Object* floor_actor);
     void walk_or_fall(Object* a, float dt);
+    void check_kill_z(Object* a, float old_z);
     // traces.cpp: the simple physics modes.
     static constexpr int kPhysFlying = 4, kPhysSwimming = 3, kPhysRotating = 5, kPhysProjectile = 6, kPhysInterpolating = 7, kPhysMovingBrush = 8, kPhysTrailer = 10;
     void move_projectile(Object* a, float dt);

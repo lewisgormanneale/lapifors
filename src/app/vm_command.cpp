@@ -50,6 +50,17 @@ void probe_trace(vm::World& world, const unreal::Vec3& p, const unreal::Vec3& d)
     const unreal::Vec3 end{p[0] + d[0], p[1] + d[1], p[2] + d[2]};
     std::printf("probe:     (%.0f %.0f %.0f)%s\n", p[0], p[1], p[2],
                 world.model && unreal::bsp_point_solid(*world.model, p) ? " starts in BSP solid" : "");
+    if (world.model && std::getenv("LAPIFORS_BSP_PATH")) {
+        const auto& m = *world.model;
+        std::int32_t node = 0;
+        for (std::size_t steps = 0; steps <= m.nodes.size() && node >= 0 && static_cast<std::size_t>(node) < m.nodes.size(); ++steps) {
+            const auto& n = m.nodes[static_cast<std::size_t>(node)];
+            const float sd = n.plane[0] * p[0] + n.plane[1] * p[1] + n.plane[2] * p[2] - n.plane[3];
+            const std::uint32_t pf = n.surf >= 0 && static_cast<std::size_t>(n.surf) < m.surfs.size() ? m.surfs[static_cast<std::size_t>(n.surf)].poly_flags : 0;
+            std::printf("  node %d side %.1f flags %02x verts %u surf %d polyflags %08x zones %u/%u leaf %d/%d\n", node, sd, n.flags, n.num_vertices, n.surf, pf, n.zone[0], n.zone[1], n.leaf[0], n.leaf[1]);
+            node = sd >= 0 ? n.front : n.back;
+        }
+    }
     auto show = [](const char* what, const std::optional<unreal::BspHit>& h) {
         if (h) std::printf("           %-12s hit (%.1f %.1f %.1f) normal (%.2f %.2f %.2f) node %d owner %u\n", what, h->location[0], h->location[1], h->location[2], h->normal[0],
                            h->normal[1], h->normal[2], h->node, h->owner);
