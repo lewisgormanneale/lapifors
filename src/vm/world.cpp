@@ -89,6 +89,13 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
         std::erase_if(actors, [&](Object* a) { return std::find(editor_only.begin(), editor_only.end(), a) != editor_only.end(); });
         for (Object* a : editor_only) prop(a, "bDeleteMe") = Value::boolean(true);
     }
+    // KW's engine leaves the map's file name in LevelEnterText: the player
+    // controller's PreClientTravel keeps it (up to the dot) as the pawn's
+    // PreviousLevelName, and the next level picks the SmartStart whose
+    // PreviousLevelName matches (so a hub starts you at the door you came
+    // through). The maps leave it empty.
+    if (level && prop(level, "LevelEnterText").s.empty())
+        prop(level, "LevelEnterText") = Value::string(map.filename().string());
     // Controllers and pawns join these lists again as play begins.
     if (level) {
         prop(level, "ControllerList") = Value::object(nullptr);
@@ -745,7 +752,10 @@ std::optional<unreal::BspHit> World::trace_level(const unreal::Vec3& start, cons
     // their collision off or destroys them.
     auto gone = [this](std::uint32_t owner) {
         if (owner == 0) return false;
-        if (owner <= collision_owner_gone_.size() && collision_owner_gone_[owner - 1]) return true;
+        if (owner <= collision_owner_gone_.size()) {
+            const char g = collision_owner_gone_[owner - 1];
+            if ((g & 1) || (mover_kind_ == 1 && (g & 2)) || (mover_kind_ == 2 && (g & 4))) return true;
+        }
         return skip_volumes_ && owner <= collision_owner_volume_.size() && collision_owner_volume_[owner - 1];
     };
     if (auto m = mesh_collision.line_trace(start, end, gone); m && (!hit || m->time < hit->time)) hit = m;
@@ -790,7 +800,17 @@ void World::walk_or_fall(Object* a, float dt) {
         ~VolumeMode() { flag = old; }
     } volume_mode{skip_volumes_, skip_volumes_};
     skip_volumes_ = !prop(a, "bCollideActors").as_bool();
+    // Unreal's IsBlockedBy: world geometry (static meshes, blocking volumes)
+    // blocks a player's pawn by its bBlockPlayers and anything else by its
+    // bBlockActors (a KWBlockingVolume can keep only NPCs to their paths).
+    struct KindMode {
+        int& kind;
+        int old;
+        ~KindMode() { kind = old; }
+    } kind_mode{mover_kind_, mover_kind_};
+    mover_kind_ = controlled_by_player(a) ? 1 : 2;
     unreal::Vec3 vel = vec_of(prop(a, "Velocity"));
+    const unreal::Vec3 old_vel = vel;
     if (physics == kPhysWalking) {
         // Unreal's calcVelocity for walking: Acceleration (set by the
         // controller, bounded to AccelRate) pushes the velocity, which bends
@@ -881,6 +901,7 @@ void World::walk_or_fall(Object* a, float dt) {
         }
         vel[2] += (gravity + push[2]) * dt;
     }
+    modify_velocity(a, dt, old_vel, loc, vel);
     // Move, stopping short of walls and sliding along them.
     unreal::Vec3 target{loc[0] + vel[0] * dt, loc[1] + vel[1] * dt, loc[2] + vel[2] * dt};
     if (physics == kPhysWalking) target[2] = loc[2];
@@ -1199,6 +1220,24 @@ Object* World::pawn_controller(Object* actor) {
     return c && !prop(c, "bDeleteMe").as_bool() ? c : nullptr;
 }
 
+// Pawn.ModifyVelocity: "called by physics before applying new velocity for
+// this tick; Velocity, Acceleration, etc. have been updated by the physics,
+// but location hasn't" (Engine.u). The hippogriff keeps to its flight path
+// this way. Only pawns whose script says something there are asked.
+void World::modify_velocity(Object* a, float dt, const unreal::Vec3& old_vel, unreal::Vec3& loc, unreal::Vec3& vel) {
+    static Class* pawn_class = rt.find_class("Engine", "Pawn");
+    if (!pawn_class || !a->is_a(pawn_class)) return;
+    static const NameId name = intern("ModifyVelocity");
+    const Function* fn = rt.find_function(a, name);
+    if (!fn || fn->owner == pawn_class) return;
+    Value old = prop(a, "Velocity");
+    set_vec(old, old_vel);
+    set_vec(prop(a, "Velocity"), vel);
+    rt.call(a, "ModifyVelocity", {Value::flt(dt), old});
+    vel = vec_of(prop(a, "Velocity"));
+    loc = vec_of(prop(a, "Location"));  // it may move the pawn (SetLocation)
+}
+
 void World::notify_bump(Object* actor, Object* other) {
     if (Object* c = pawn_controller(actor); c && rt.call(c, "NotifyBump", {Value::object(other)}).as_bool()) return;
     if (!prop(actor, "bDeleteMe").as_bool()) rt.call(actor, "Bump", {Value::object(other)});
@@ -1371,6 +1410,15 @@ bool World::move_actor(Object* a, const unreal::Vec3& delta, bool slide) {
             ~VolumeMode() { flag = old; }
         } volume_mode{skip_volumes_, skip_volumes_};
         skip_volumes_ = !prop(a, "bCollideActors").as_bool();
+        // Unreal's IsBlockedBy: world geometry (static meshes, blocking volumes)
+        // blocks a player's pawn by its bBlockPlayers and anything else by its
+        // bBlockActors (a KWBlockingVolume can keep only NPCs to their paths).
+        struct KindMode {
+            int& kind;
+            int old;
+            ~KindMode() { kind = old; }
+        } kind_mode{mover_kind_, mover_kind_};
+        mover_kind_ = controlled_by_player(a) ? 1 : 2;
         const float drop = cylinder_drop(rt, a);
         // The earliest hit of a move by `m` from `from` (2 when clear).
         const auto first_hit = [&](const unreal::Vec3& from, const unreal::Vec3& m, unreal::Vec3& normal) {
@@ -1607,7 +1655,7 @@ void World::update_touching() {
                     o_player = controlled_by_player(o);
                 }
                 // An actor the volume blocks bumps it rather than touching it.
-                if ((o_blocks && b.blocks_actors) || (b.blocks_players && o_player)) continue;
+                if (o_player ? b.blocks_players : o_blocks && b.blocks_actors) continue;
                 if (volume_overlaps(b.v, o)) now.insert(b.v < o ? std::make_pair(b.v, o) : std::make_pair(o, b.v));
             }
         }
@@ -1659,8 +1707,10 @@ void World::tick_physics(float dt) {
     }
     for (std::size_t i = 0; i < collision_owners_.size(); ++i) {
         Object* o = collision_owners_[i];
-        collision_owner_gone_[i] = prop(o, "bDeleteMe").as_bool() || !prop(o, "bCollideActors").as_bool() ||
-                                   !(prop(o, "bBlockActors").as_bool() || prop(o, "bBlockPlayers").as_bool());
+        const bool players = prop(o, "bBlockPlayers").as_bool(), others = prop(o, "bBlockActors").as_bool();
+        collision_owner_gone_[i] = static_cast<char>(
+            (prop(o, "bDeleteMe").as_bool() || !prop(o, "bCollideActors").as_bool() || !(players || others) ? 1 : 0) |
+            (players ? 0 : 2) | (others ? 0 : 4));
     }
     tick_movers(dt);
     mover_contacts_now_.clear();

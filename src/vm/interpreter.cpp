@@ -304,6 +304,14 @@ public:
             if (it.outs[i] && values[i].type != ValueType::None) assign(*it.outs[i], values[i]);
     }
 
+    // An iteration that runs out leaves its actor (object) outputs None, as
+    // Unreal's iterators clear the variable before looking for the next one:
+    // `foreach AllActors(class'KWPawn', P, Tag)` finding nothing leaves P None.
+    static void clear_outs(const std::vector<Value*>& outs) {
+        for (Value* out : outs)
+            if (out && out->type == ValueType::Object) *out = Value::object(nullptr);
+    }
+
     void start_iteration(Frame& f, const Expr& s) {
         const Expr& call = s.args[0];
         Object* target = f.self;
@@ -346,6 +354,7 @@ public:
         it.body = f.pc;
         it.end = s.i;
         if (it.items.empty()) {
+            clear_outs(it.outs);
             jump(f, s.i + 1);
             return;
         }
@@ -414,6 +423,7 @@ public:
                     f.pc = it.body;
                 } else {
                     const std::int32_t end = it.end;
+                    clear_outs(it.outs);
                     f.iterations.pop_back();
                     jump(f, end + 1);
                 }

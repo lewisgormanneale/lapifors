@@ -89,7 +89,7 @@ int usage() {
                  "                                     [--dump CLASS] [--debug-console] [--dev-tools]\n"
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
-                 "                                     [--look-at ACTOR[,DISTANCE]] [--sounds] [--trigger T,EVENT]\n"
+                 "                                     [--look-at ACTOR[,DISTANCE]] [--aim T,ACTOR] [--route T,A+B..] [--sounds] [--trigger T,EVENT]\n"
                  "                                     [--goto T,ACTOR,STATE]\n"
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
@@ -649,6 +649,13 @@ int run_vm(std::span<char*> args) {
         // Mouse look: pixels per tick from t0 to t1.
         struct Look { float dx, dy, t0, t1; };
         std::vector<Look> looks;
+        // --aim T,ACTOR: from T for 1.5 s, move the mouse so the view turns
+        // toward that actor (a testing aid for casting at named targets).
+        std::vector<std::pair<float, std::string>> aims;
+        // --route T,A+B+C: from T, hold forward and turn toward actor A until
+        // the player's pawn is within 64 units of it, then B, and so on.
+        struct Route { float t; std::vector<std::string> marks; std::size_t next = 0; bool down = false; float best = 1e9f, since = 0; int level = -1; };
+        std::vector<Route> routes;
         // Pictures taken during the run ("--shot-at 20,menu.png"), each with
         // the open menu's controls listed when --menu-tree is given.
         std::vector<std::pair<float, std::string>> shots_at;
@@ -694,6 +701,22 @@ int run_vm(std::span<char*> args) {
                 const int n = std::sscanf(args[i + 1], "%f,%f,%f,%f,%f,%f,%f", &pb.x, &pb.y, &pb.z, &pb.t, &pb.dx, &pb.dy, &pb.dz);
                 if (n == 4 || n == 7) probes.push_back(pb);
                 else return usage();
+            } else if (opt == "--aim") {
+                const std::string text = args[i + 1];
+                const auto comma = text.find(',');
+                if (comma == std::string::npos) return usage();
+                aims.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
+            } else if (opt == "--route") {
+                const std::string text = args[i + 1];
+                const auto comma = text.find(',');
+                if (comma == std::string::npos) return usage();
+                Route r{static_cast<float>(std::atof(text.c_str())), {}};
+                for (std::size_t at = comma + 1; at <= text.size();) {
+                    const auto plus = std::min(text.find('+', at), text.size());
+                    if (plus > at) r.marks.push_back(text.substr(at, plus - at));
+                    at = plus + 1;
+                }
+                routes.push_back(std::move(r));
             } else if (opt == "--look") {
                 Look lk{};
                 if (std::sscanf(args[i + 1], "%f,%f,%f,%f", &lk.dx, &lk.dy, &lk.t0, &lk.t1) == 4) looks.push_back(lk);
@@ -822,6 +845,63 @@ int run_vm(std::span<char*> args) {
                     }
                 for (const auto& lk : looks)
                     if (t >= lk.t0 && t < lk.t1) engine.mouse_look(lk.dx, lk.dy);
+                for (Route& r : routes) {
+                    if (t < r.t || r.next >= r.marks.size() || !pawn) continue;
+                    // A route belongs to the level it started in.
+                    if (r.level < 0) r.level = engine.level_serial();
+                    if (r.level != engine.level_serial()) {
+                        std::printf("route:     ends (the level changed) at %.2f s\n", t);
+                        r.next = r.marks.size();
+                        if (r.down) engine.key_event(87, 3), r.down = false;
+                        continue;
+                    }
+                    vm::Object* target = nullptr;
+                    for (vm::Object* a : engine.world().actors)
+                        if (iequals(vm::name_text(a->name), r.marks[r.next])) target = a;
+                    const vm::Value& at = target ? rt.prop(target, "Location") : rt.prop(pawn, "Location");
+                    const vm::Value& me = rt.prop(pawn, "Location");
+                    const auto view = engine.view();
+                    if (at.elems.size() < 3 || me.elems.size() < 3 || !view.valid) continue;
+                    const float dx = at.elems[0].as_float() - me.elems[0].as_float(), dy = at.elems[1].as_float() - me.elems[1].as_float();
+                    const float dist = std::sqrt(dx * dx + dy * dy);
+                    if (!target || dist < 64) {
+                        std::printf("route:     %s %s at %.2f s\n", r.marks[r.next].c_str(), target ? "reached" : "(no such actor)", t);
+                        ++r.next;
+                        r.best = 1e9f;
+                        r.since = t;
+                        if (r.next >= r.marks.size() && r.down) engine.key_event(87, 3), r.down = false;
+                        continue;
+                    }
+                    if (dist < r.best - 8) r.best = dist, r.since = t;
+                    else if (t - r.since > 4) {
+                        std::printf("route:     stuck %.0f units from %s at %.2f s\n", dist, r.marks[r.next].c_str(), t);
+                        r.since = t;
+                    }
+                    float turn = std::atan2(dy, dx) - view.rotation[1];
+                    while (turn > 3.14159265f) turn -= 6.2831853f;
+                    while (turn < -3.14159265f) turn += 6.2831853f;
+                    engine.mouse_look(std::clamp(turn * 57.29578f * 56 * 0.5f, -2000.0f, 2000.0f), 0);
+                    if (!r.down) engine.key_event(87, 1), r.down = true;
+                }
+                for (const auto& [when, name] : aims) {
+                    if (t < when || t >= when + 1.5f) continue;
+                    const auto view = engine.view();
+                    vm::Object* target = nullptr;
+                    for (vm::Object* a : engine.world().actors)
+                        if (iequals(vm::name_text(a->name), name)) target = a;
+                    if (!view.valid || !target) continue;
+                    const vm::Value& at = rt.prop(target, "Location");
+                    if (at.elems.size() < 3) continue;
+                    const float dx = at.elems[0].as_float() - view.location[0], dy = at.elems[1].as_float() - view.location[1],
+                                dz = at.elems[2].as_float() - view.location[2];
+                    const float yaw = std::atan2(dy, dx), pitch = std::atan2(dz, std::sqrt(dx * dx + dy * dy));
+                    auto wrap = [](float r) { while (r > 3.14159265f) r -= 6.2831853f; while (r < -3.14159265f) r += 6.2831853f; return r; };
+                    const float dyaw = wrap(yaw - view.rotation[1]) * 57.29578f, dpitch = wrap(pitch - view.rotation[0]) * 57.29578f;
+                    const float px = std::clamp(dyaw * 56 * 0.5f, -2000.0f, 2000.0f), py = std::clamp(-dpitch * 56 * 0.5f, -2000.0f, 2000.0f);
+                    if (std::fabs(dyaw) > 0.05f || std::fabs(dpitch) > 0.05f) engine.mouse_look(px, py);
+                    if (t + dt >= when + 1.5f)
+                        std::printf("aim:       %s off by yaw %.2f, pitch %.2f degrees at %.2f s\n", name.c_str(), dyaw, dpitch, t);
+                }
                 engine.tick(dt);
                 if (sounds) {
                     // Each second: what is playing, how far away and how loud
