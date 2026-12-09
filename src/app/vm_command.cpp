@@ -212,11 +212,28 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
     const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);
     const render::Mat4 vp = render::multiply(projection, render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
     scene::SoftRaster raster(w, h, {0, 0, 0});
+    // Lumos surfaces (see lumos_light): by scene draw, the actor's LumosType.
+    const LumosLight lumos = lumos_light(rt, engine.world());
+    std::map<std::size_t, int> lumos_type;
+    for (vm::Object* a : engine.world().actors)
+        if (const int type = rt.prop(a, "LumosType").as_int(); type != 0 && actor_drawn(rt, a))
+            if (auto it = level->actor_draws.find(std::string(vm::name_text(a->name))); it != level->actor_draws.end())
+                for (std::size_t d : it->second) lumos_type[d] = type;
+    std::vector<render::Vertex> lumos_verts;
     auto draw_level = [&](const render::Mat4& view) {
         for (int pass = 0; pass < 2; ++pass)
-            for (const auto& d : level->draws) {
+            for (std::size_t di = 0; di < level->draws.size(); ++di) {
+                const auto& d = level->draws[di];
                 const auto& m = level->meshes[d.mesh];
                 if (m.blend == unreal::BlendMode::Modulated) continue;
+                if (auto lt = lumos_type.find(di); lt != lumos_type.end() && (lumos.on || lt->second == 1)) {
+                    if (pass == 1 && lumos.on && lumos_vertices(lt->second, lumos, d.transform, m.vertices, lumos_verts))
+                        raster.draw(lumos_verts, m.indices,
+                                    m.texture >= 0 ? &level->textures[static_cast<std::size_t>(m.texture)].image : nullptr,
+                                    render::multiply(view, d.transform),
+                                    m.blend == unreal::BlendMode::Translucent ? render::Blend::Translucent : render::Blend::Alpha);
+                    continue;
+                }
                 if ((m.blend == unreal::BlendMode::Opaque || m.blend == unreal::BlendMode::Masked) != (pass == 0)) continue;
                 raster.draw(m.vertices, m.indices, m.texture >= 0 ? &level->textures[static_cast<std::size_t>(m.texture)].image : nullptr,
                             render::multiply(view, d.transform), scene::render_blend(m.blend));
@@ -258,8 +275,11 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
                 if (i < s3.elems.size()) scale[i] = s3.elems[i].as_float();
             }
             for (auto& c : scale) c *= rt.prop(a, "DrawScale").as_float();
-            const render::Mat4 mvp = render::multiply(vp, render::unreal_transform(location, rotation, scale));
+            const render::Mat4 to_world = render::unreal_transform(location, rotation, scale);
+            const render::Mat4 mvp = render::multiply(vp, to_world);
             const vm::Value& skins = rt.prop(a, "Skins");
+            const int lumos_type = rt.prop(a, "LumosType").as_int();
+            if (lumos_type == 1 && !lumos.on) return;
             for (std::size_t p = 0; p < pit->second->size(); ++p) {
                 const auto& part = (*pit->second)[p];
                 unreal::ObjectHandle source = part.material;
@@ -271,6 +291,13 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
                     it = materials.emplace(key, source ? scene::load_actor_material(rt.packages(), source, 0, merr) : std::nullopt).first;
                 }
                 if (it->second && it->second->blend == unreal::BlendMode::Modulated) continue;
+                if (lumos_type != 0 && lumos.on) {
+                    if (lumos_vertices(lumos_type, lumos, to_world, part.vertices, lumos_verts))
+                        raster.draw(lumos_verts, part.indices, it->second ? &it->second->image : nullptr, mvp,
+                                    it->second && it->second->blend == unreal::BlendMode::Translucent ? render::Blend::Translucent
+                                                                                                         : render::Blend::Alpha);
+                    continue;
+                }
                 raster.draw(part.vertices, part.indices, it->second ? &it->second->image : nullptr, mvp,
                             it->second ? scene::render_blend(it->second->blend) : render::Blend::Opaque);
             }
