@@ -117,6 +117,15 @@ public:
     // mixer either way).
     std::function<void(int handle, const media::AudioClip&, float fade_in, bool loop)> on_music_play;
     std::function<void(int handle, float fade_out)> on_music_stop;
+    // The songs playing now, by the names the game asked for (a testing aid:
+    // the verification harness checks music across loads and travel).
+    std::vector<std::string> songs_playing() const {
+        std::vector<std::string> out;
+        for (const auto& [h, m] : music_playing_) out.push_back(m.stab ? m.name + " (stab)" : m.name);
+        return out;
+    }
+    // Whether the level being played came from a saved game.
+    bool level_from_save() const { return from_save_level_; }
     // The options menu asks for another screen size ("setres 800x600x32f"):
     // the size the game lays itself out at, and full screen or a window.
     std::function<void(int width, int height, bool fullscreen)> on_set_resolution;
@@ -137,6 +146,7 @@ private:
     float saving_title_left_ = 0;  // seconds the "Saving" title (LevelAction 2) stays up
     static constexpr float kSavingTitleSeconds = 1.0f;
     bool loaded_from_save_ = false;  // ... and the level came from a saved game
+    bool from_save_level_ = false;   // the level being played came from a saved game (stays set)
     View compute_view();
     View view_;
     bool login(std::string& error, const std::string& options);
@@ -169,6 +179,7 @@ private:
     struct Song {
         bool stab = false;
         int voice = 0;  // the mixer's
+        std::string name;  // as the game named it
     };
     std::map<int, Song> music_playing_;
     int next_music_handle_ = 1;

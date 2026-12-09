@@ -1,0 +1,30 @@
+id = "train-03-load-save-book"
+title = "Load Game from the front end puts Harry back at the save book, playing"
+covers = ["HP3_Adv1Express", "load game", "music across loads"]
+reports = ["Lewis 2026-12-09: after Load Game to the first save book, the opening cutscene's music cue played in the background"]
+expect = "known-failure"
+start = "load:train-02-save-book"
+seconds = 40
+inputs = [
+  "key 87 30 33",   # W: walk forward once loaded
+]
+
+[[check]]
+name = "the saved train level loads"
+expr = "loaded HP3_Adv1Express by 18"
+
+[[check]]
+name = "the player controls Harry after loading"
+expr = "pawn-class harry at 25"
+
+[[check]]
+name = "Harry is at the save book"
+expr = "near 1997 0 -56 250 by 25"
+
+[[check]]
+name = "Harry walks when W is held"
+expr = "moved 150 from 30 to 33.5"
+
+[[check]]
+name = "the intro cutscene's music does not play after loading"
+expr = "no-music hogwarts_intro from 18"
