@@ -259,6 +259,8 @@ private:
     mutable bool polygon_traces_ = false;      // trace_level ignores solid space it starts in (see walk_or_fall)
     std::vector<Object*> collision_owners_;     // static meshes and volumes by triangle owner - 1
     std::vector<char> collision_owner_gone_;   // per owner: no longer blocks (refreshed each tick)
+    std::vector<char> collision_owner_volume_;  // per owner: a volume (a BlockingVolume), not a static mesh
+    mutable bool skip_volumes_ = false;         // trace_level ignores volumes (a mover that doesn't collide with actors)
     std::vector<Object*> collision_materials_;  // static mesh materials by triangle tag - 1
     void tick_anims(float dt);
     std::set<Object*> notifies_asked_;

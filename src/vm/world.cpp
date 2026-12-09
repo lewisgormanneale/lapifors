@@ -614,6 +614,7 @@ void set_vec(Value& v, const unreal::Vec3& x) {
 void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<unreal::ObjectRef>& refs) {
     mesh_collision = unreal::TriangleCollision{};
     collision_owners_.clear();
+    collision_owner_volume_.clear();
     collision_owner_gone_.clear();
     collision_materials_.clear();
     constexpr float kRotToRad = 2.0f * 3.14159265f / 65536.0f;
@@ -743,7 +744,9 @@ std::optional<unreal::BspHit> World::trace_level(const unreal::Vec3& start, cons
     // Static meshes and blocking volumes stop blocking when a script turns
     // their collision off or destroys them.
     auto gone = [this](std::uint32_t owner) {
-        return owner > 0 && owner <= collision_owner_gone_.size() && collision_owner_gone_[owner - 1];
+        if (owner == 0) return false;
+        if (owner <= collision_owner_gone_.size() && collision_owner_gone_[owner - 1]) return true;
+        return skip_volumes_ && owner <= collision_owner_volume_.size() && collision_owner_volume_[owner - 1];
     };
     if (auto m = mesh_collision.line_trace(start, end, gone); m && (!hit || m->time < hit->time)) hit = m;
     return hit;
@@ -778,6 +781,15 @@ void World::walk_or_fall(Object* a, float dt) {
     } polygon_mode{polygon_traces_};
     static const bool no_through = std::getenv("LAPIFORS_NO_THROUGH") != nullptr;
     polygon_traces_ = !no_through;
+    // Unreal's MoveActor checks volumes (blocking volumes) only for actors
+    // that collide with actors; the world (level, static meshes, movers)
+    // blocks every actor that collides with the world.
+    struct VolumeMode {
+        bool& flag;
+        bool old;
+        ~VolumeMode() { flag = old; }
+    } volume_mode{skip_volumes_, skip_volumes_};
+    skip_volumes_ = !prop(a, "bCollideActors").as_bool();
     unreal::Vec3 vel = vec_of(prop(a, "Velocity"));
     if (physics == kPhysWalking) {
         // Unreal's calcVelocity for walking: Acceleration (set by the
@@ -1352,6 +1364,13 @@ bool World::move_actor(Object* a, const unreal::Vec3& delta, bool slide) {
             ~PolygonMode() { flag = old; }
         } polygon_mode{polygon_traces_, polygon_traces_};
         polygon_traces_ = true;
+        // Volumes block only actors that collide with actors (as walking).
+        struct VolumeMode {
+            bool& flag;
+            bool old;
+            ~VolumeMode() { flag = old; }
+        } volume_mode{skip_volumes_, skip_volumes_};
+        skip_volumes_ = !prop(a, "bCollideActors").as_bool();
         const float drop = cylinder_drop(rt, a);
         // The earliest hit of a move by `m` from `from` (2 when clear).
         const auto first_hit = [&](const unreal::Vec3& from, const unreal::Vec3& m, unreal::Vec3& normal) {
@@ -1632,6 +1651,12 @@ void World::tick_physics(float dt) {
     // Which static meshes and blocking volumes scripts have switched off (read
     // once a tick: traces test many triangles).
     collision_owner_gone_.assign(collision_owners_.size(), 0);
+    if (collision_owner_volume_.size() != collision_owners_.size()) {
+        static Class* volume = rt.find_class("Engine", "Volume");
+        collision_owner_volume_.assign(collision_owners_.size(), 0);
+        for (std::size_t i = 0; i < collision_owners_.size(); ++i)
+            collision_owner_volume_[i] = volume && collision_owners_[i] && collision_owners_[i]->is_a(volume);
+    }
     for (std::size_t i = 0; i < collision_owners_.size(); ++i) {
         Object* o = collision_owners_[i];
         collision_owner_gone_[i] = prop(o, "bDeleteMe").as_bool() || !prop(o, "bCollideActors").as_bool() ||

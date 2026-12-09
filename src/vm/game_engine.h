@@ -129,6 +129,8 @@ private:
     bool load_game(int slot);
     bool first_tick_ = false;        // OnEnginePreFirstTick is still due
     int level_serial_ = 0;
+    float saving_title_left_ = 0;  // seconds the "Saving" title (LevelAction 2) stays up
+    static constexpr float kSavingTitleSeconds = 1.0f;
     bool loaded_from_save_ = false;  // ... and the level came from a saved game
     View compute_view();
     View view_;
