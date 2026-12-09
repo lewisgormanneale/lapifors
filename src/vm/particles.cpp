@@ -123,6 +123,10 @@ struct ParticleSystem::State {
         V3 start_spin{}, spin_rate{};
         V3 colour_multiplier{1, 1, 1};
         int subdivision = 0;
+        // BeamEmitter: the end point picked at spawn (an offset from the
+        // particle, or a place in the world), and which BeamEndPoints entry.
+        V3 beam_offset{};
+        int beam_end = -1;
     };
     std::vector<Particle> particles;
     bool initialized = false;
@@ -168,6 +172,148 @@ void ParticleSystem::reset(State& s) {
     s.initial_delay = u(random_);
 }
 
+// UE2's BeamEmitter picks one of BeamEndPoints for each particle it spawns,
+// by their Weight, and a random Offset within that entry's ranges (used by
+// PTEP_Offset, PTEP_Actor, PTEP_TraceOffset and PTEP_OffsetAsAbsolute).
+void ParticleSystem::pick_beam_end(State& s, std::size_t index, const void* reader) {
+    const Reader& r = *static_cast<const Reader*>(reader);
+    State::Particle& p = s.particles[index];
+    const Property* ep = r.p("BeamEndPoints");
+    const Value& ends = r.v("BeamEndPoints");
+    const Property* inner = ep ? ep->inner.get() : nullptr;
+    if (!inner || ends.elems.empty()) return;
+    float total = 0;
+    for (const Value& e : ends.elems) total += std::max(0.0f, member_f(inner, e, "Weight"));
+    std::size_t pick = 0;
+    if (total > 0) {
+        float x = std::uniform_real_distribution<float>(0, total)(random_);
+        for (std::size_t i = 0; i < ends.elems.size(); ++i) {
+            x -= std::max(0.0f, member_f(inner, ends.elems[i], "Weight"));
+            if (x <= 0) {
+                pick = i;
+                break;
+            }
+        }
+    }
+    p.beam_end = static_cast<int>(pick);
+    const Property* op = nullptr;
+    const Value* off = member(inner, ends.elems[pick], "Offset", &op);
+    const char* axes[3] = {"X", "Y", "Z"};
+    for (std::size_t a = 0; a < 3 && off; ++a) {
+        const Property* ap = nullptr;
+        if (const Value* m = member(op, *off, axes[a], &ap)) {
+            const float lo = member_f(ap, *m, "Min"), hi = member_f(ap, *m, "Max");
+            p.beam_offset[a] = hi > lo ? std::uniform_real_distribution<float>(lo, hi)(random_) : lo;
+        }
+    }
+}
+
+namespace {
+// How many points a beam is drawn through: its high frequency points when
+// it has high frequency noise, else its low frequency points when it has
+// that, else just its two ends.
+int beam_points(const Reader& r) {
+    auto any = [&](std::string_view n) {
+        for (const auto& [lo, hi] : r.range_vector(n))
+            if (lo != 0 || hi != 0) return true;
+        return false;
+    };
+    if (any("HighFrequencyNoiseRange")) return std::clamp(r.i("HighFrequencyPoints"), 2, 64);
+    if (any("LowFrequencyNoiseRange")) return std::clamp(r.i("LowFrequencyPoints"), 2, 64);
+    return 2;
+}
+}  // namespace
+
+int ParticleSystem::beam_max_pieces(const void* reader) { return beam_points(*static_cast<const Reader*>(reader)) - 1; }
+
+// One beam particle as pieces of a strip from where the particle is to its
+// end point (EBeamEndPointType: velocity, distance, offset, actor, trace
+// offset, absolute offset), bent by new low and high frequency noise each
+// frame as UE2 does. `look` has the particle's place, size and colour.
+void ParticleSystem::beam_pieces(State& s, std::size_t index, const ParticleSprite& look, const void* reader,
+                                 std::vector<ParticleSprite>& out) {
+    const Reader& r = *static_cast<const Reader*>(reader);
+    const State::Particle& p = s.particles[index];
+    const V3 start = look.location;
+    V3 end = add(start, p.velocity);
+    switch (r.i("DetermineEndPointBy")) {
+        case 0: end = add(start, p.velocity); break;  // PTEP_Velocity
+        case 1: {                                     // PTEP_Distance
+            const auto [lo, hi] = r.range("BeamDistance");
+            end = add(start, scale(normal(p.velocity), (lo + hi) * 0.5f));
+            break;
+        }
+        case 2: end = add(start, p.beam_offset); break;  // PTEP_Offset
+        case 3: {                                        // PTEP_Actor
+            end = add(start, p.beam_offset);
+            const Property* ep = r.p("BeamEndPoints");
+            const Value& ends = r.v("BeamEndPoints");
+            if (ep && ep->inner && p.beam_end >= 0 && static_cast<std::size_t>(p.beam_end) < ends.elems.size()) {
+                const Value* tag = member(ep->inner.get(), ends.elems[static_cast<std::size_t>(p.beam_end)], "ActorTag");
+                if (tag && tag->i != 0)
+                    for (Object* a : world_.actors)
+                        if (world_.prop(a, "Tag").i == tag->i && !world_.prop(a, "bDeleteMe").as_bool()) {
+                            const Value& l = world_.prop(a, "Location");
+                            if (l.elems.size() >= 3)
+                                end = add({l.elems[0].as_float(), l.elems[1].as_float(), l.elems[2].as_float()}, p.beam_offset);
+                            break;
+                        }
+            }
+            break;
+        }
+        case 4: {  // PTEP_TraceOffset
+            end = add(start, p.beam_offset);
+            if (auto hit = world_.trace(start, end)) end = hit->location;
+            break;
+        }
+        case 5: end = p.beam_offset; break;  // PTEP_OffsetAsAbsolute
+        default: break;
+    }
+    const int count = beam_points(r);
+    std::vector<V3> points(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(count - 1);
+        points[static_cast<std::size_t>(i)] = add(start, scale(sub(end, start), t));
+    }
+    auto noise = [&](const std::array<std::pair<float, float>, 3>& range) {
+        V3 n{};
+        for (std::size_t a = 0; a < 3; ++a)
+            if (range[a].second > range[a].first)
+                n[a] = std::uniform_real_distribution<float>(range[a].first, range[a].second)(random_);
+            else
+                n[a] = range[a].first;
+        return n;
+    };
+    if (count > 2) {
+        // Low frequency bends (a few points, the strip between them
+        // straight), then high frequency jitter on every point; the ends stay.
+        const auto low = r.range_vector("LowFrequencyNoiseRange");
+        const auto high = r.range_vector("HighFrequencyNoiseRange");
+        const int lf = std::clamp(r.i("LowFrequencyPoints"), 2, count);
+        std::vector<V3> bends(static_cast<std::size_t>(lf));
+        for (int k = 1; k + 1 < lf; ++k) bends[static_cast<std::size_t>(k)] = noise(low);
+        for (int i = 1; i + 1 < count; ++i) {
+            const float at = static_cast<float>(i) / static_cast<float>(count - 1) * static_cast<float>(lf - 1);
+            const int k = std::min(lf - 2, static_cast<int>(at));
+            const float f = at - static_cast<float>(k);
+            const V3 bend = add(scale(bends[static_cast<std::size_t>(k)], 1 - f), scale(bends[static_cast<std::size_t>(k + 1)], f));
+            points[static_cast<std::size_t>(i)] = add(add(points[static_cast<std::size_t>(i)], bend), noise(high));
+        }
+    }
+    const float u_scale = r.f("BeamTextureUScale") > 0 ? r.f("BeamTextureUScale") : 1.0f;
+    for (int i = 0; i + 1 < count; ++i) {
+        const V3 a = points[static_cast<std::size_t>(i)], b = points[static_cast<std::size_t>(i + 1)];
+        ParticleSprite piece = look;
+        piece.location = scale(add(a, b), 0.5f);
+        piece.velocity = sub(b, a);
+        piece.size = {look.size[0], std::sqrt(dot(piece.velocity, piece.velocity)) * 0.5f, 0};
+        piece.spin = 0;
+        piece.u0 = static_cast<float>(i) / static_cast<float>(count - 1) * u_scale;
+        piece.u1 = static_cast<float>(i + 1) / static_cast<float>(count - 1) * u_scale;
+        out.push_back(piece);
+    }
+}
+
 void ParticleSystem::spawn_particles(State& s, int count, float spread_dt) {
     if (s.particles.empty() || count <= 0) return;
     Reader r{world_, s.emitter};
@@ -207,6 +353,8 @@ void ParticleSystem::spawn_particles(State& s, int count, float spread_dt) {
     const bool random_subdivision = r.b("UseRandomSubdivision");
     const int sub_start = r.i("SubdivisionStart");
     const int sub_end = r.i("SubdivisionEnd") > 0 ? r.i("SubdivisionEnd") : subdivisions;
+    static Class* beam_class = world_.rt.find_class("Engine", "BeamEmitter");
+    const bool beam = beam_class && s.emitter->is_a(beam_class);
     const auto max = static_cast<int>(s.particles.size());
     for (int n = 0; n < count; ++n) {
         if (!respawn && s.spawned >= max) break;
@@ -258,6 +406,7 @@ void ParticleSystem::spawn_particles(State& s, int count, float spread_dt) {
         p.colour_multiplier = {uni(multiplier[0]), uni(multiplier[1]), uni(multiplier[2])};
         if (random_subdivision)
             p.subdivision = std::uniform_int_distribution<int>(sub_start, std::max(sub_start, sub_end - 1))(random_);
+        if (beam) pick_beam_end(s, static_cast<std::size_t>(&p - s.particles.data()), &r);
     }
 }
 
@@ -410,13 +559,15 @@ std::vector<ParticleDraw> ParticleSystem::draws() {
     Class* sprite = world_.rt.find_class("Engine", "SpriteEmitter");
     Class* spark = world_.rt.find_class("Engine", "SparkEmitter");
     Class* mesh = world_.rt.find_class("Engine", "MeshEmitter");
+    Class* beam = world_.rt.find_class("Engine", "BeamEmitter");
     for (auto& [o, sp] : states_) {
         State& s = *sp;
         if (!s.actor || world_.prop(s.actor, "bHidden").as_bool() || world_.prop(s.actor, "bDeleteMe").as_bool()) continue;
         if (s.particles.empty()) continue;
         Reader r{world_, s.emitter};
         const bool is_mesh = mesh && s.emitter->is_a(mesh);
-        if (!is_mesh && !(sprite && s.emitter->is_a(sprite)) && !(spark && s.emitter->is_a(spark))) continue;  // beams: not yet
+        const bool is_beam = beam && s.emitter->is_a(beam);
+        if (!is_mesh && !is_beam && !(sprite && s.emitter->is_a(sprite)) && !(spark && s.emitter->is_a(spark))) continue;
         ParticleDraw d;
         d.actor = s.actor;
         d.emitter = s.emitter;
@@ -425,6 +576,7 @@ std::vector<ParticleDraw> ParticleSystem::draws() {
         d.draw_scale = world_.prop(s.actor, "DrawScale").as_float();
         if (d.draw_scale <= 0) d.draw_scale = 1;
         d.spark = spark && s.emitter->is_a(spark);
+        d.beam = is_beam;
         d.u_subdivisions = std::max(1, r.i("TextureUSubdivisions"));
         d.v_subdivisions = std::max(1, r.i("TextureVSubdivisions"));
         d.direction = sprite && s.emitter->is_a(sprite) ? r.i("UseDirectionAs") : 0;
@@ -529,8 +681,10 @@ std::vector<ParticleDraw> ParticleSystem::draws() {
                 q.subdivision = p.subdivision;
             else if (subdivisions > 1)
                 q.subdivision = std::min(sub_end - 1, sub_start + static_cast<int>(t * static_cast<float>(sub_end - sub_start)));
-            d.particles.push_back(q);
+            if (is_beam) beam_pieces(s, static_cast<std::size_t>(&p - s.particles.data()), q, &r, d.particles);
+            else d.particles.push_back(q);
         }
+        if (is_beam) d.capacity = static_cast<int>(s.particles.size()) * beam_max_pieces(&r);
         out.push_back(std::move(d));
     }
     return out;
@@ -553,7 +707,7 @@ void particle_quads(const ParticleDraw& d, const std::array<float, 3>& eye, cons
         // first row is at the bottom. The game's art allows for it (the
         // spell gesture icons start spun half a turn to stand upright).
         V3 r = right, u = scale(up, -1);
-        if (d.spark || d.direction == 1) {
+        if (d.spark || d.beam || d.direction == 1) {
             // Stretched along where it is going.
             const V3 along = normal(p.velocity);
             const V3 side = normal(cross(along, sub(p.location, eye)));
@@ -581,7 +735,13 @@ void particle_quads(const ParticleDraw& d, const std::array<float, 3>& eye, cons
         // Top left, top right, bottom right, bottom left.
         const V3 at[4] = {add(sub(p.location, rx), uy), add(add(p.location, rx), uy), sub(add(p.location, rx), uy),
                           sub(sub(p.location, rx), uy)};
-        const float uv[4][2] = {{u0, v0}, {u0 + du, v0}, {u0 + du, v0 + dv}, {u0, v0 + dv}};
+        float uv[4][2] = {{u0, v0}, {u0 + du, v0}, {u0 + du, v0 + dv}, {u0, v0 + dv}};
+        if (d.beam) {
+            // Texture U along the beam (its far end is +uy), V across.
+            const float near = p.u0, far = p.u1;
+            const float beam_uv[4][2] = {{far, 0}, {far, 1}, {near, 1}, {near, 0}};
+            std::copy(&beam_uv[0][0], &beam_uv[0][0] + 8, &uv[0][0]);
+        }
         for (std::size_t k = 0; k < 4; ++k) {
             render::Vertex& v = vertices[i * 4 + k];
             for (std::size_t a = 0; a < 3; ++a) v.position[a] = at[k][a];

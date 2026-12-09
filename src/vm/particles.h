@@ -31,6 +31,9 @@ struct ParticleSprite {
     std::array<float, 3> rotation{};  // a mesh particle's pitch, yaw, roll (radians)
     std::array<float, 4> colour{1, 1, 1, 1};
     int subdivision = 0;
+    // A beam's piece: texture U runs from u0 at the near end to u1 at the
+    // far end (along its velocity), V across.
+    float u0 = 0, u1 = 1;
 };
 
 // One ParticleEmitter's particles this frame, and how to draw them.
@@ -45,6 +48,7 @@ struct ParticleDraw {
     int direction = 0;  // SpriteEmitter.UseDirectionAs
     std::array<float, 3> normal{0, 0, 1};  // for facing along a normal
     bool spark = false;                    // drawn as streaks along their velocity
+    bool beam = false;                     // BeamEmitter: pieces of a strip from each particle to its end point
     int capacity = 0;                      // MaxParticles: the most there can be
     std::vector<ParticleSprite> particles;
 };
@@ -73,6 +77,10 @@ private:
     void update(State& s, float dt);
     void spawn_particles(State& s, int count, float spread_dt);
     void reset(State& s);
+    // BeamEmitter (reader: the emitter's property Reader).
+    void pick_beam_end(State& s, std::size_t index, const void* reader);
+    void beam_pieces(State& s, std::size_t index, const ParticleSprite& look, const void* reader, std::vector<ParticleSprite>& out);
+    static int beam_max_pieces(const void* reader);
 };
 
 // Quads for one emitter's particles facing a camera with these axes, with
