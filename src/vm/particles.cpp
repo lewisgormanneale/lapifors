@@ -308,11 +308,13 @@ void ParticleSystem::update(State& s, float dt) {
         const int max = static_cast<int>(s.particles.size());
         float pps = r.f("ParticlesPerSecond");
         const float initial = r.f("InitialParticlesPerSecond");
+        const float steady = static_cast<float>(max) / std::max(0.01f, r.range("LifetimeRange").second);
         if (initial > 0 && !s.all_spawned_once) pps = initial;
-        if (pps <= 0 && r.b("AutomaticInitialSpawning")) {
-            const float life = std::max(0.01f, r.range("LifetimeRange").second);
-            pps = static_cast<float>(max) / life;
-        }
+        // With no ParticlesPerSecond, UE2 keeps the emitter full: the first
+        // MaxParticles come at InitialParticlesPerSecond (worked out when
+        // AutomaticInitialSpawning), then dead ones are respawned as they
+        // die (the spell cursor's sparkles go on however long you aim).
+        if (pps <= 0 && (r.b("AutomaticInitialSpawning") || (s.all_spawned_once && r.b("RespawnDeadParticles")))) pps = steady;
         if (s.trigger_spawn_left > 0) {
             const float extra = std::min(s.trigger_spawn_left, r.f("SpawnOnTriggerPPS") * dt);
             s.trigger_spawn_left -= extra;
@@ -542,7 +544,11 @@ void particle_quads(const ParticleDraw& d, const std::array<float, 3>& eye, cons
     const float du = 1.0f / static_cast<float>(d.u_subdivisions), dv = 1.0f / static_cast<float>(d.v_subdivisions);
     for (std::size_t i = 0; i < d.particles.size() && i < n; ++i) {
         const ParticleSprite& p = d.particles[i];
-        V3 r = right, u = up;
+        // A camera-facing sprite's texture runs down the screen's Y axis, as
+        // UE2 builds it from the camera's screen axes (Y down): unspun, its
+        // first row is at the bottom. The game's art allows for it (the
+        // spell gesture icons start spun half a turn to stand upright).
+        V3 r = right, u = scale(up, -1);
         if (d.spark || d.direction == 1) {
             // Stretched along where it is going.
             const V3 along = normal(p.velocity);

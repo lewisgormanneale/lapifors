@@ -255,11 +255,21 @@ int run_level(std::span<char*> args) {
     for (const auto& p : info.problems) std::printf("problem:   %s\n", p.c_str());
     for (const auto& t : traces) {
         const Vec3 from{t[0], t[1], t[2]}, to{t[3], t[4], t[5]};
-        if (auto hit = bsp_line_trace(m, from, to))
+        auto hit = bsp_line_trace(m, from, to);
+        if (hit) {
             std::printf("trace:     hit at (%.1f, %.1f, %.1f), time %.3f, normal (%.2f, %.2f, %.2f)\n", hit->location[0],
                         hit->location[1], hit->location[2], hit->time, hit->normal[0], hit->normal[1], hit->normal[2]);
-        else
+            if (hit->node >= 0 && static_cast<std::size_t>(hit->node) < m.nodes.size()) {
+                const auto& nd = m.nodes[static_cast<std::size_t>(hit->node)];
+                if (nd.surf >= 0 && static_cast<std::size_t>(nd.surf) < m.surfs.size()) {
+                    const auto& sf = m.surfs[static_cast<std::size_t>(nd.surf)];
+                    std::printf("           surface %d: %s, poly flags 0x%08x\n", nd.surf,
+                                sf.material ? pkg->object_path(sf.material).c_str() : "no material", sf.poly_flags);
+                }
+            }
+        } else {
             std::printf("trace:     clear\n");
+        }
     }
     if (!obj.empty()) {
         if (is_inside_lapifors_repo(obj)) {

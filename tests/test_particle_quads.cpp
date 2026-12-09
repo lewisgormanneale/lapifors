@@ -45,9 +45,10 @@ int main() {
     lapifors::vm::particle_quads(d, {0, 0, 0}, right, up, v, idx);
     check(v.size() == 12, "four vertices for every particle the emitter can have");
     check(idx.size() == 18, "two triangles for every particle");
-    // Top left corner: back along right, up along up.
-    check(near(v[0].position[0], 100) && near(v[0].position[1], -10) && near(v[0].position[2], 20), "top left corner");
-    check(near(v[2].position[1], 10) && near(v[2].position[2], -20), "bottom right corner");
+    // The texture's first corner: back along right and down the screen, as
+    // UE2's sprites take the camera's screen axes (Y down).
+    check(near(v[0].position[0], 100) && near(v[0].position[1], -10) && near(v[0].position[2], -20), "first texture corner");
+    check(near(v[2].position[1], 10) && near(v[2].position[2], 20), "opposite texture corner");
     check(near(v[0].uv[0], 0.5f) && near(v[0].uv[1], 0.5f) && near(v[2].uv[0], 1) && near(v[2].uv[1], 1),
           "texture coordinates of the subdivision");
     check(v[0].colour[0] == 255 && v[0].colour[1] == 128 && v[0].colour[2] == 0, "colour");
