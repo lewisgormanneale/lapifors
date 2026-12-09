@@ -78,7 +78,7 @@ int usage() {
                  "                                     [--dump CLASS] [--debug-console]\n"
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
-                 "                                     [--look-at ACTOR[,DISTANCE]] [--sounds]\n"
+                 "                                     [--look-at ACTOR[,DISTANCE]] [--sounds] [--trigger T,EVENT]\n"
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
@@ -103,6 +103,7 @@ int usage() {
                  "puts the player's pawn at X,Y,Z at time T, --look moves the mouse DX,DY\n"
                  "pixels a tick from FROM to TO seconds, --exec runs a console command at T,\n"
                  "--probe prints what a trace from X,Y,Z (down, or by DX,DY,DZ) meets at time T.\n"
+                 "--trigger sends EVENT (as the level's TriggerEvent) at time T.\n"
                  "--dump '*' prints every actor.\n"
                  "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
                  "(load_object logs object loading).\n"
@@ -601,6 +602,7 @@ int run_vm(std::span<char*> args) {
         std::vector<Probe> probes;  // --probe: what a trace from a point meets, at a time
         // Console commands run at a time ("--exec 60,summon x").
         std::vector<std::pair<float, std::string>> execs;
+        std::vector<std::pair<float, std::string>> triggers;
         // Mouse look: pixels per tick from t0 to t1.
         struct Look { float dx, dy, t0, t1; };
         std::vector<Look> looks;
@@ -657,6 +659,11 @@ int run_vm(std::span<char*> args) {
                 const auto comma = text.find(',');
                 if (comma == std::string::npos) return usage();
                 execs.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
+            } else if (opt == "--trigger") {
+                const std::string text = args[i + 1];
+                const auto comma = text.find(',');
+                if (comma == std::string::npos) return usage();
+                triggers.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
             } else if (opt == "--shot-at") {
                 const std::string text = args[i + 1];
                 const auto comma = text.find(',');
@@ -744,6 +751,13 @@ int run_vm(std::span<char*> args) {
                         when = -1;
                         std::printf("exec:      %s at %.2f s -> %s\n", command.c_str(), t,
                                     rt.console_command ? rt.console_command(command).c_str() : "(no console)");
+                    }
+                for (auto& [when, event] : triggers)
+                    if (when >= 0 && t >= when && engine.world().level) {
+                        when = -1;
+                        std::printf("trigger:   %s at %.2f s\n", event.c_str(), t);
+                        rt.call(engine.world().level, "TriggerEvent",
+                                {vm::Value::name(vm::intern(event)), vm::Value::object(engine.world().level), vm::Value::object(nullptr)});
                     }
                 for (const auto& lk : looks)
                     if (t >= lk.t0 && t < lk.t1) engine.mouse_look(lk.dx, lk.dy);

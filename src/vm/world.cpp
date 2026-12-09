@@ -1557,6 +1557,8 @@ void World::tick_physics(float dt) {
         else if (physics == kPhysTrailer) trail_owner(a);
         else if ((physics == kPhysWalking || physics == kPhysFalling) && prop(a, "bCollideWorld").as_bool()) walk_or_fall(a, dt);
         else if (physics == kPhysFlying || physics == kPhysSwimming) fly_or_swim(a, dt);
+        static Class* interpolation_manager = rt.find_class("kwGame", "InterpolationManager");
+        if (interpolation_manager && a->is_a(interpolation_manager)) follow_spline(a, dt);
         // Turning: a pawn with a controller is turned by it (World::turn_pawn);
         // movers and interpolating actors follow their keys.
         if (physics != 0 && physics != kPhysMovingBrush && physics != kPhysInterpolating && !(prop(a, "Controller").o && a->is_a(pawn_class())))
@@ -2280,6 +2282,14 @@ void register_engine_natives(Runtime& rt) {
     });
     reg("LevelInfo", "GetLocalURL", [&rt](Frame&, Object*, Args&, Value& r) {
         r = Value::string(rt.world ? W(rt).map_name : "");
+    });
+    // The advanced options' actor detail: UE2 stores the new DetailMode and
+    // tells the game (GameInfo.DetailChange removes or restores the
+    // bHighDetail/bSuperHighDetail actors).
+    reg("LevelInfo", "DetailChange", [&rt](Frame&, Object* self, Args& a, Value&) {
+        if (!self) return;
+        rt.prop(self, "DetailMode") = Value::byte(static_cast<std::uint8_t>(a[0]->as_int()));
+        if (Object* game = rt.prop(self, "Game").o) rt.call(game, "DetailChange", {});
     });
     reg("LevelInfo", "IsSoftwareRendering", [](Frame&, Object*, Args&, Value& r) { r = Value::boolean(false); });
     reg("LevelInfo", "IsDemoBuild", [](Frame&, Object*, Args&, Value& r) { r = Value::boolean(false); });
