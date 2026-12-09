@@ -1276,6 +1276,9 @@ bool World::find_spot(Object* a, unreal::Vec3& spot) {
     // little further so the cylinder ends just clear of the surface.
     unreal::Vec3 at = spot, push{};
     for (int i = 0; i < 3; ++i) {
+        // A centre inside solid space (behind a wall, or outside the level)
+        // has no spot: FindSpot's point check fails there.
+        if (model && unreal::bsp_point_solid(*model, {at[0], at[1], at[2] - drop})) return false;
         if (!overlap(at, push)) {
             spot = at;
             return true;
@@ -1564,6 +1567,24 @@ void World::update_touching() {
     touching_ = std::move(now);
 }
 
+// Unreal's performPhysics ends by testing the actor's zone KillZ: below it the
+// actor FellOutOfWorld (a pawn dies, anything else is destroyed). bSoftKillZ
+// gives a falling actor 2000 units of grace; one that has landed gets none.
+void World::check_kill_z(Object* a, float old_z) {
+    if (prop(a, "bDeleteMe").as_bool() || prop(a, "bIgnoreOutOfWorld").as_bool()) return;
+    const Value& region = prop(a, "Region");
+    Object* zone = region.type == ValueType::Struct && !region.elems.empty() ? region.elems[0].o : nullptr;
+    if (!zone) zone = level;
+    if (!zone) return;
+    const float kill_z = prop(zone, "KillZ").as_float();
+    const float z = vec_of(prop(a, "Location"))[2];
+    const bool soft = prop(zone, "bSoftKillZ").as_bool() && prop(a, "Physics").as_int() == kPhysFalling && old_z >= kill_z - 2000.0f;
+    if (z >= (soft ? kill_z - 2000.0f : kill_z)) return;
+    if (std::getenv("LAPIFORS_PHYS_LOG"))
+        std::fprintf(stderr, "phys: %s fell out of the world at z %.0f (KillZ %.0f)\n", rt.describe(Value::object(a)).c_str(), z, kill_z);
+    rt.call(a, "FellOutOfWorld", {Value::byte(static_cast<std::uint8_t>(prop(zone, "KillZType").as_int()))});
+}
+
 void World::tick_physics(float dt) {
     if (!model || dt <= 0) return;
     // Which static meshes and blocking volumes scripts have switched off (read
@@ -1579,9 +1600,16 @@ void World::tick_physics(float dt) {
     for (Object* a : std::vector<Object*>(actors)) {
         if (prop(a, "bDeleteMe").as_bool()) continue;
         const int physics = prop(a, "Physics").as_int();
+        const float old_z = vec_of(prop(a, "Location"))[2];
         if (physics == kPhysProjectile) move_projectile(a, dt);
         else if (physics == kPhysTrailer) trail_owner(a);
-        else if ((physics == kPhysWalking || physics == kPhysFalling) && prop(a, "bCollideWorld").as_bool()) walk_or_fall(a, dt);
+        else if ((physics == kPhysWalking || physics == kPhysFalling) && prop(a, "bCollideWorld").as_bool()) {
+            // A faller whose centre is inside solid space (placed there) is
+            // stuck, as Unreal's move checks hit at once from inside solid.
+            const unreal::Vec3 at = vec_of(prop(a, "Location"));
+            if (!(physics == kPhysFalling && unreal::bsp_point_solid(*model, {at[0], at[1], at[2] - cylinder_drop(rt, a)})))
+                walk_or_fall(a, dt);
+        }
         else if (physics == kPhysFlying || physics == kPhysSwimming) fly_or_swim(a, dt);
         static Class* interpolation_manager = rt.find_class("kwGame", "InterpolationManager");
         if (interpolation_manager && a->is_a(interpolation_manager)) follow_spline(a, dt);
@@ -1589,6 +1617,7 @@ void World::tick_physics(float dt) {
         // movers and interpolating actors follow their keys.
         if (physics != 0 && physics != kPhysMovingBrush && physics != kPhysInterpolating && !(prop(a, "Controller").o && a->is_a(pawn_class())))
             physics_rotation(a, dt);
+        if (physics != 0) check_kill_z(a, old_z);
     }
     // Bump once when an actor walks into a mover (not every tick it pushes).
     for (const auto& [pawn, mover] : mover_contacts_now_) {
