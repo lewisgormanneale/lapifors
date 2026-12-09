@@ -757,31 +757,59 @@ void World::walk_or_fall(Object* a, float dt) {
     polygon_traces_ = !no_through;
     unreal::Vec3 vel = vec_of(prop(a, "Velocity"));
     if (physics == kPhysWalking) {
-        // Acceleration (set by the controller) drives horizontal velocity.
-        const unreal::Vec3 acc = vec_of(prop(a, "Acceleration"));
-        const float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1]);
-        float ground_speed = prop(a, "GroundSpeed").as_float();
-        // A walking pawn (bIsWalking) moves at WalkingPct of its speed.
+        // Unreal's calcVelocity for walking: Acceleration (set by the
+        // controller, bounded to AccelRate) pushes the velocity, which bends
+        // toward the acceleration's direction by the volume's GroundFriction
+        // and is capped at GroundSpeed x DesiredSpeed (x WalkingPct when
+        // walking). With no acceleration the pawn brakes by twice the
+        // friction per second (KW's bUseAccelRateForWalkingBrake brakes by
+        // AccelRate instead).
+        unreal::Vec3 acc = vec_of(prop(a, "Acceleration"));
+        acc[2] = 0;
+        float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1]);
+        const float accel_rate = std::max(0.0f, prop(a, "AccelRate").as_float());
+        if (acc_len > accel_rate && acc_len > 0) {
+            acc[0] *= accel_rate / acc_len;
+            acc[1] *= accel_rate / acc_len;
+            acc_len = accel_rate;
+        }
+        float max_speed = prop(a, "GroundSpeed").as_float();
+        const float desired = prop(a, "DesiredSpeed").as_float();
+        if (desired > 0) max_speed *= desired;
         if (prop(a, "bIsWalking").as_bool()) {
             const float pct = prop(a, "WalkingPct").as_float();
-            if (pct > 0) ground_speed *= pct;
+            if (pct > 0) max_speed *= pct;
         }
-        if (acc_len > 0.01f) {
-            const float accel_rate = std::max(1.0f, prop(a, "AccelRate").as_float());
-            const float speed = ground_speed * std::min(1.0f, acc_len / accel_rate);
-            vel[0] = acc[0] / acc_len * speed;
-            vel[1] = acc[1] / acc_len * speed;
-        } else {
-            // No acceleration: brake as Unreal's calcVelocity does, by twice
-            // the volume's GroundFriction (8 by default) per second, to a stop.
-            float friction = 8.0f;
-            if (Object* volume = prop(a, "PhysicsVolume").o) {
-                const float f = prop(volume, "GroundFriction").as_float();
-                if (f > 0) friction = f;
+        float friction = 8.0f;
+        if (Object* volume = prop(a, "PhysicsVolume").o) {
+            const float f = prop(volume, "GroundFriction").as_float();
+            if (f > 0) friction = f;
+        }
+        vel[2] = 0;
+        if (acc_len < 0.01f) {
+            const unreal::Vec3 old = vel;
+            if (prop(a, "bUseAccelRateForWalkingBrake").as_bool()) {
+                const float sp = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1]);
+                const float k = sp > 0 ? std::max(0.0f, sp - accel_rate * dt) / sp : 0.0f;
+                vel[0] *= k;
+                vel[1] *= k;
+            } else {
+                vel[0] -= 2.0f * vel[0] * dt * friction;
+                vel[1] -= 2.0f * vel[1] * dt * friction;
             }
-            const float keep = std::max(0.0f, 1.0f - 2.0f * friction * dt);
-            vel[0] *= keep;
-            vel[1] *= keep;
+            if (old[0] * vel[0] + old[1] * vel[1] <= 0) vel = {0, 0, 0};
+        } else {
+            const float sp = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1]);
+            const float k = std::min(1.0f, dt * friction);
+            vel[0] -= (vel[0] - acc[0] / acc_len * sp) * k;
+            vel[1] -= (vel[1] - acc[1] / acc_len * sp) * k;
+            vel[0] += acc[0] * dt;
+            vel[1] += acc[1] * dt;
+        }
+        const float sp = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1]);
+        if (sp > max_speed && sp > 0) {
+            vel[0] *= max_speed / sp;
+            vel[1] *= max_speed / sp;
         }
         vel[2] = 0;
     } else {

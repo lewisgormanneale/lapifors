@@ -154,7 +154,11 @@ mover code was compared line by line with UE2's `physWalking`,
    ground speed; Lapifors sets velocity straight to the acceleration
    direction. With the game's AccelRate (the pawn reaches full speed in
    about a tenth of a second) the difference is a few frames of turning.
-   Open, low priority.
+   *Fixed:* walking now runs calcVelocity: Acceleration bounded to
+   AccelRate (the game's scripts set it far above, e.g. `* 10000`, so the
+   engine must bound it), velocity bent toward it by GroundFriction, capped
+   at GroundSpeed x DesiredSpeed (x WalkingPct), braking by twice the
+   friction (or by AccelRate with KW's bUseAccelRateForWalkingBrake).
 4. **Stepping.** Lapifors steps onto anything below MaxStepHeight (35) by
    looking for a floor under the target; UE2 steps up, moves, and steps
    down again, failing the step if the top is a wall. The two agree except
