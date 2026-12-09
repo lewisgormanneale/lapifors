@@ -55,7 +55,8 @@ int usage() {
     std::fprintf(stderr,
                  "usage: lapifors run [system folder] [--map MAP.unr] [--size WxH]\n"
                  "                    [--seconds S --screenshot FILE] [--debug-console]\n"
-                 "                    [--skip-cutscenes] [--show-collision] [--fullscreen | --windowed]\n"
+                 "                    [--skip-cutscenes] [--show-collision] [--dev-tools]\n"
+                 "                    [--fullscreen | --windowed]\n"
                  "       lapifors run --test FILE\n"
                  "\n"
                  "Runs the game in a window, starting from the game's first map (the intro\n"
@@ -69,6 +70,9 @@ int usage() {
                  "including ones the game makes unskippable, such as the train intro.\n"
                  "--show-collision draws characters and triggers as plain cylinders (their\n"
                  "collision shapes): green the player, orange others, blue rings triggers.\n"
+                 "--dev-tools lets F1 (or `) open Lapifors' developer tools menu: go to any\n"
+                 "level, teleport, skip a cutscene, god mode, noclip, game speed, collision\n"
+                 "shapes, frame rate and position. The game holds still while it is open.\n"
                  "--fullscreen or --windowed starts that way whatever the game's options say.\n"
                  "--test draws a made-up 2D layer (every blend style, a movie-style image)\n"
                  "on the GPU without a window, checks it against the CPU drawing of the\n"
@@ -910,13 +914,14 @@ int run_run(std::span<char*> args_in) {
     std::string map_arg, shot;
     float seconds = 0;
     int width = 0, height = 0;
-    bool debug_console = false, skip_cutscenes = false, show_collision = false;
+    bool debug_console = false, skip_cutscenes = false, show_collision = false, dev_tools = false;
     bool force_fullscreen = false, force_windowed = false;
     std::vector<char*> rest;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (std::string_view(args[i]) == "--debug-console") debug_console = true;
         else if (std::string_view(args[i]) == "--skip-cutscenes") skip_cutscenes = true;
         else if (std::string_view(args[i]) == "--show-collision") show_collision = true;
+        else if (std::string_view(args[i]) == "--dev-tools") dev_tools = true;
         else if (std::string_view(args[i]) == "--fullscreen") force_fullscreen = true;
         else if (std::string_view(args[i]) == "--windowed") force_windowed = true;
         else rest.push_back(args[i]);
@@ -1020,6 +1025,8 @@ int run_run(std::span<char*> args_in) {
         vm::GameEngine engine(rt);
         if (debug_console) engine.enable_debug_console();
         if (skip_cutscenes) engine.allow_any_cutscene_skip();
+        engine.dev_tools().enabled = dev_tools;
+        engine.dev_tools().show_collision = show_collision;
         // A new screen size from the options menu: the game lays itself out
         // at that size; the window keeps its scale (or goes full screen).
         engine.on_set_resolution = [&](int w, int h, bool full) {
@@ -1052,7 +1059,7 @@ int run_run(std::span<char*> args_in) {
                 const float dt = 1.0f / 30;
                 for (float t = 0; t < seconds && !engine.quit_requested(); t += dt) engine.tick(dt);
                 const render::Mat4 vp = level.queue(engine, width, height);
-                if (show_collision) level.queue_debug_shapes(engine);
+                if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
                 engine.draw(width, height, frame);
                 draw2d.draw(frame);
                 int w = 0, h = 0;
@@ -1133,7 +1140,7 @@ int run_run(std::span<char*> args_in) {
                     int pw = width, ph = height;
                     SDL_GetWindowSizeInPixels(window, &pw, &ph);
                     const render::Mat4 vp = level.queue(engine, pw, ph);
-                    if (show_collision) level.queue_debug_shapes(engine);
+                    if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
                     engine.draw(width, height, frame);
                     draw2d.draw(frame);
                     if (!renderer->render_frame(vp, black, error)) {
