@@ -1,4 +1,3 @@
-#include <cstdio>
 #include "vm/particles.h"
 
 #include <algorithm>
@@ -333,10 +332,6 @@ void ParticleSystem::update(State& s, float dt) {
     }
     // Done for good: no particles left and none to come.
     const bool can_spawn = !disabled && (r.b("RespawnDeadParticles") || s.spawned < static_cast<int>(s.particles.size()));
-    static const bool log = std::getenv("LAPIFORS_EMITTER_LOG") != nullptr;
-    if (log && s.actor && world_.rt.describe(Value::object(s.actor)).find(std::getenv("LAPIFORS_EMITTER_LOG")) != std::string::npos)
-        std::fprintf(stderr, "emitter: %s %s alive %d spawned %d max %zu inactive %d wait %.2f\n", world_.rt.describe(Value::object(s.actor)).c_str(),
-                     world_.rt.describe(Value::object(s.emitter)).c_str(), alive, s.spawned, s.particles.size(), s.inactive, s.reset_wait);
     if (alive == 0 && !can_spawn && s.spawned > 0 && !s.inactive) {
         s.inactive = true;
         if (r.b("AutoReset")) {
