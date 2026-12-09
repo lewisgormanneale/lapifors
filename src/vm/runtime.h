@@ -224,6 +224,11 @@ public:
     void goto_state(Object* self, NameId state, NameId label = 0);
 
     void register_native(std::string_view class_name, std::string_view function, NativeFn fn);
+    // Runs `fn` in place of a script (non-native) function, for the few places
+    // Lapifors deliberately differs from the game's scripts (such as offering
+    // more screen sizes than the game's fixed list).
+    void register_script_override(std::string_view class_name, std::string_view function, NativeFn fn);
+    const NativeFn* script_override(const Function& fn) const;
     void register_iterator(std::string_view class_name, std::string_view function, IteratorFn fn);
     const IteratorFn* iterator(const Function& fn) const;
 

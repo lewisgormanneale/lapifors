@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 
+#include "platform/screen_sizes.h"
 #include "platform/text.h"
 
 namespace lapifors::vm {
@@ -852,6 +853,22 @@ void register_gui_natives(Runtime& rt) {
     reg("GUIController", "GetCurrentRes", [&rt](Frame&, Object*, Args&, Value& r) {
         const int w = rt.gui ? static_cast<int>(rt.gui->res_x) : 640, h = rt.gui ? static_cast<int>(rt.gui->res_y) : 480;
         r = Value::string(std::to_string(w) + "x" + std::to_string(h));
+    });
+    // The Video options page offers a fixed list of five sizes (512x384 to
+    // 1280x960) in its script; Lapifors offers the same list as its launcher,
+    // wide screens included. Otherwise as the script: keep the selection.
+    rt.register_script_override("Tab_OptionsSoundVid", "CheckSupportedResolutions", [&rt](Frame&, Object* self, Args&, Value&) {
+        Object* combo = self ? rt.prop(self, "cbResolution").o : nullptr;
+        if (!combo) return;
+        auto call = [&rt](Object* o, const char* name, std::vector<Value> args) {
+            return rt.call(o, rt.find_function(o, intern(name)), std::move(args));
+        };
+        Object* edit = rt.prop(combo, "Edit").o;
+        const std::string current = edit ? call(edit, "GetText", {}).s : std::string();
+        const int count = call(combo, "ItemCount", {}).i;
+        if (count > 0) call(combo, "RemoveItem", {Value::integer(0), Value::integer(count)});
+        for (const ScreenSize& s : kScreenSizes) call(combo, "AddItem", {Value::string(s.text())});
+        call(combo, "SetText", {Value::string(current)});
     });
     reg("GUIController", "GetMapList", [](Frame&, Object*, Args&, Value&) {});
     reg("GUIController", "MouseEmulation", [](Frame&, Object*, Args&, Value&) {});

@@ -41,6 +41,7 @@
 #include "launcher/window_icon.h"
 #include "platform/paths.h"
 #include "platform/png.h"
+#include "platform/screen_sizes.h"
 #include "platform/text.h"
 
 namespace lapifors {
@@ -814,7 +815,6 @@ private:
     void refresh_data() {
         data_ = read_import_info();
         saves_ = list_saves();
-        maps_ = list_maps();
     }
 
     void poll_background() {
@@ -1301,10 +1301,8 @@ private:
         }
         std::string extra;
         if (settings_.debug_console) extra += "Developer console";
-        if (settings_.skip_cutscenes) extra += std::string(extra.empty() ? "" : ", ") + "skip any cutscene";
         if (settings_.show_collision) extra += std::string(extra.empty() ? "" : ", ") + "collision shapes";
         if (settings_.dev_tools) extra += std::string(extra.empty() ? "" : ", ") + "dev tools (F1)";
-        if (!settings_.start_map.empty()) extra += std::string(extra.empty() ? "" : ", ") + "starts at " + settings_.start_map;
         const float avail = body.x + left_w - x;
         text_.draw(FontId::Bold, 14, x, play.y + 14, text_.elide(FontId::Bold, 14, mode, avail), kText);
         text_.draw(FontId::Body, 13, x, play.y + 36, text_.elide(FontId::Body, 13, extra.empty() ? "Press Enter to play" : extra, avail),
@@ -1591,23 +1589,15 @@ private:
         segmented("display", {cx - 300, y + 2, 300, 36},
                   {{"game", "As in game"}, {"window", "Window"}, {"fullscreen", "Full screen"}}, settings_.display);
         y += 70;
-        label(x, y, desc_w, "Resolution", "The size the game lays itself out at. The window scales it to fit.");
+        label(x, y, desc_w, "Resolution", "The same sizes as the game's Video options. \"As in game\" uses the one chosen there.");
         {
-            std::vector<Option> res{{"", "Game's own setting"}};
-            for (const char* s : {"640x480", "800x600", "1024x768", "1280x720", "1280x960", "1600x900", "1600x1200", "1920x1080", "2560x1440"}) {
-                std::string l = s;
-                l.replace(l.find('x'), 1, " \xC3\x97 ");
-                res.push_back({s, l});
-            }
+            // The same sizes as the game's Video options.
+            std::vector<Option> res{{"", "As in game"}};
+            for (const ScreenSize& s : kScreenSizes)
+                res.push_back({s.text(), std::to_string(s.w) + " \xC3\x97 " + std::to_string(s.h)});
             dropdown("resolution", {cx - 300, y + 2, 300, 36}, res, &settings_.resolution);
         }
         y += 76;
-
-        section(x, y, "GAMEPLAY");
-        y += label(x, y, desc_w, "Skip any cutscene",
-                   "Enter skips every cutscene, including ones the game normally makes you watch, like the train intro.");
-        toggle("skip", cx - 46, y - 44, settings_.skip_cutscenes);
-        y += 26;
 
         section(x, y, "DEVELOPER");
         y += label(x, y, desc_w, "Dev tools menu",
@@ -1620,14 +1610,7 @@ private:
         y += label(x, y, desc_w, "Show collision shapes",
                    "Draws characters as their collision cylinders: green for Harry, orange for others, blue rings for triggers.");
         toggle("collision", cx - 46, y - 44, settings_.show_collision);
-        y += 18;
-        label(x, y, desc_w, "Start at map", "Skip the intro and menus and start on a level.");
-        {
-            std::vector<Option> maps{{"", "The intro and main menu"}};
-            for (const auto& m : maps_) maps.push_back({m, m});
-            dropdown("map", {cx - 300, y + 2, 300, 36}, maps, &settings_.start_map);
-        }
-        y += 76;
+        y += 26;
 
         section(x, y, "LAUNCHER");
         label(x, y, desc_w, "When the game starts", "Get the launcher out of the way while you play.");
@@ -1853,7 +1836,6 @@ private:
     Settings settings_;
     ImportInfo data_;
     std::vector<SaveInfo> saves_;
-    std::vector<std::string> maps_;
     Game game_ = Game::Azkaban;
     Tab tab_ = Tab::Overview;
 

@@ -281,6 +281,12 @@ public:
             (*nf)(callee, callee.self, args, result);
             return result;
         }
+        if (const NativeFn* ov = rt_.script_override(*fn)) {
+            std::vector<Value*> args;
+            for (const Property* p : fn->params) args.push_back(&callee.locals[static_cast<std::size_t>(p->slot)]);
+            (*ov)(callee, callee.self, args, result);
+            return result;
+        }
         execute(callee);
         if (fn->return_value) {
             Value r = callee.locals[static_cast<std::size_t>(fn->return_value->slot)];
