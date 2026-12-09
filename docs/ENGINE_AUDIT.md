@@ -69,6 +69,13 @@ Items marked *(fixed)* are done; the text says what the gap was.
    would overlap blocking geometry or actors (returns false) and updates
    Touching and the actor's volume at once. KWPawn's mount code, the spell
    cursor's gestures, FlyToDelegate, Retractum and the fire crabs use them.
+   *Partly fixed:* `SetLocation` now runs Unreal's FindSpot for actors that
+   collide with the world (nudged out of a wall, or refused, which KWPawn's
+   MountSetLocation relies on) and updates Touching at once. `Move` and
+   `MoveSmooth` sweep against world geometry only with
+   `LAPIFORS_MOVE_COLLIDE=1`: with it on, the mount's root-bone moves catch
+   the crate's top edge and the climb stalls, so the climb's path needs
+   checking against the original first.
 6. *(fixed)* **Pause and time dilation are ignored.** The game pauses with
    `Level.Pauser` (the Marauder's Map, the debug pause button, menus through
    `SetPause`); UE2 then stops game time and ticks only the player's

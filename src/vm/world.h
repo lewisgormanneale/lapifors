@@ -237,6 +237,8 @@ struct World {
     bool player_can_see(Object* actor);
     // SetCollision/SetCollisionSize: touch and untouch at once.
     void touch_now(Object* actor);
+    bool find_spot(Object* actor, unreal::Vec3& spot);
+    bool move_actor(Object* actor, const unreal::Vec3& delta, bool slide);
 
 private:
     bool ticked_ = false;
