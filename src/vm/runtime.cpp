@@ -578,6 +578,12 @@ struct Runtime::Impl {
             Property* p = owner.find_property(intern(tp.name));
             if (!p || tp.array_index >= p->array_dim) continue;
             Value& slot = slots[static_cast<std::size_t>(p->slot + tp.array_index)];
+            if (!tag_fits(tp.type, p->kind)) {
+                // Unreal skips a value whose tag type differs from the class's
+                // property ("Type mismatch"), leaving the inherited default.
+                if (rt.log) rt.log("default " + tp.name + " of " + owner.path + ": type mismatch, skipped");
+                continue;
+            }
             if (p->kind == PropKind::Bool) {
                 slot = Value::boolean(tp.bool_value);
                 continue;
@@ -599,6 +605,24 @@ struct Runtime::Impl {
         auto start = unreal::skip_object_header(e, bytes);
         if (!start) return;
         apply_tagged(pkg, bytes, *start, c, o.props);
+    }
+
+    // Whether a tagged value's type can fill a property of this kind.
+    static bool tag_fits(unreal::PropertyType t, PropKind k) {
+        using T = unreal::PropertyType;
+        switch (k) {
+            case PropKind::Byte: return t == T::Byte;
+            case PropKind::Int: return t == T::Int;
+            case PropKind::Bool: return t == T::Bool;
+            case PropKind::Float: return t == T::Float;
+            case PropKind::Object: case PropKind::Class: return t == T::Object || t == T::Class;
+            case PropKind::Name: return t == T::Name;
+            case PropKind::String: return t == T::Str;
+            case PropKind::Struct: return t == T::Struct || t == T::Vector || t == T::Rotator;
+            case PropKind::Array: return t == T::Array;
+            case PropKind::Delegate: return t == T::Delegate;
+            default: return true;
+        }
     }
 
     std::map<std::string, std::size_t> missing_natives;

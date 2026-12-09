@@ -150,6 +150,12 @@ std::optional<PropertyList> read_properties(const Package& pkg, std::span<const 
     Archive ar(src);
     ar.seek(offset);
     for (int count = 0; count < kMaxProperties; ++count) {
+        // A struct value can stop at the end of its tag's size without the
+        // closing None (seen in some map actors' Region); what was read stands.
+        if (count > 0 && static_cast<std::size_t>(ar.tell()) == data.size()) {
+            list.end_ = data.size();
+            return list;
+        }
         std::int32_t name_index = ar.compact_index();
         if (!ar.ok() || name_index < 0 || static_cast<std::size_t>(name_index) >= pkg.names().size()) {
             error = "bad property name";
