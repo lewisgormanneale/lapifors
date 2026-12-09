@@ -92,10 +92,8 @@ Settings load_settings() {
         if (k == "display") s.display = v;
         else if (k == "resolution") s.resolution = v;
         else if (k == "debug_console") s.debug_console = parse_bool(v);
-        else if (k == "skip_cutscenes") s.skip_cutscenes = parse_bool(v);
         else if (k == "show_collision") s.show_collision = parse_bool(v);
         else if (k == "dev_tools") s.dev_tools = parse_bool(v);
-        else if (k == "start_map") s.start_map = v;
         else if (k == "minimize_on_play") s.minimize_on_play = parse_bool(v);
         else if (k == "last_game") s.last_game = v;
         else if (k == "last_played") s.last_played = v;
@@ -114,10 +112,8 @@ bool save_settings(const Settings& s) {
     out << "display=" << s.display << "\n";
     out << "resolution=" << s.resolution << "\n";
     out << "debug_console=" << (s.debug_console ? 1 : 0) << "\n";
-    out << "skip_cutscenes=" << (s.skip_cutscenes ? 1 : 0) << "\n";
     out << "show_collision=" << (s.show_collision ? 1 : 0) << "\n";
     out << "dev_tools=" << (s.dev_tools ? 1 : 0) << "\n";
-    out << "start_map=" << s.start_map << "\n";
     out << "minimize_on_play=" << (s.minimize_on_play ? 1 : 0) << "\n";
     out << "last_game=" << s.last_game << "\n";
     out << "last_played=" << s.last_played << "\n";
@@ -255,21 +251,6 @@ bool remove_game_data(std::string& error) {
     return true;
 }
 
-std::vector<std::string> list_maps() {
-    std::vector<std::string> maps;
-    std::error_code ec;
-    for (const char* name : {"maps", "Maps"}) {
-        const fs::path dir = game_dir() / name;
-        if (!fs::is_directory(dir, ec)) continue;
-        for (const auto& e : fs::directory_iterator(dir, ec)) {
-            if (ends_with_icase(path_to_utf8(e.path().filename()), ".unr")) maps.push_back(path_to_utf8(e.path().filename()));
-        }
-        break;
-    }
-    std::sort(maps.begin(), maps.end(), [](const std::string& a, const std::string& b) { return to_lower(a) < to_lower(b); });
-    return maps;
-}
-
 std::vector<SaveInfo> list_saves() {
     std::vector<std::pair<fs::file_time_type, SaveInfo>> found;
     std::error_code ec;
@@ -293,12 +274,7 @@ std::vector<std::string> run_arguments(const Settings& s) {
         a.push_back("--size");
         a.push_back(s.resolution);
     }
-    if (!s.start_map.empty()) {
-        a.push_back("--map");
-        a.push_back(s.start_map);
-    }
     if (s.debug_console) a.push_back("--debug-console");
-    if (s.skip_cutscenes) a.push_back("--skip-cutscenes");
     if (s.show_collision) a.push_back("--show-collision");
     if (s.dev_tools) a.push_back("--dev-tools");
     return a;

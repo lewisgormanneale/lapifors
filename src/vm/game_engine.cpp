@@ -966,6 +966,9 @@ std::string GameEngine::exec(std::string_view command) {
         return "";
     }
     if (iequals(verb, "isfullscreen")) return fullscreen ? "1" : "0";
+    // GUIPage.CheckResolution asks for the screen size as a console command.
+    if (iequals(verb, "getcurrentres"))
+        return std::to_string(static_cast<int>(gui_.res_x)) + "x" + std::to_string(static_cast<int>(gui_.res_y));
     // Every screen size the options menu offers can be shown: the game is
     // drawn at that size and scaled to the window.
     if (iequals(verb, "supportedresolution")) return "1";

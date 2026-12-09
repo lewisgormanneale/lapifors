@@ -124,6 +124,8 @@ struct Runtime::Impl {
     std::map<std::string, NativeFn> natives_by_name;  // "class.function", lower case
     std::map<std::string, IteratorFn> iterators_by_name;
     std::map<Function*, const NativeFn*> native_cache;
+    std::map<std::string, NativeFn> overrides_by_name;  // script functions Lapifors replaces
+    std::map<Function*, const NativeFn*> override_cache;
     std::size_t functions = 0, states = 0, structs = 0;
     std::set<Class*> linking;  // classes whose fields are being linked right now
     std::filesystem::path system_dir;
@@ -999,6 +1001,25 @@ Property* Runtime::property(const unreal::Package& pkg, unreal::ObjectRef ref) {
 
 void Runtime::register_native(std::string_view class_name, std::string_view function, NativeFn fn) {
     impl_->natives_by_name[to_lower(std::string(class_name) + "." + std::string(function))] = std::move(fn);
+}
+
+void Runtime::register_script_override(std::string_view class_name, std::string_view function, NativeFn fn) {
+    impl_->overrides_by_name[to_lower(std::string(class_name) + "." + std::string(function))] = std::move(fn);
+    impl_->override_cache.clear();
+}
+
+const NativeFn* Runtime::script_override(const Function& fn) const {
+    if (impl_->overrides_by_name.empty()) return nullptr;
+    auto& cache = impl_->override_cache;
+    Function* key = const_cast<Function*>(&fn);
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    const NativeFn* out = nullptr;
+    if (fn.owner) {
+        auto it = impl_->overrides_by_name.find(to_lower(name_text(fn.owner->name) + "." + name_text(fn.name)));
+        if (it != impl_->overrides_by_name.end()) out = &it->second;
+    }
+    cache[key] = out;
+    return out;
 }
 
 Object* Runtime::load_object(std::string_view path, Class* cls) {

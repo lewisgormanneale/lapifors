@@ -21,10 +21,8 @@ struct Settings {
     std::string display = "game";   // game (the in-game option), window or fullscreen
     std::string resolution;         // "" = the game's own, else "WxH"
     bool debug_console = false;
-    bool skip_cutscenes = false;
     bool show_collision = false;
     bool dev_tools = false;         // F1 opens the dev tools menu in the game
-    std::string start_map;          // "" = the intro
     bool minimize_on_play = true;
     std::string last_game = "hp3";
     std::string last_played;        // "YYYY-MM-DD HH:MM", local time
@@ -69,7 +67,6 @@ VerifyResult verify_game(const Progress& progress, const std::atomic<bool>& canc
 // Removes the imported game data, keeping saved games and settings.
 bool remove_game_data(std::string& error);
 
-std::vector<std::string> list_maps();  // map file names, sorted
 struct SaveInfo {
     std::string name, when;
 };

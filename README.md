@@ -45,9 +45,9 @@ makes as `build/Lapifors.app`) and the launcher opens:
   files or an installed copy on the window, or choose it with the buttons. The
   launcher imports it (the same as `lapifors import`; EU discs ask for a language)
   and then offers **Play**.
-- **Settings:** window or full screen, resolution, skip any cutscene, the dev tools
-  menu, the developer console, collision shapes, a map to start on, and whether the launcher minimises
-  while you play. They are passed to `lapifors run` (the Settings tab shows the
+- **Settings:** window or full screen, resolution (the same sizes as the game's own
+  Video options), the dev tools menu, the developer console, collision shapes, and
+  whether the launcher minimises while you play. They are passed to `lapifors run` (the Settings tab shows the
   command) and saved in `launcher.ini` in the per-user data folder.
 - **Game files:** check the imported files against the import's checksums, import
   again (saved games and settings are kept), remove the data, open the data and

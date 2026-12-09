@@ -146,7 +146,9 @@ private:
     media::Mixer mixer_;
     SoundSystem sound_;
     std::unique_ptr<World> world_;
-    bool skip_any_cutscene_ = false;
+    // Enter skips any cutscene, also ones the game makes unskippable (a
+    // quality-of-life change: it does nothing unless the player presses it).
+    bool skip_any_cutscene_ = true;
     CanvasSystem canvas_;
     GuiSystem gui_;
     std::filesystem::path maps_dir_;

@@ -55,7 +55,7 @@ int usage() {
     std::fprintf(stderr,
                  "usage: lapifors run [system folder] [--map MAP.unr] [--size WxH]\n"
                  "                    [--seconds S --screenshot FILE] [--debug-console]\n"
-                 "                    [--skip-cutscenes] [--show-collision] [--dev-tools]\n"
+                 "                    [--show-collision] [--dev-tools]\n"
                  "                    [--fullscreen | --windowed]\n"
                  "       lapifors run --test FILE\n"
                  "\n"
@@ -66,8 +66,6 @@ int usage() {
                  "--screenshot it runs S seconds\n"
                  "without a window and saves the last frame. --debug-console turns on the\n"
                  "game's own developer console (Tab) in memory; no game file is changed.\n"
-                 "--skip-cutscenes lets the game's skip key (Enter) skip every cutscene,\n"
-                 "including ones the game makes unskippable, such as the train intro.\n"
                  "--show-collision draws characters and triggers as plain cylinders (their\n"
                  "collision shapes): green the player, orange others, blue rings triggers.\n"
                  "--dev-tools lets F1 (or `) open Lapifors' developer tools menu: go to any\n"
@@ -981,12 +979,12 @@ int run_run(std::span<char*> args_in) {
     std::string map_arg, shot;
     float seconds = 0;
     int width = 0, height = 0;
-    bool debug_console = false, skip_cutscenes = false, show_collision = false, dev_tools = false;
+    bool debug_console = false, show_collision = false, dev_tools = false;
     bool force_fullscreen = false, force_windowed = false;
     std::vector<char*> rest;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (std::string_view(args[i]) == "--debug-console") debug_console = true;
-        else if (std::string_view(args[i]) == "--skip-cutscenes") skip_cutscenes = true;
+        else if (std::string_view(args[i]) == "--skip-cutscenes") {}  // always on now; still accepted
         else if (std::string_view(args[i]) == "--show-collision") show_collision = true;
         else if (std::string_view(args[i]) == "--dev-tools") dev_tools = true;
         else if (std::string_view(args[i]) == "--fullscreen") force_fullscreen = true;
@@ -1091,7 +1089,6 @@ int run_run(std::span<char*> args_in) {
     {
         vm::GameEngine engine(rt);
         if (debug_console) engine.enable_debug_console();
-        if (skip_cutscenes) engine.allow_any_cutscene_skip();
         engine.dev_tools().enabled = dev_tools;
         engine.dev_tools().show_collision = show_collision;
         // A new screen size from the options menu: the game lays itself out
@@ -1104,7 +1101,12 @@ int run_run(std::span<char*> args_in) {
             }
             int ww = 0, wh = 0;
             SDL_GetWindowSize(window, &ww, &wh);
-            const float scale = static_cast<float>(ww) / static_cast<float>(std::max(1, width));
+            float scale = static_cast<float>(ww) / static_cast<float>(std::max(1, width));
+            // Big sizes (1920x1080 and up) would not fit at the old scale.
+            SDL_Rect usable{};
+            if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &usable) && usable.w > 0 && usable.h > 0)
+                scale = std::min({scale, 0.92f * static_cast<float>(usable.w) / static_cast<float>(w),
+                                  0.92f * static_cast<float>(usable.h) / static_cast<float>(h)});
             width = w;
             height = h;
             SDL_SetWindowFullscreen(window, full);
