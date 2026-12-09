@@ -21,6 +21,7 @@
 #include "media/movie.h"
 #include "unreal/material.h"
 #include "vm/canvas.h"
+#include "vm/dev_menu.h"
 #include "vm/gui.h"
 #include "vm/runtime.h"
 #include "vm/sound_system.h"
@@ -100,6 +101,9 @@ public:
     // same map entered again, is a new level with new objects).
     int level_serial() const { return level_serial_; }
 
+    // Lapifors' developer tools menu (F1), when turned on.
+    DevMenu& dev_tools() { return dev_; }
+
     World& world() { return *world_; }
     GuiSystem& gui() { return gui_; }
     Object* player() const { return player_; }
@@ -118,6 +122,7 @@ public:
     std::function<void(int width, int height, bool fullscreen)> on_set_resolution;
 
 private:
+    friend class DevMenu;
     void create_viewport();
     // Saved games (as the original engine's): a save the player controller
     // queued (bQueuedToSaveGame, iSaveSlotID) is written after the tick, and
@@ -207,6 +212,7 @@ private:
     std::filesystem::path find_movie(const std::string& name) const;
     std::vector<std::unique_ptr<PlayingMovie>> movies_;
     bool quit_ = false;
+    DevMenu dev_{*this};
 };
 
 // Natives that need the engine: console commands, interactions, movies.

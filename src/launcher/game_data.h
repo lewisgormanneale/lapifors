@@ -23,6 +23,7 @@ struct Settings {
     bool debug_console = false;
     bool skip_cutscenes = false;
     bool show_collision = false;
+    bool dev_tools = false;         // F1 opens the dev tools menu in the game
     std::string start_map;          // "" = the intro
     bool minimize_on_play = true;
     std::string last_game = "hp3";

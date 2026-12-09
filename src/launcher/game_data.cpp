@@ -94,6 +94,7 @@ Settings load_settings() {
         else if (k == "debug_console") s.debug_console = parse_bool(v);
         else if (k == "skip_cutscenes") s.skip_cutscenes = parse_bool(v);
         else if (k == "show_collision") s.show_collision = parse_bool(v);
+        else if (k == "dev_tools") s.dev_tools = parse_bool(v);
         else if (k == "start_map") s.start_map = v;
         else if (k == "minimize_on_play") s.minimize_on_play = parse_bool(v);
         else if (k == "last_game") s.last_game = v;
@@ -115,6 +116,7 @@ bool save_settings(const Settings& s) {
     out << "debug_console=" << (s.debug_console ? 1 : 0) << "\n";
     out << "skip_cutscenes=" << (s.skip_cutscenes ? 1 : 0) << "\n";
     out << "show_collision=" << (s.show_collision ? 1 : 0) << "\n";
+    out << "dev_tools=" << (s.dev_tools ? 1 : 0) << "\n";
     out << "start_map=" << s.start_map << "\n";
     out << "minimize_on_play=" << (s.minimize_on_play ? 1 : 0) << "\n";
     out << "last_game=" << s.last_game << "\n";
@@ -298,6 +300,7 @@ std::vector<std::string> run_arguments(const Settings& s) {
     if (s.debug_console) a.push_back("--debug-console");
     if (s.skip_cutscenes) a.push_back("--skip-cutscenes");
     if (s.show_collision) a.push_back("--show-collision");
+    if (s.dev_tools) a.push_back("--dev-tools");
     return a;
 }
 

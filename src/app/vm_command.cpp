@@ -86,7 +86,7 @@ int usage() {
                  "       lapifors vm <system folder> --map MAP.unr [--seconds S] [--dump CLASS]\n"
                  "       lapifors vm <system folder> --boot MAP.unr [--seconds S] [--size WxH] [--mouse X,Y]\n"
                  "                                     [--click X,Y,SECONDS] [--key CODE,FROM,TO] [--screenshot FILE] [--list]\n"
-                 "                                     [--dump CLASS] [--debug-console]\n"
+                 "                                     [--dump CLASS] [--debug-console] [--dev-tools]\n"
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
                  "                                     [--look-at ACTOR[,DISTANCE]] [--sounds] [--trigger T,EVENT]\n"
@@ -115,6 +115,7 @@ int usage() {
                  "pixels a tick from FROM to TO seconds, --exec runs a console command at T,\n"
                  "--probe prints what a trace from X,Y,Z (down, or by DX,DY,DZ) meets at time T.\n"
                  "--trigger sends EVENT (as the level's TriggerEvent) at time T.\n"
+                 "--dev-tools turns on the F1 developer tools menu (key 112 opens it).\n"
                  "--dump '*' prints every actor.\n"
                  "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
                  "(load_object logs object loading).\n"
@@ -605,7 +606,7 @@ int run_vm(std::span<char*> args) {
         bool actors = false;
         std::string world_shot;
         std::vector<std::pair<std::string, float>> look_ats;  // actor, distance
-        bool debug_console = false, skip_cutscenes = false, track = false, sounds = false;
+        bool debug_console = false, skip_cutscenes = false, track = false, sounds = false, dev_tools = false;
         // Puts the player's pawn at a place at a time (a testing shortcut).
         struct Warp { float x, y, z, t; bool done = false; };
         std::vector<Warp> warps;
@@ -626,6 +627,7 @@ int run_vm(std::span<char*> args) {
             if (opt == "--list") { list = true; --i; continue; }
             if (opt == "--actors") { actors = true; --i; continue; }
             if (opt == "--debug-console") { debug_console = true; --i; continue; }
+            if (opt == "--dev-tools") { dev_tools = true; --i; continue; }
             if (opt == "--skip-cutscenes") { skip_cutscenes = true; --i; continue; }
             if (opt == "--sounds") { sounds = true; --i; continue; }
             if (opt == "--track") { track = true; --i; continue; }
@@ -694,6 +696,7 @@ int run_vm(std::span<char*> args) {
             vm::GameEngine engine(rt);
             if (debug_console) engine.enable_debug_console();
             if (skip_cutscenes) engine.allow_any_cutscene_skip();
+            engine.dev_tools().enabled = dev_tools;
             // No audio device here: report the music the game asks for.
             engine.on_music_play = [&](int handle, const media::AudioClip& clip, float fade_in, bool loop) {
                 std::printf("music:     %d starts (%.1f s, %d Hz, fade in %.1f s%s) at %.1f s\n", handle, clip.seconds(),

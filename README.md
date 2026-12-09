@@ -45,8 +45,8 @@ makes as `build/Lapifors.app`) and the launcher opens:
   files or an installed copy on the window, or choose it with the buttons. The
   launcher imports it (the same as `lapifors import`; EU discs ask for a language)
   and then offers **Play**.
-- **Settings:** window or full screen, resolution, skip any cutscene, the developer
-  console, collision shapes, a map to start on, and whether the launcher minimises
+- **Settings:** window or full screen, resolution, skip any cutscene, the dev tools
+  menu, the developer console, collision shapes, a map to start on, and whether the launcher minimises
   while you play. They are passed to `lapifors run` (the Settings tab shows the
   command) and saved in `launcher.ini` in the per-user data folder.
 - **Game files:** check the imported files against the import's checksums, import
@@ -75,6 +75,17 @@ The intro movies play with sound, then the main menu opens; the mouse and keys w
 as in the original. New Game travels to the first level, whose static geometry is
 drawn under the HUD (characters, the game's own camera and cutscenes come next).
 `--map` starts from another map.
+
+### Dev tools
+
+With `--dev-tools` (the launcher's *Dev tools menu* switch), F1 or `` ` `` opens a
+menu over the game, which holds still while it is open: go to any level, teleport
+(to where you look, to a remembered spot, or to any player start, character or
+trigger, filtered as you type), skip the cutscene playing, restart the level, god
+mode (Harry, Ron and Hermione take no damage), noclip (WASD, Space up, Ctrl down,
+Shift faster), game speed, collision shapes, frame rate and position read-outs,
+and items (health, beans, wizard cards, the map). Arrow keys and Enter, or the
+mouse; Esc goes back. It is Lapifors' own and changes no game file.
 
 ## Importing your game
 
