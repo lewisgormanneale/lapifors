@@ -63,6 +63,14 @@ Items marked *(fixed)* are done; the text says what the gap was.
    `KWPawnNative.FollowSplinePath` with an `InterpolationManager` and
    `KWInterpolationPoint`s), Karma and KarmaRagdoll. Only Walking, Falling,
    Rotating, Projectile, Trailer and MovingBrush (movers) run.
+   *Interpolating fixed:* an InterpolationManager carries its Owner along a
+   cubic Bezier between KWInterpolationPoints (StartControlPoint and
+   EndControlPoint are the handles; the map's PathDist matches the curve's
+   length exactly), at the owner's IPSpeed, with pauses and
+   `KWInterpolateEnd` at each point. Only the Patronus finale (9120DemEncBExit)
+   uses it; it now plays through and travels to HP3_DarkTower. Test with
+   `--boot maps/HP3_DementorBattle.unr --trigger 150,DemEncBExit --seconds 300`
+   (LAPIFORS_SPLINE_LOG=1 logs the path).
 5. **`Move`, `MoveSmooth`, `SetLocation` ignore collision.** UE2's `Move`
    sweeps the cylinder and stops at what it hits (Bump/Touch on the way),
    `MoveSmooth` also slides and steps, and `SetLocation` refuses a spot that
@@ -101,7 +109,10 @@ Items marked *(fixed)* are done; the text says what the gap was.
 9. **Perception:** `PlayerCanSeeMe` always said yes (fixed: UE2's
    TestCanSeeMe distance and line-of-sight test from each player's view); `MakeNoise` does
    nothing, so `HearNoise`/`AIHearSound` never run; `EnemyNotVisible`,
-   `SeeMonster`, `MayFall`, `LongFall` are never sent.
+   `SeeMonster`, `MayFall`, `LongFall` are never sent. *Checked: no class
+   in the game's own packages (HGame, kwGame) handles any of these events*
+   (only UT's HerdAnimal and Controller's empty defaults), so they change
+   nothing in this game. Not needed.
 10. **Missing natives the game calls:** (`Object.Copy`,
     `PlayerController.ClientTravel` and `IsUTracing/SetUTracing` fixed)
     `Controller.EndClimbLadder`, `GUIMultiColumnList.SortList` (bookmarks tab), `Actor.SetBoneScale` (BoneScaleTrigger),

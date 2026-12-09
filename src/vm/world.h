@@ -305,6 +305,7 @@ private:
     void fly_or_swim(Object* a, float dt);
     int pawn_rotation(Object* pawn, std::array<int, 3> desired, float dt, int default_yaw_rate);
     void trail_owner(Object* a);
+    void follow_spline(Object* manager, float dt);
     // Navigation (navigation.cpp)
     struct Move {
         Object* target = nullptr;  // MoveToward's goal (nullptr: MoveTo a point)

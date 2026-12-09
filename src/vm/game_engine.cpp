@@ -1007,6 +1007,7 @@ std::string GameEngine::exec(std::string_view command) {
         return "";
     }
     if (iequals(verb, "exit") || iequals(verb, "quit")) {
+        std::fprintf(stderr, "console: %s (quitting)\n", std::string(verb).c_str());
         quit_ = true;
         return "";
     }

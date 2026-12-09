@@ -1557,6 +1557,8 @@ void World::tick_physics(float dt) {
         else if (physics == kPhysTrailer) trail_owner(a);
         else if ((physics == kPhysWalking || physics == kPhysFalling) && prop(a, "bCollideWorld").as_bool()) walk_or_fall(a, dt);
         else if (physics == kPhysFlying || physics == kPhysSwimming) fly_or_swim(a, dt);
+        static Class* interpolation_manager = rt.find_class("kwGame", "InterpolationManager");
+        if (interpolation_manager && a->is_a(interpolation_manager)) follow_spline(a, dt);
         // Turning: a pawn with a controller is turned by it (World::turn_pawn);
         // movers and interpolating actors follow their keys.
         if (physics != 0 && physics != kPhysMovingBrush && physics != kPhysInterpolating && !(prop(a, "Controller").o && a->is_a(pawn_class())))

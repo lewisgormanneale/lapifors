@@ -310,4 +310,68 @@ void World::trail_owner(Object* a) {
     if (prop(a, "bTrailerSameRotation").as_bool()) prop(a, "Rotation") = prop(owner, "Rotation");
 }
 
+// KW's spline paths (PHYS_Interpolating with an InterpolationManager): the
+// manager's Owner rides a cubic Bezier from Last to Dest, KWInterpolation-
+// Points whose StartControlPoint and EndControlPoint are the leaving and
+// arriving handles (the map's PathDist is exactly that curve's length).
+// It moves at the owner's IPSpeed (set by script, KWPawn.SplineTick, each
+// tick) or PhysRate, waits out RemainingPause, and at each point sends
+// Dest.KWInterpolateEnd, which picks the next point or ends the path.
+void World::follow_spline(Object* manager, float dt) {
+    Object* owner = prop(manager, "Owner").o;
+    Object* dest = prop(manager, "Dest").o;
+    static const bool log = std::getenv("LAPIFORS_SPLINE_LOG") != nullptr;
+    if (log && owner && dest)
+        std::fprintf(stderr, "spline: %s -> %s alpha %.3f speed %.1f physics %d pause %.2f\n", rt.describe(Value::object(owner)).c_str(),
+                     rt.describe(Value::object(dest)).c_str(), prop(manager, "PhysAlpha").as_float(), prop(owner, "IPSpeed").as_float(),
+                     static_cast<int>(prop(owner, "Physics").as_int()), prop(manager, "RemainingPause").as_float());
+    if (!owner || !dest || prop(owner, "bDeleteMe").as_bool() || prop(owner, "Physics").as_int() != kPhysInterpolating) return;
+    Value& pause = prop(manager, "RemainingPause");
+    if (pause.as_float() > 0) {
+        pause = Value::flt(std::max(0.0f, pause.as_float() - dt));
+        return;
+    }
+    Object* last = prop(manager, "Last").o;
+    const float length = std::max(1.0f, prop(dest, "PathDist").as_float());
+    float speed = prop(owner, "IPSpeed").as_float();
+    if (speed <= 0) speed = prop(manager, "PhysRate").as_float() * length;
+    float alpha = prop(manager, "PhysAlpha").as_float() + speed * dt / length;
+    const bool arrived = alpha >= 1.0f;
+    alpha = std::min(alpha, 1.0f);
+    prop(manager, "PhysAlpha") = Value::flt(alpha);
+    const unreal::Vec3 p1 = vec_of(prop(dest, "Location"));
+    unreal::Vec3 at = p1, dir{};
+    if (last && last != dest) {
+        const unreal::Vec3 p0 = vec_of(prop(last, "Location"));
+        const unreal::Vec3 s = vec_of(prop(last, "StartControlPoint")), e = vec_of(prop(dest, "EndControlPoint"));
+        const unreal::Vec3 c0{p0[0] + s[0], p0[1] + s[1], p0[2] + s[2]}, c1{p1[0] + e[0], p1[1] + e[1], p1[2] + e[2]};
+        const float t = alpha, u = 1 - t;
+        for (int i = 0; i < 3; ++i) {
+            at[i] = u * u * u * p0[i] + 3 * u * u * t * c0[i] + 3 * u * t * t * c1[i] + t * t * t * p1[i];
+            dir[i] = 3 * u * u * (c0[i] - p0[i]) + 6 * u * t * (c1[i] - c0[i]) + 3 * t * t * (p1[i] - c1[i]);
+        }
+    }
+    Value& loc = prop(owner, "Location");
+    const unreal::Vec3 before = vec_of(loc);
+    for (std::size_t i = 0; i < 3 && i < loc.elems.size(); ++i) loc.elems[i].f = at[i];
+    if (dt > 0) {
+        Value& vel = prop(owner, "Velocity");
+        for (std::size_t i = 0; i < 3 && i < vel.elems.size(); ++i) vel.elems[i].f = (at[i] - before[i]) / dt;
+    }
+    // Face along the path unless told not to (FollowSpline without Align).
+    const float dl = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]);
+    if (!prop(owner, "bInterpolating_IgnoreRot").as_bool() && (dl > 0.001f || std::fabs(dir[2]) > 0.001f)) {
+        Value& rot = prop(owner, "Rotation");
+        if (rot.elems.size() >= 2) {
+            constexpr float k = 32768.0f / 3.14159265f;
+            rot.elems[0] = Value::integer(static_cast<int>(std::atan2(dir[2], dl) * k) & 0xFFFF);
+            rot.elems[1] = Value::integer(static_cast<int>(std::atan2(dir[1], dir[0]) * k) & 0xFFFF);
+        }
+    }
+    update_zone(owner);
+    if (!arrived) return;
+    prop(manager, "PhysAlpha") = Value::flt(0);
+    rt.call(dest, "KWInterpolateEnd", {Value::object(manager), Value::boolean(true)});
+}
+
 }  // namespace lapifors::vm
