@@ -261,6 +261,11 @@ private:
     std::vector<char> collision_owner_gone_;   // per owner: no longer blocks (refreshed each tick)
     std::vector<char> collision_owner_volume_;  // per owner: a volume (a BlockingVolume), not a static mesh
     mutable bool skip_volumes_ = false;         // trace_level ignores volumes (a mover that doesn't collide with actors)
+    // Who is moving, for which static meshes and volumes block it: 0 a plain
+    // trace (anything that blocks), 1 a player's pawn (bBlockPlayers), 2 any
+    // other actor (bBlockActors). collision_owner_gone_ bits: 1 gone, 2 lets
+    // players through, 4 lets other actors through.
+    mutable int mover_kind_ = 0;
     std::vector<Object*> collision_materials_;  // static mesh materials by triangle tag - 1
     void tick_anims(float dt);
     std::set<Object*> notifies_asked_;
@@ -271,6 +276,7 @@ private:
     void update_touching();
     bool in_touching_ = false;
     bool controlled_by_player(Object* pawn);
+    void modify_velocity(Object* a, float dt, const unreal::Vec3& old_vel, unreal::Vec3& loc, unreal::Vec3& vel);
     bool phys_logged(Object* a);
     std::size_t next_actor_number_ = 0;  // spawned actors' names: Class + number
     bool collides_as_cylinder(Object* o);

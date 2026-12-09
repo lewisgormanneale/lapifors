@@ -274,6 +274,7 @@ void World::fly_or_swim(Object* a, float dt) {
     }
     const float friction = 0.5f * (volume ? prop(volume, "FluidFriction").as_float() : 0.0f);
     Vec3 vel = vec_of(prop(a, "Velocity"));
+    const Vec3 old_vel = vel;
     const Vec3 acc = vec_of(prop(a, "Acceleration"));
     const float acc_len = std::sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
     const float speed_now = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
@@ -292,7 +293,8 @@ void World::fly_or_swim(Object* a, float dt) {
     const float speed = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
     if (max_speed > 0 && speed > max_speed)
         for (float& v : vel) v *= max_speed / speed;
-    const Vec3 loc = vec_of(prop(a, "Location"));
+    Vec3 loc = vec_of(prop(a, "Location"));
+    modify_velocity(a, dt, old_vel, loc, vel);
     Vec3 delta{vel[0] * dt, vel[1] * dt, vel[2] * dt};
     if (prop(a, "bCollideWorld").as_bool()) {
         const float radius = prop(a, "CollisionRadius").as_float(), height = prop(a, "CollisionHeight").as_float();
