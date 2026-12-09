@@ -108,6 +108,39 @@ Items marked *(fixed)* are done; the text says what the gap was.
     then all physics. Rarely visible; matters for scripts that read a
     position right after setting velocity.
 
+## Second pass: natives that exist but behave differently
+
+After the third playtest (seat trap, flapping doors, upside-down spell
+icon, vanishing spell cursor, missing beans) the walking, collision and
+mover code was compared line by line with UE2's `physWalking`,
+`MoveActor`, `calcVelocity` and `AMover` encroachment.
+
+1. **Pawn against pawn.** Lapifors pushed a walker out of any cylinder it
+   overlapped, sideways, which could leave it inside furniture (the train
+   seat trap). UE2 sweeps the cylinder, stops at the first blocking actor
+   and slides along it, and never pushes. *Fixed (PR 71): swept stop and
+   slide, one Bump per contact.*
+2. **Walker against mover.** Walking probes the move along the centre line
+   at three heights, so the side of a cylinder could slip into the edge of
+   a half-open sliding door. The door then encroached on the pawn,
+   reversed, and replayed its sound (Mover9 and Mover14 flapped 35 times in
+   one train run). UE2's swept cylinder never lets a walker cut into a
+   mover. *Fixed: the cylinder at the target is tested against blocking
+   movers, and only the clear axis of the move is kept.*
+3. **calcVelocity.** UE2 bends velocity toward the acceleration direction
+   with GroundFriction, adds Acceleration x DeltaTime and clamps to the
+   ground speed; Lapifors sets velocity straight to the acceleration
+   direction. With the game's AccelRate (the pawn reaches full speed in
+   about a tenth of a second) the difference is a few frames of turning.
+   Open, low priority.
+4. **Stepping.** Lapifors steps onto anything below MaxStepHeight (35) by
+   looking for a floor under the target; UE2 steps up, moves, and steps
+   down again, failing the step if the top is a wall. The two agree except
+   on ledges narrower than the cylinder. Open, low priority.
+5. **Spell cursor drawing, texture orientation and pickup spawning** (the
+   upside-down Alohomora icon, the cursor sparkle vanishing while looking
+   around, the missing Bertie Botts beans): the train-level thread.
+
 ## Being handled elsewhere
 
 - `NotifyBump`, `NotifyLanded`, `NotifyHitWall` routing through the

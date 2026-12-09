@@ -174,11 +174,13 @@ std::optional<unreal::BspHit> World::trace(const Vec3& start, const Vec3& end, O
 // cylinder: line probes through the cylinder (its axis and spokes out to its
 // rim at several heights) against the mover's triangles.
 bool World::encroaches(const MoverShape& shape, const MoverPose& pose, Object* other) const {
-    const Vec3 c = vec_of(rt.prop(other, "Location"));
     // An actor only touching the mover's surface (a pawn pressed against a
     // sliding door) is not cut into: the probes stop a little inside its rim.
-    const float r = rt.prop(other, "CollisionRadius").as_float() - 2.0f;
-    const float h = rt.prop(other, "CollisionHeight").as_float();
+    return encroaches_at(shape, pose, vec_of(rt.prop(other, "Location")), rt.prop(other, "CollisionRadius").as_float() - 2.0f,
+                         rt.prop(other, "CollisionHeight").as_float());
+}
+
+bool World::encroaches_at(const MoverShape& shape, const MoverPose& pose, const Vec3& c, float r, float h) const {
     if (r <= 0 || h <= 0) return false;
     if (length(sub(c, pose.location)) > shape.radius + r + h) return false;
     auto hits = [&](const Vec3& a, const Vec3& b) { return shape.tris.line_trace(pose.to_local(a), pose.to_local(b)).has_value(); };
@@ -191,6 +193,25 @@ bool World::encroaches(const MoverShape& shape, const MoverPose& pose, Object* o
             const float a = 6.2831853f * static_cast<float>(i) / kSpokes;
             if (hits(centre, {centre[0] + r * std::cos(a), centre[1] + r * std::sin(a), centre[2]})) return true;
         }
+    }
+    return false;
+}
+
+// Whether a walker's cylinder at `to` would cut into a blocking mover it
+// does not cut into at `from`. Walking probes one line ahead at a few
+// heights, which can let a cylinder's side slip into a door's edge; Unreal
+// sweeps the whole cylinder, so a walker never ends up inside a mover (and
+// a door then never flaps open and shut against it).
+bool World::walk_into_mover(Object* walker, const Vec3& from, const Vec3& to) const {
+    const float r = rt.prop(walker, "CollisionRadius").as_float() - 2.0f;
+    const float h = rt.prop(walker, "CollisionHeight").as_float();
+    for (Object* m : movers_) {
+        if (rt.prop(m, "bDeleteMe").as_bool() || !rt.prop(m, "bCollideActors").as_bool()) continue;
+        if (!rt.prop(m, "bBlockActors").as_bool() && !rt.prop(m, "bBlockPlayers").as_bool()) continue;
+        const MoverShape* shape = mover_shape(m);
+        if (!shape) continue;
+        const MoverPose pose = mover_pose(m);
+        if (encroaches_at(*shape, pose, to, r, h) && !encroaches_at(*shape, pose, from, r, h)) return true;
     }
     return false;
 }
