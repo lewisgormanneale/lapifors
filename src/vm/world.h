@@ -269,6 +269,8 @@ private:
     void update_touching();
     bool in_touching_ = false;
     bool controlled_by_player(Object* pawn);
+    bool phys_logged(Object* a);
+    std::size_t next_actor_number_ = 0;  // spawned actors' names: Class + number
     bool collides_as_cylinder(Object* o);
     std::set<std::pair<Object*, Object*>> touching_;
     std::map<Object*, unreal::Vec3> last_location_;

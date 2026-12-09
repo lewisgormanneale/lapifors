@@ -90,6 +90,7 @@ int usage() {
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
                  "                                     [--look-at ACTOR[,DISTANCE]] [--sounds] [--trigger T,EVENT]\n"
+                 "                                     [--goto T,ACTOR,STATE]\n"
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
@@ -115,6 +116,8 @@ int usage() {
                  "pixels a tick from FROM to TO seconds, --exec runs a console command at T,\n"
                  "--probe prints what a trace from X,Y,Z (down, or by DX,DY,DZ) meets at time T.\n"
                  "--trigger sends EVENT (as the level's TriggerEvent) at time T.\n"
+                 "--goto puts the actor named ACTOR in state STATE at time T (a chest opening\n"
+                 "as if a spell hit it, for instance).\n"
                  "--dump '*' prints every actor.\n"
                  "LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions\n"
                  "(load_object logs object loading).\n"
@@ -641,6 +644,7 @@ int run_vm(std::span<char*> args) {
         // Console commands run at a time ("--exec 60,summon x").
         std::vector<std::pair<float, std::string>> execs;
         std::vector<std::pair<float, std::string>> triggers;
+        std::vector<std::pair<float, std::string>> gotos;  // "ACTOR,STATE"
         // Mouse look: pixels per tick from t0 to t1.
         struct Look { float dx, dy, t0, t1; };
         std::vector<Look> looks;
@@ -697,6 +701,11 @@ int run_vm(std::span<char*> args) {
                 const auto comma = text.find(',');
                 if (comma == std::string::npos) return usage();
                 execs.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
+            } else if (opt == "--goto") {
+                const std::string text = args[i + 1];
+                const auto comma = text.find(',');
+                if (comma == std::string::npos || text.find(',', comma + 1) == std::string::npos) return usage();
+                gotos.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
             } else if (opt == "--trigger") {
                 const std::string text = args[i + 1];
                 const auto comma = text.find(',');
@@ -796,6 +805,17 @@ int run_vm(std::span<char*> args) {
                         std::printf("trigger:   %s at %.2f s\n", event.c_str(), t);
                         rt.call(engine.world().level, "TriggerEvent",
                                 {vm::Value::name(vm::intern(event)), vm::Value::object(engine.world().level), vm::Value::object(nullptr)});
+                    }
+                for (auto& [when, what] : gotos)
+                    if (when >= 0 && t >= when) {
+                        when = -1;
+                        const std::string name = what.substr(0, what.find(','));
+                        const std::string state = what.substr(what.find(',') + 1);
+                        vm::Object* target = nullptr;
+                        for (vm::Object* a : engine.world().actors)
+                            if (iequals(vm::name_text(a->name), name)) target = a;
+                        std::printf("goto:      %s to %s at %.2f s%s\n", name.c_str(), state.c_str(), t, target ? "" : " (no such actor)");
+                        if (target) rt.goto_state(target, vm::intern(state));
                     }
                 for (const auto& lk : looks)
                     if (t >= lk.t0 && t < lk.t1) engine.mouse_look(lk.dx, lk.dy);

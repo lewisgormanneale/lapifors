@@ -19,6 +19,10 @@
 #include "render/types.h"
 
 namespace lapifors::vm {
+namespace {
+unreal::Vec3 vec_of(const Value& v);
+void set_vec(Value& v, const unreal::Vec3& x);
+}  // namespace
 
 World::World(Runtime& r) : rt(r) {
     rt.world = this;
@@ -179,7 +183,9 @@ void World::default_label(Object* a) {
 Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* location, const Value* rotation, Object* spawner) {
     if (!cls || (actor_class && !cls->is_a(actor_class))) return nullptr;
     if (cls->class_flags & 0x1) return nullptr;  // abstract
-    Object* a = rt.new_object(cls, level, intern(name_text(cls->name) + std::to_string(actors.size())));
+    // Names are never reused (one destroyed leaves the list shorter).
+    next_actor_number_ = std::max(next_actor_number_, actors.size());
+    Object* a = rt.new_object(cls, level, intern(name_text(cls->name) + std::to_string(next_actor_number_++)));
     actors.push_back(a);
     prop(a, "Level") = Value::object(level);
     prop(a, "Owner") = Value::object(owner);
@@ -187,6 +193,14 @@ Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* locatio
     default_label(a);
     if (location) assign_location(a, *location);
     else if (spawner) prop(a, "Location") = prop(spawner, "Location");
+    // Unreal's SpawnActor fits an actor that collides with the world where it
+    // is put (FindSpot): a bean spawned with its bottom under the floor of a
+    // chest starts on the floor. Unreal refuses the spawn when there is no
+    // spot; here it is left where it was asked for.
+    if (begun_play && model && (prop(a, "bCollideWorld").as_bool() || prop(a, "bCollideWhenPlacing").as_bool())) {
+        unreal::Vec3 spot = vec_of(prop(a, "Location"));
+        if (find_spot(a, spot)) set_vec(prop(a, "Location"), spot);
+    }
     if (rotation) prop(a, "Rotation") = *rotation;
     else if (spawner) prop(a, "Rotation") = prop(spawner, "Rotation");
     if (spawner && prop(spawner, "Instigator").o) prop(a, "Instigator") = prop(spawner, "Instigator");
@@ -740,6 +754,15 @@ std::optional<unreal::BspHit> World::trace_level(const unreal::Vec3& start, cons
 // the world: a simplified version of Unreal's physWalking and physFalling
 // (the actor is a point at the middle of its collision cylinder; traces
 // from it find floors and walls).
+// LAPIFORS_PHYS_LOG: the player's moves, or those of actors whose name has
+// the variable's text (LAPIFORS_PHYS_LOG=Jellybean).
+bool World::phys_logged(Object* a) {
+    static const char* want = std::getenv("LAPIFORS_PHYS_LOG");
+    if (!want) return false;
+    if (controlled_by_player(a)) return true;
+    return *want && std::string(name_text(a->name)).find(want) != std::string::npos;
+}
+
 void World::walk_or_fall(Object* a, float dt) {
     const std::uint8_t physics = static_cast<std::uint8_t>(prop(a, "Physics").as_int());
     const float height = std::max(1.0f, prop(a, "CollisionHeight").as_float());
@@ -891,13 +914,13 @@ void World::walk_or_fall(Object* a, float dt) {
         if (blocked(target, wall_time, n)) {
             // Walking into a mover bumps it (a door opens).
             if (wall_actor) note_mover_contact(a, wall_actor);
-            if (std::getenv("LAPIFORS_PHYS_LOG") && controlled_by_player(a))
-                std::fprintf(stderr, "phys: player meets a wall at (%.0f %.0f %.0f), normal (%.2f %.2f %.2f)%s%s\n", loc[0], loc[1],
+            if (phys_logged(a))
+                std::fprintf(stderr, "phys: %s meets a wall at (%.0f %.0f %.0f), normal (%.2f %.2f %.2f)%s%s\n", rt.describe(Value::object(a)).c_str(), loc[0], loc[1],
                              loc[2], n[0], n[1], n[2], wall_owner && wall_owner <= collision_owners_.size() ? " of " : "",
                              wall_owner && wall_owner <= collision_owners_.size()
                                  ? rt.describe(Value::object(collision_owners_[wall_owner - 1])).c_str()
                                  : "");
-            if (std::getenv("LAPIFORS_PHYS_LOG") && controlled_by_player(a) && model && wall_node >= 0 &&
+            if (phys_logged(a) && model && wall_node >= 0 &&
                 static_cast<std::size_t>(wall_node) < model->nodes.size()) {
                 const auto& nd = model->nodes[static_cast<std::size_t>(wall_node)];
                 const std::uint32_t pf = nd.surf >= 0 && static_cast<std::size_t>(nd.surf) < model->surfs.size()
@@ -1016,7 +1039,7 @@ void World::walk_or_fall(Object* a, float dt) {
         Object* who = nullptr;
         const float t = blockers.empty() ? 2.0f : sweep(loc, mx, my, n, who);
         if (t <= 1) {
-            if (std::getenv("LAPIFORS_PHYS_LOG") && controlled_by_player(a))
+            if (phys_logged(a))
                 std::fprintf(stderr, "phys: player blocked by %s at %.2f of the move\n", rt.describe(Value::object(who)).c_str(), t);
             const float keep = std::max(0.0f, t - 0.01f);
             unreal::Vec3 stop{loc[0] + mx * keep, loc[1] + my * keep, target[2]};
@@ -1078,7 +1101,23 @@ void World::walk_or_fall(Object* a, float dt) {
     const unreal::Vec3 top{target[0], target[1], std::max(target[2], loc[2])};
     const unreal::Vec3 bottom{target[0], target[1], target[2] - height - reach};
     Object* floor_actor = nullptr;
-    auto floor = trace(top, bottom, &floor_actor);
+    // A faller on its way up meets nothing below it: one that starts with
+    // its bottom under the floor (a bean popped from inside a chest) rises
+    // out of it, as Unreal's move sweeps only the way it goes.
+    auto floor = physics == kPhysFalling && vel[2] > 0 ? std::nullopt : trace(top, bottom, &floor_actor);
+    if (floor && floor->time > 0 && floor->normal[2] >= kMinFloorZ && physics == kPhysFalling && prop(a, "bBounce").as_bool()) {
+        // Unreal's physFalling: a bouncing actor (bBounce) that meets the
+        // floor gets HitWall, not Landed, and keeps falling; its HitWall
+        // turns the velocity (a bean bouncing into place). It stays touching
+        // the floor, so that a slow one meets it again at once and settles.
+        target[2] = floor->location[2] + height + 0.1f;
+        set_vec(prop(a, "Location"), target);
+        set_vec(prop(a, "Velocity"), vel);
+        Value normal = prop(a, "Location");
+        set_vec(normal, floor->normal);
+        notify_hit_wall(a, normal, floor_actor ? floor_actor : prop(a, "Level").o);
+        return;
+    }
     if (floor && floor->time > 0 && floor->normal[2] >= kMinFloorZ) {
         // Walking pawns stand a little above the floor, as the engine keeps
         // them (between its MINFLOORDIST 1.9 and MAXFLOORDIST 2.4).
@@ -1118,6 +1157,9 @@ void World::walk_or_fall(Object* a, float dt) {
         set_floor_base(a, nullptr);
         rt.call(a, "Falling", {});
     }
+    if (phys_logged(a) && !controlled_by_player(a))
+        std::fprintf(stderr, "phys: %s physics %d (%.1f %.1f %.1f) -> (%.1f %.1f %.1f) vel (%.0f %.0f %.0f)\n", rt.describe(Value::object(a)).c_str(),
+                     physics, loc[0], loc[1], loc[2], target[0], target[1], target[2], vel[0], vel[1], vel[2]);
     set_vec(prop(a, "Location"), target);
     set_vec(prop(a, "Velocity"), vel);
 }
