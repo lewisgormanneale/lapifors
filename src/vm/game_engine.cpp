@@ -36,6 +36,7 @@ std::pair<std::string, std::string> split_word(std::string_view s) {
 GameEngine::GameEngine(Runtime& rt) : rt_(rt), sound_(rt, mixer_), canvas_(rt), gui_(rt, canvas_) {
     rt.canvas = &canvas_;
     rt.console_command = [this](std::string_view c) { return exec(c); };
+    rt.player_command = [this](std::string_view c) { exec_player_command(c); };
     rt.play_sound = [this](const SoundRequest& r) {
         if (media::Mixer::Clip clip = sound_clip(r.sound)) sound_.play(r, std::move(clip));
     };
@@ -122,6 +123,7 @@ GameEngine::GameEngine(Runtime& rt) : rt_(rt), sound_(rt, mixer_), canvas_(rt), 
 
 GameEngine::~GameEngine() {
     rt_.console_command = nullptr;
+    rt_.player_command = nullptr;
     rt_.canvas = nullptr;
     rt_.gui = nullptr;
 }
@@ -152,6 +154,7 @@ bool GameEngine::start(const std::filesystem::path& map, std::string& error, con
     first_tick_ = true;
     loaded_from_save_ = false;
     ++level_serial_;
+    dev_.level_changed();
     return true;
 }
 
@@ -295,6 +298,7 @@ bool GameEngine::load_game(int slot) {
     first_tick_ = true;
     loaded_from_save_ = true;
     ++level_serial_;
+    dev_.level_changed();
     return true;
 }
 
@@ -454,6 +458,10 @@ void GameEngine::tick(float dt) {
         }
         apply_held_axes();
     }
+    // The dev tools menu holds the game still while it is open.
+    dev_.before_world_tick(dt);
+    const bool held_still = dev_.is_open();
+    if (held_still) look_dx_ = look_dy_ = 0;
     // Mouse movement since the last tick, as axis input (up is positive Y).
     if (look_dx_ != 0 || look_dy_ != 0) {
         const float dx = look_dx_, dy = look_dy_;
@@ -468,7 +476,8 @@ void GameEngine::tick(float dt) {
         first_tick_ = false;
         rt_.call(player_, "OnEnginePreFirstTick", {Value::boolean(loaded_from_save_)});
     }
-    if (world_) world_->tick(dt);
+    if (world_ && !held_still) world_->tick(dt);
+    dev_.after_world_tick();
     if (saving_title_left_ > 0 && (saving_title_left_ -= dt) <= 0 && world_ && world_->level &&
         rt_.prop(world_->level, "LevelAction").as_int() == 2)
         rt_.prop(world_->level, "LevelAction") = Value::byte(0);
@@ -626,12 +635,14 @@ void GameEngine::draw(int width, int height, DrawList& out) {
         rt_.call(master_, "Process_PostRender", {rt_.prop(master_, "GlobalInteractions"), canvas});
     }
     gui_.draw(canvas_object_);
+    dev_.draw(canvas_, canvas_object_, out);
     canvas_.end();
 }
 
 void GameEngine::key_event(int key, int action, float delta) {
     // A key let go is always forgotten, wherever its press went.
     if (action == 3) held_keys_.erase(std::remove(held_keys_.begin(), held_keys_.end(), key), held_keys_.end());
+    if (dev_.key_event(key, action, delta)) return;
     // A full-screen movie (the splash screens) takes all input: Enter, Escape
     // or Space skips it, and nothing reaches the game underneath (a held mouse
     // button would start charging a spell).
@@ -834,8 +845,9 @@ void GameEngine::apply_held_axes() {
     }
 }
 
-// A command from a key: the player controller's exec functions first, then
-// its pawn's and HUD's, then the engine's own commands.
+// A command from a key or typed in the console: the player controller's exec
+// functions first, then its input's, pawn's, HUD's and cheat manager's (as
+// Unreal's UPlayer::Exec), then the engine's own commands.
 void GameEngine::exec_player_command(std::string_view command) {
     auto [verb, rest] = split_word(command);
     if (verb.empty()) return;
@@ -846,7 +858,8 @@ void GameEngine::exec_player_command(std::string_view command) {
     Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
     for (Object* o : {controller, controller ? rt_.prop(controller, "PlayerInput").o : nullptr,
                       controller ? rt_.prop(controller, "Pawn").o : nullptr,
-                      controller ? rt_.prop(controller, "myHUD").o : nullptr}) {
+                      controller ? rt_.prop(controller, "myHUD").o : nullptr,
+                      controller ? rt_.prop(controller, "CheatManager").o : nullptr}) {
         if (!o) continue;
         Function* fn = rt_.find_function(o, intern(verb));
         if (!fn || !(fn->function_flags & kFuncExec)) continue;
@@ -868,6 +881,7 @@ void GameEngine::exec_player_command(std::string_view command) {
 }
 
 void GameEngine::key_type(int key, const std::string& unicode) {
+    if (dev_.key_type(key, unicode)) return;
     if (gui_.key_type(key, unicode)) return;
     if (!master_ || !viewport_) return;
     rt_.call(master_, "Process_KeyType",
@@ -875,6 +889,7 @@ void GameEngine::key_type(int key, const std::string& unicode) {
 }
 
 void GameEngine::mouse_move(float x, float y) {
+    dev_.mouse_move(x, y);
     gui_.mouse_move(x, y);
     if (viewport_) {
         rt_.prop(viewport_, "WindowsMouseX") = Value::flt(x);
@@ -1029,7 +1044,10 @@ void register_engine_loop_natives(Runtime& rt) {
     using Args = std::vector<Value*>;
     auto reg = [&](const char* cls, const char* name, NativeFn fn) { rt.register_native(cls, name, std::move(fn)); };
     reg("Interaction", "ConsoleCommand", [&rt](Frame&, Object*, Args& a, Value& r) {
-        if (rt.console_command) rt.console_command(a[0]->s);
+        // As UInteraction::execConsoleCommand: through the viewport's player,
+        // so that the console reaches the player's exec functions.
+        if (rt.player_command) rt.player_command(a[0]->s);
+        else if (rt.console_command) rt.console_command(a[0]->s);
         r = Value::boolean(true);
     });
     reg("Interaction", "Initialize", [&rt](Frame&, Object* self, Args&, Value&) { rt.call(self, "Initialized", {}); });

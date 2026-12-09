@@ -270,6 +270,9 @@ public:
     class GuiSystem* gui = nullptr;        // the menu system, for GUI natives
     // Console commands from scripts ("get ini:...", "open map"...); returns the reply.
     std::function<std::string(std::string_view)> console_command;
+    // A command the player typed (the console's Interaction.ConsoleCommand):
+    // the player's exec functions first, then the engine's commands.
+    std::function<void(std::string_view)> player_command;
 
     // Saved games: the folder they go in (<game data>/Save) and a slot's file.
     std::filesystem::path save_dir;

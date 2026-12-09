@@ -1303,6 +1303,7 @@ private:
         if (settings_.debug_console) extra += "Developer console";
         if (settings_.skip_cutscenes) extra += std::string(extra.empty() ? "" : ", ") + "skip any cutscene";
         if (settings_.show_collision) extra += std::string(extra.empty() ? "" : ", ") + "collision shapes";
+        if (settings_.dev_tools) extra += std::string(extra.empty() ? "" : ", ") + "dev tools (F1)";
         if (!settings_.start_map.empty()) extra += std::string(extra.empty() ? "" : ", ") + "starts at " + settings_.start_map;
         const float avail = body.x + left_w - x;
         text_.draw(FontId::Bold, 14, x, play.y + 14, text_.elide(FontId::Bold, 14, mode, avail), kText);
@@ -1609,6 +1610,10 @@ private:
         y += 26;
 
         section(x, y, "DEVELOPER");
+        y += label(x, y, desc_w, "Dev tools menu",
+                   "Press F1 (or `) in the game for a menu: go to any level, teleport, skip a cutscene, god mode, noclip, game speed, frame rate.");
+        toggle("devtools", cx - 46, y - 44, settings_.dev_tools);
+        y += 18;
         y += label(x, y, desc_w, "Developer console", "Press Tab in the game to open its own console. No game file is changed.");
         toggle("console", cx - 46, y - 44, settings_.debug_console);
         y += 18;
