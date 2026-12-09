@@ -1202,6 +1202,145 @@ bool World::controlled_by_player(Object* pawn) {
 // and untouches at once, as in Unreal: the actor counts as moved and the
 // touch pass runs now. A change made by a Touch handler during a pass waits
 // for the next tick.
+// Unreal's FindSpot, for SetLocation (FarMoveActor): an actor that collides
+// with the world may not be placed with its cylinder cut into level
+// geometry. A spot that does is nudged out by as much as it overlaps; if
+// it still overlaps after that, the move fails. Probes go out from the
+// cylinder's centre (8 directions at 3 heights, and up and down), so only
+// surfaces actually inside the cylinder count.
+bool World::find_spot(Object* a, unreal::Vec3& spot) {
+    const float r = prop(a, "CollisionRadius").as_float() - 1.0f;
+    const float h = prop(a, "CollisionHeight").as_float() - 1.0f;
+    if (r <= 0 || h <= 0) return true;
+    const float drop = cylinder_drop(rt, a);
+    struct PolygonMode {
+        bool& flag;
+        bool old;
+        ~PolygonMode() { flag = old; }
+    } polygon_mode{polygon_traces_, polygon_traces_};
+    polygon_traces_ = true;
+    // How far the cylinder at `c` must move to be clear (zero when clear).
+    const auto overlap = [&](const unreal::Vec3& c, unreal::Vec3& push) {
+        push = {0, 0, 0};
+        bool any = false;
+        const auto probe = [&](const unreal::Vec3& from, const unreal::Vec3& d, float len) {
+            Object* who = nullptr;
+            const auto hit = trace(from, {from[0] + d[0] * len, from[1] + d[1] * len, from[2] + d[2] * len}, &who);
+            if (!hit || (who && is_mover(who))) return;
+            const float depth = (1.0f - hit->time) * len;
+            if (depth < 0.5f) return;  // touching, not cut into
+            if (std::getenv("LAPIFORS_SPOT_LOG")) std::fprintf(stderr, "spot: probe (%.0f %.0f %.0f) dir (%.1f %.1f %.1f) len %.0f hits at %.2f%s%s\n", from[0], from[1], from[2], d[0], d[1], d[2], len, hit->time, who ? " actor " : "", who ? rt.describe(Value::object(who)).c_str() : "");
+            for (int i = 0; i < 3; ++i)
+                if (std::fabs(d[i]) > 0.01f && std::fabs(-d[i] * depth) > std::fabs(push[i])) push[i] = -d[i] * depth;
+            any = true;
+        };
+        const unreal::Vec3 centre{c[0], c[1], c[2] - drop};
+        probe(centre, {0, 0, -1}, h);
+        probe(centre, {0, 0, 1}, h);
+        for (float dz : {-0.7f * h, 0.0f, 0.7f * h})
+            for (int i = 0; i < 8; ++i) {
+                const float ang = static_cast<float>(i) * 0.785398f;
+                probe({centre[0], centre[1], centre[2] + dz}, {std::cos(ang), std::sin(ang), 0}, r);
+            }
+        return any;
+    };
+    // Nudge out (a corner can take a second push), each push pulled back a
+    // little further so the cylinder ends just clear of the surface.
+    unreal::Vec3 at = spot, push{};
+    for (int i = 0; i < 3; ++i) {
+        if (!overlap(at, push)) {
+            spot = at;
+            return true;
+        }
+        for (int k = 0; k < 3; ++k) at[k] += push[k] + (push[k] > 0 ? 0.5f : push[k] < 0 ? -0.5f : 0.0f);
+    }
+    return false;
+}
+
+// Unreal's MoveActor for the Move and MoveSmooth natives: an actor that
+// collides with the world stops where its cylinder meets level geometry
+// (probes along the move at the cylinder's middle, top and bottom, as
+// walking does). With `slide`, the rest of the move runs along the wall
+// (MoveSmooth). Returns whether the whole move was made.
+bool World::move_actor(Object* a, const unreal::Vec3& delta, bool slide) {
+    Value& loc_value = prop(a, "Location");
+    unreal::Vec3 loc = vec_of(loc_value);
+    const float len = std::sqrt(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
+    const float r = prop(a, "CollisionRadius").as_float();
+    const float h = prop(a, "CollisionHeight").as_float();
+    bool whole = true;
+    unreal::Vec3 d = delta;
+    // Off until the climb's root-bone path is checked against the original:
+    // with world collision on, KW's mount moves (bUseCollisionDuringMount)
+    // catch the crate's top edge and the climb stalls.
+    static const bool collide = std::getenv("LAPIFORS_MOVE_COLLIDE") != nullptr;
+    if (collide && len > 0.001f && prop(a, "bCollideWorld").as_bool() && r > 0 && h > 0) {
+        struct PolygonMode {
+            bool& flag;
+            bool old;
+            ~PolygonMode() { flag = old; }
+        } polygon_mode{polygon_traces_, polygon_traces_};
+        polygon_traces_ = true;
+        const float drop = cylinder_drop(rt, a);
+        // The earliest hit of a move by `m` from `from` (2 when clear).
+        const auto first_hit = [&](const unreal::Vec3& from, const unreal::Vec3& m, unreal::Vec3& normal) {
+            const float l = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+            if (l < 0.001f) return 2.0f;
+            const float hl = std::sqrt(m[0] * m[0] + m[1] * m[1]);
+            // Lead by the cylinder's edge in the direction of travel.
+            const unreal::Vec3 lead{hl > 0.001f ? m[0] / hl * r : 0, hl > 0.001f ? m[1] / hl * r : 0,
+                                    m[2] > 0 ? h : m[2] < 0 ? -h : 0};
+            float best = 2;
+            for (float dz : {-0.7f * h, 0.0f, 0.7f * h}) {
+                const unreal::Vec3 s{from[0], from[1], from[2] - drop + (lead[2] != 0 ? 0 : dz)};
+                const unreal::Vec3 e{s[0] + m[0] + lead[0], s[1] + m[1] + lead[1], s[2] + m[2] + lead[2]};
+                Object* who = nullptr;
+                if (auto hit = trace(s, e, &who); hit && !(who && is_mover(who))) {
+                    // Time along the actor's own move, not along the led segment.
+                    const float full = std::sqrt((e[0] - s[0]) * (e[0] - s[0]) + (e[1] - s[1]) * (e[1] - s[1]) + (e[2] - s[2]) * (e[2] - s[2]));
+                    const float lead_len = full - l;
+                    const float t = (hit->time * full - lead_len) / l;
+                    if (std::getenv("LAPIFORS_SPOT_LOG")) std::fprintf(stderr, "spot: move probe (%.0f %.0f %.0f)->(%.0f %.0f %.0f) hits at %.2f normal (%.2f %.2f %.2f)%s owner %u\n", s[0], s[1], s[2], e[0], e[1], e[2], hit->time, hit->normal[0], hit->normal[1], hit->normal[2], who ? rt.describe(Value::object(who)).c_str() : "", hit->owner);
+                    if (t < best) {
+                        best = std::max(0.0f, t);
+                        normal = hit->normal;
+                    }
+                }
+                if (lead[2] != 0) break;  // a vertical move needs one probe
+            }
+            return best;
+        };
+        unreal::Vec3 n{};
+        const float t = first_hit(loc, d, n);
+        if (t <= 1) {
+            whole = false;
+            const float keep = std::max(0.0f, t - 0.1f / len);
+            const unreal::Vec3 rest{d[0] * (1 - keep), d[1] * (1 - keep), d[2] * (1 - keep)};
+            d = {d[0] * keep, d[1] * keep, d[2] * keep};
+            if (slide) {
+                const float into = rest[0] * n[0] + rest[1] * n[1] + rest[2] * n[2];
+                unreal::Vec3 along{rest[0] - n[0] * into, rest[1] - n[1] * into, rest[2] - n[2] * into};
+                const unreal::Vec3 mid{loc[0] + d[0], loc[1] + d[1], loc[2] + d[2]};
+                unreal::Vec3 n2{};
+                const float t2 = first_hit(mid, along, n2);
+                if (t2 <= 1) {
+                    const float l2 = std::sqrt(along[0] * along[0] + along[1] * along[1] + along[2] * along[2]);
+                    const float k = std::max(0.0f, t2 - 0.1f / std::max(l2, 0.001f));
+                    along = {along[0] * k, along[1] * k, along[2] * k};
+                }
+                for (int i = 0; i < 3; ++i) d[i] += along[i];
+            }
+        }
+    }
+    static const bool log = std::getenv("LAPIFORS_MOVE_LOG") != nullptr;
+    if (log && !whole) std::fprintf(stderr, "move: %s of %s at (%.0f %.0f %.0f) r %.1f h %.1f actors %d stopped after (%.0f %.0f %.0f) of (%.0f %.0f %.0f)\n", slide ? "MoveSmooth" : "Move",
+                                     rt.describe(Value::object(a)).c_str(), loc[0], loc[1], loc[2], r, h, prop(a, "bCollideActors").as_bool(), d[0], d[1], d[2], delta[0], delta[1], delta[2]);
+    for (std::size_t i = 0; i < 3 && i < loc_value.elems.size(); ++i) loc_value.elems[i].f = loc[i] + d[i];
+    update_zone(a);
+    touch_now(a);
+    return whole;
+}
+
 void World::touch_now(Object* a) {
     if (in_touching_ || !begun_play) return;
     last_location_.erase(a);
@@ -1570,27 +1709,29 @@ void register_engine_natives(Runtime& rt) {
     A(SetLocation) {
         USE;
         if (!rt.world) return;
-        W(rt).prop(self, "Location") = *a[0];
-        W(rt).update_zone(self);
+        World& w = W(rt);
+        // An actor that collides with the world must fit where it goes
+        // (Unreal's FarMoveActor/FindSpot): nudged out of a wall, or refused.
+        unreal::Vec3 spot = vec_of(*a[0]);
+        static const bool log = std::getenv("LAPIFORS_MOVE_LOG") != nullptr;
+        if (w.prop(self, "bCollideWorld").as_bool() && !w.find_spot(self, spot)) {
+            if (log) std::fprintf(stderr, "move: SetLocation of %s to (%.0f %.0f %.0f) refused\n", rt.describe(Value::object(self)).c_str(), spot[0], spot[1], spot[2]);
+            r = Value::boolean(false);
+            return;
+        }
+        if (log && vec_of(*a[0]) != spot) std::fprintf(stderr, "move: SetLocation of %s nudged to (%.0f %.0f %.0f)\n", rt.describe(Value::object(self)).c_str(), spot[0], spot[1], spot[2]);
+        Value& loc = w.prop(self, "Location");
+        loc = *a[0];
+        for (std::size_t i = 0; i < 3 && i < loc.elems.size(); ++i) loc.elems[i].f = spot[i];
+        w.update_zone(self);
+        w.touch_now(self);
         r = Value::boolean(true);
     });
     A(SetRotation) { USE; if (rt.world) W(rt).prop(self, "Rotation") = *a[0]; r = Value::boolean(true); });
     A(SetRelativeLocation) { USE; if (rt.world) W(rt).prop(self, "RelativeLocation") = *a[0]; r = Value::boolean(true); });
     A(SetRelativeRotation) { USE; if (rt.world) W(rt).prop(self, "RelativeRotation") = *a[0]; r = Value::boolean(true); });
-    A(Move) {
-        USE;
-        if (!rt.world) return;
-        Value& loc = W(rt).prop(self, "Location");
-        for (std::size_t i = 0; i < 3 && i < loc.elems.size() && i < a[0]->elems.size(); ++i) loc.elems[i].f += a[0]->elems[i].as_float();
-        r = Value::boolean(true);
-    });
-    A(MoveSmooth) {
-        USE;
-        if (!rt.world) return;
-        Value& loc = W(rt).prop(self, "Location");
-        for (std::size_t i = 0; i < 3 && i < loc.elems.size() && i < a[0]->elems.size(); ++i) loc.elems[i].f += a[0]->elems[i].as_float();
-        r = Value::boolean(true);
-    });
+    A(Move) { USE; if (rt.world) r = Value::boolean(W(rt).move_actor(self, vec_of(*a[0]), false)); });
+    A(MoveSmooth) { USE; if (rt.world) r = Value::boolean(W(rt).move_actor(self, vec_of(*a[0]), true)); });
     A(SetOwner) {
         USE;
         if (!rt.world) return;
