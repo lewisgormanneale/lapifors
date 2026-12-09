@@ -1131,7 +1131,12 @@ void World::walk_or_fall(Object* a, float dt) {
     }
     // Floors: look below the cylinder's bottom (a step's height further when walking).
     const float reach = physics == kPhysWalking ? kMaxStepHeight : 0.0f;
-    const unreal::Vec3 top{target[0], target[1], std::max(target[2], loc[2])};
+    unreal::Vec3 top{target[0], target[1], std::max(target[2], loc[2])};
+    // A walker's floor is at most a step above its feet: Unreal sweeps the
+    // whole cylinder down, and a surface already inside the cylinder higher
+    // than a step (a pawn placed in a blocking volume, like the train's crate
+    // stack) is one it starts in, not one it is lifted onto.
+    if (physics == kPhysWalking) top[2] = std::min(top[2], target[2] - height + kMaxStepHeight);
     const unreal::Vec3 bottom{target[0], target[1], target[2] - height - reach};
     Object* floor_actor = nullptr;
     // A faller on its way up meets nothing below it: one that starts with
@@ -1534,7 +1539,7 @@ void World::update_touching() {
     // colliders sit in a grid of cells on X and Y (large ones, like volumes
     // spanning a room, are tested by everything).
     // KW's collision shapes (Actor.CollideType): CT_Cylinder, an upright
-    // cylinder (CollisionWidth lowers it by half: see cylinder_drop), or CT_Box, a box turned with the
+    // cylinder (see cylinder_drop), or CT_Box, a box turned with the
     // actor, CollisionRadius/Width/Height its half sizes on X/Y/Z.
     struct Cyl {
         unreal::Vec3 l;
@@ -1566,8 +1571,6 @@ void World::update_touching() {
                 c.ay[k] = t.m[4 + k];
                 c.az[k] = t.m[8 + k];
             }
-        } else {
-            c.l[2] -= width * 0.5f;
         }
     }
     // Whether a box and another shape (taken as an upright cylinder, or a
