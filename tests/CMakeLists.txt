@@ -88,3 +88,9 @@ if(Python3_Interpreter_FOUND AND LAPIFORS_VIEWER)
     add_test(NAME launcher
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_launcher.py $<TARGET_FILE:lapifors> ${LAPIFORS_ICON_DIR})
 endif()
+
+if(Python3_Interpreter_FOUND)
+    # The verification harness (docs/VERIFICATION.md) without game data.
+    add_test(NAME verify_harness
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_verify.py)
+endif()
