@@ -117,7 +117,11 @@ Items marked *(fixed)* are done; the text says what the gap was.
     `PlayerController.ClientTravel` and `IsUTracing/SetUTracing` fixed)
     `Controller.EndClimbLadder`, `GUIMultiColumnList.SortList` (bookmarks tab), `Actor.SetBoneScale` (BoneScaleTrigger),
     `LevelInfo.DetailChange` (advanced options), `KWBeamSegment.UpdateChain`
-    (beam effects).
+    (beam effects). *Checked 2026-12-09:* DetailChange now stores DetailMode.
+    The rest are not reachable in this game: no map places a LadderVolume,
+    BoneScaleTrigger or KWBeamSegment, and nothing spawns them;
+    `SortList` is only on the developer menu's bookmarks tab. The Karma
+    natives (`KAddImpulse`, `KSleep` and others) are the train thread's.
 11. `Pawn.Floor` (the floor normal, read by KW's sliding) is now set by
     walking physics. **Brush scale ignored** for BlockingVolume collision (MainScale,
     PostScale), and movers do not take part in Touch.
