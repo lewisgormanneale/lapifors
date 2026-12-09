@@ -2283,9 +2283,13 @@ void register_engine_natives(Runtime& rt) {
     reg("LevelInfo", "GetLocalURL", [&rt](Frame&, Object*, Args&, Value& r) {
         r = Value::string(rt.world ? W(rt).map_name : "");
     });
-    // The advanced options' actor detail: UE2 stores the new DetailMode.
+    // The advanced options' actor detail: UE2 stores the new DetailMode and
+    // tells the game (GameInfo.DetailChange removes or restores the
+    // bHighDetail/bSuperHighDetail actors).
     reg("LevelInfo", "DetailChange", [&rt](Frame&, Object* self, Args& a, Value&) {
-        if (self) rt.prop(self, "DetailMode") = Value::byte(static_cast<std::uint8_t>(a[0]->as_int()));
+        if (!self) return;
+        rt.prop(self, "DetailMode") = Value::byte(static_cast<std::uint8_t>(a[0]->as_int()));
+        if (Object* game = rt.prop(self, "Game").o) rt.call(game, "DetailChange", {});
     });
     reg("LevelInfo", "IsSoftwareRendering", [](Frame&, Object*, Args&, Value& r) { r = Value::boolean(false); });
     reg("LevelInfo", "IsDemoBuild", [](Frame&, Object*, Args&, Value& r) { r = Value::boolean(false); });
