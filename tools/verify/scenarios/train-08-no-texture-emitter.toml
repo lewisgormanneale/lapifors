@@ -1,0 +1,24 @@
+id = "train-08-no-texture-emitter"
+title = "An emitter whose texture is set to None draws nothing (no squares at the Dementor door)"
+covers = ["HP3_Adv1Express", "particles", "Emitter texture"]
+reports = ["Lewis 2026-12-09: a light effect with squares escaping it at the door the Dementor comes in by, and one like it in another carriage"]
+sources = ["data: Emitter15 (group 06DementorCar, at the Dementor door) has SpriteEmitter9.Texture = None, cleared from the class default S_Emitter, with 50 blue particles"]
+expect = "pass"
+start = "new-game"
+seconds = 62
+skip_cutscenes = true
+inputs = [
+  "key 13 45 45.2",
+]
+
+[[check]]
+name = "the level is running"
+expr = "level HP3_Adv1Express by 20"
+
+[[check]]
+name = "the textureless emitter at the Dementor door is not drawn"
+expr = "no-effect Emitter15 from 20"
+
+[[check]]
+name = "the train's other placed emitters still draw (rain on the Dementor car)"
+expr = "effect Emitter4 10 from 20"

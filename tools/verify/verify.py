@@ -210,6 +210,7 @@ def to_args(line: str, where: str = "") -> list[str]:
 #   animates from T0 to T1           the pawn's animation advanced throughout (no freeze over 1 s)
 #   health OP N at T                 the pawn's Health
 #   fov OP N at T                    the view's horizontal field of view
+#   no-effect ACTOR [from T] [to T]  ACTOR (name or class) had no particles drawn in that span
 #   effects-settle S [from T] [to T] no spawned effect kept particles alive longer than S seconds
 #   pawn-class CLASS at T            the player's pawn was of CLASS
 
@@ -236,6 +237,7 @@ EXPRS = {
     "effects-settle": r"effects-settle\s+([\d.]+)" + _OPT,
     "pawn-class": r"pawn-class\s+(\S+)" + _OPT,
     "effect": r"effect\s+(\S+)\s+(\d+)(?:\s+reach\s+([\d.]+))?" + _OPT,
+    "no-effect": r"no-effect\s+(\S+)" + _OPT,
 }
 
 
@@ -444,6 +446,11 @@ def check(c: Check, log: Log) -> None:
         ok = best[2] is not None and best[0] >= need and best[1] >= need_reach
         detail = (f"{best[0]} live particles reaching {best[1]:.0f} units at {best[2]:.1f} s" if best[2] is not None
                   else "never seen with live particles")
+    elif verb == "no-effect":
+        seen = [(s["t"], e["particles"]) for s in log.samples if in_span(s["t"], times)
+                for e in s.get("effects", []) if ieq(e["class"], g[0]) or ieq(e["actor"], g[0])]
+        ok = not seen
+        detail = f"drawn with {seen[0][1]} particles at {seen[0][0]:.1f} s" if seen else "never drawn"
     elif verb == "pawn-class":
         t = times.get("at", log.end)
         s = log.sample_at(t)
