@@ -1,5 +1,8 @@
 #include "unreal/package_set.h"
 
+#include "unreal/fire_texture.h"
+#include "unreal/texture.h"
+
 #include <algorithm>
 
 #include "platform/paths.h"
@@ -85,6 +88,45 @@ ObjectHandle PackageSet::find_import(const Package& pkg, ObjectRef ref) {
 
 fs::path data_root_for(const fs::path& package_path) {
     return fs::absolute(package_path).parent_path().parent_path();
+}
+
+namespace {
+
+// Fire textures are shared by every package set (the level's geometry and the
+// game's scripts open their own), so each runs once and ticks once.
+std::map<std::string, std::shared_ptr<FireTexture>>& fire_registry() {
+    static std::map<std::string, std::shared_ptr<FireTexture>> r;
+    return r;
+}
+
+}  // namespace
+
+std::shared_ptr<FireTexture> PackageSet::fire_texture(ObjectHandle h) {
+    if (!h) return nullptr;
+    const std::string key = to_lower(h.pkg->name_of_package() + "." + h.pkg->object_path(h.ref));
+    auto& registry = fire_registry();
+    if (auto it = registry.find(key); it != registry.end()) return it->second;
+    std::shared_ptr<FireTexture> fire;
+    std::string error;
+    if (auto tex = read_texture(*h.pkg, h.ref, error); tex && tex->fire && tex->width > 0 && tex->height > 0 &&
+                                                       (tex->width & (tex->width - 1)) == 0 &&
+                                                       (tex->height & (tex->height - 1)) == 0) {
+        std::vector<std::uint8_t> palette;
+        if (ObjectHandle pal = resolve(*h.pkg, tex->palette)) {
+            if (auto p = read_palette(*pal.pkg, pal.ref, error)) palette = std::move(*p);
+        }
+        if (palette.size() == 256 * 4) {
+            fire = std::make_shared<FireTexture>(*tex, std::move(palette));
+            fire->tick(0);  // UTexture::Prime on first use
+        }
+    }
+    registry.emplace(key, fire);
+    return fire;
+}
+
+void PackageSet::tick_fire_textures(float dt) {
+    for (auto& [key, fire] : fire_registry())
+        if (fire) fire->tick(dt);
 }
 
 }  // namespace lapifors::unreal

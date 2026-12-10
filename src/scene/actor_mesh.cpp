@@ -119,8 +119,10 @@ std::optional<ActorMaterial> load_actor_material(PackageSet& set, ObjectHandle m
         else if (poly_flags & kPfTranslucent) out.blend = BlendMode::Translucent;
         else if (poly_flags & kPfMasked) out.blend = BlendMode::Masked;
     }
-    if (out.blend == BlendMode::Opaque || out.blend == BlendMode::Modulated)
+    if (out.blend == BlendMode::Opaque || out.blend == BlendMode::Modulated) {
         for (std::size_t i = 3; i < img->rgba.size(); i += 4) img->rgba[i] = 255;
+        img->opaque = true;
+    }
     out.image = std::move(*img);
     return out;
 }

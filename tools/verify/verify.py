@@ -211,6 +211,8 @@ def to_args(line: str, where: str = "") -> list[str]:
 #   health OP N at T                 the pawn's Health
 #   fov OP N at T                    the view's horizontal field of view
 #   no-effect ACTOR [from T] [to T]  ACTOR (name or class) had no particles drawn in that span
+#   fire-texture ACTOR [from T] [to T]  ACTOR's particles drew with a fire texture whose frame was
+#                                    partly lit (not blank, not solid) and moved on in that span
 #   effects-settle S [from T] [to T] no spawned effect kept particles alive longer than S seconds
 #   pawn-class CLASS at T            the player's pawn was of CLASS
 
@@ -238,6 +240,7 @@ EXPRS = {
     "pawn-class": r"pawn-class\s+(\S+)" + _OPT,
     "effect": r"effect\s+(\S+)\s+(\d+)(?:\s+reach\s+([\d.]+))?" + _OPT,
     "no-effect": r"no-effect\s+(\S+)" + _OPT,
+    "fire-texture": r"fire-texture\s+(\S+)" + _OPT,
 }
 
 
@@ -451,6 +454,17 @@ def check(c: Check, log: Log) -> None:
                 for e in s.get("effects", []) if ieq(e["class"], g[0]) or ieq(e["actor"], g[0])]
         ok = not seen
         detail = f"drawn with {seen[0][1]} particles at {seen[0][0]:.1f} s" if seen else "never drawn"
+    elif verb == "fire-texture":
+        seen = [(s["t"], e) for s in log.samples if in_span(s["t"], times)
+                for e in s.get("effects", []) if (ieq(e["class"], g[0]) or ieq(e["actor"], g[0])) and "fire_lit" in e]
+        lit = [(t, e["fire_lit"]) for t, e in seen if 0.0 < e["fire_lit"] < 0.95]
+        frames = {e["fire_frame"] for _, e in seen}
+        ok = bool(lit) and len(frames) > 1
+        if not seen:
+            detail = "never drawn with a fire texture"
+        else:
+            detail = (f"{len(seen)} samples, lit {min(e['fire_lit'] for _, e in seen):.0%}"
+                      f"..{max(e['fire_lit'] for _, e in seen):.0%} of the frame, {len(frames)} different frames")
     elif verb == "pawn-class":
         t = times.get("at", log.end)
         s = log.sample_at(t)

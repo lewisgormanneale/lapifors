@@ -88,6 +88,7 @@ add_library(lapifors_core STATIC
     src/unreal/archive.cpp
     src/unreal/font.cpp
     src/unreal/ini.cpp
+    src/unreal/fire_texture.cpp
     src/unreal/material.cpp
     src/unreal/model.cpp
     src/unreal/bsp_trace.cpp

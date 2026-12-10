@@ -2,6 +2,7 @@
 
 // Decodes Unreal Engine 2 Texture objects (and the Palettes they use) to RGBA8.
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -24,8 +25,23 @@ struct Mipmap {
     std::vector<std::uint8_t> data;  // in the texture's own format
 };
 
+// A FireTexture's settings and its sparks (Fire package, UE1-style
+// procedural texture: it stores no pixels, only what draws them).
+struct FireSettings {
+    std::uint8_t ubits = 0, vbits = 0;
+    std::uint8_t render_heat = 0, old_render_heat = 0;
+    bool rising = false;
+    std::uint8_t fx_frequency = 0;
+    std::int32_t sparks_limit = 0, num_sparks = 0;
+    std::uint8_t prime_count = 0, prime_current = 0;
+    float min_frame_rate = 0, max_frame_rate = 0;
+    bool star_status = false;
+    std::vector<std::array<std::uint8_t, 8>> sparks;  // Type, Heat, X, Y, ByteA..ByteD
+};
+
 struct TextureInfo {
     std::string name;  // object path within the package
+    std::string cls;   // Texture, MovieTexture, FireTexture, ...
     TextureFormat format = TextureFormat::P8;
     std::int32_t width = 0;
     std::int32_t height = 0;
@@ -35,6 +51,7 @@ struct TextureInfo {
     bool has_average = false;
     std::uint8_t average[4] = {};  // MipZero: the editor's average colour, as RGBA
     std::vector<Mipmap> mips;
+    std::optional<FireSettings> fire;  // set for a FireTexture
 };
 
 // Reads a Texture export's properties and mip chain.
