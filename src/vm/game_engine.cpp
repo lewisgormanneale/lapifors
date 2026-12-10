@@ -1,5 +1,7 @@
 #include "vm/game_engine.h"
 
+#include <chrono>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -38,6 +40,7 @@ GameEngine::GameEngine(Runtime& rt) : rt_(rt), sound_(rt, mixer_), canvas_(rt), 
     rt.console_command = [this](std::string_view c) { return exec(c); };
     rt.player_command = [this](std::string_view c) { exec_player_command(c); };
     rt.play_sound = [this](const SoundRequest& r) {
+        if (fast_forwarding_) return;  // a skipped cutscene runs silently
         if (media::Mixer::Clip clip = sound_clip(r.sound)) sound_.play(r, std::move(clip));
     };
     rt.stop_sound = [this](Object* actor, Object* sound) { sound_.stop(actor, sound); };
@@ -444,7 +447,53 @@ void GameEngine::travel(const std::string& url) {
         rt_.log("travel to " + map + ": " + error);
 }
 
+bool GameEngine::cutscene_running() const {
+    if (!world_) return false;
+    Class* cut = rt_.find_class("KWGame.KWCutScene");
+    if (!cut) return false;
+    for (Object* a : world_->actors)
+        if (a && a->is_a(cut) && rt_.prop(a, "bInCutScene").as_bool() && !rt_.prop(a, "bDeleteMe").as_bool()) return true;
+    return false;
+}
+
 void GameEngine::tick(float dt) {
+    if (fast_forwarding_) {
+        // In the game's own tick size: 60 ticks a frame headless, or as many
+        // as the frame's time budget allows; at most 10 minutes of game time.
+        constexpr float kStep = 1.0f / 30.0f;
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; fast_forwarding_; ++i) {
+            if (fast_forward_budget_ms_ <= 0 ? i >= 60
+                                              : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >=
+                                                    fast_forward_budget_ms_)
+                break;
+            if (!cutscene_running() || ++fast_forward_steps_ > 18000) {
+                fast_forwarding_ = false;
+                break;
+            }
+            tick_once(kStep);
+        }
+        if (fast_forwarding_) return;
+        fast_forward_steps_ = 0;
+        sound_.stop_effects();  // as the game's bypass (ConsoleCommand "stopsounds")
+    }
+    tick_once(dt);
+}
+
+void GameEngine::tick_once(float dt) {
+    // A song that does not loop is over once it has played through: it is no
+    // longer the current music (FindCurrentMusic, so a saved game does not
+    // start it again when loaded).
+    for (auto it = music_playing_.begin(); it != music_playing_.end();) {
+        Song& song = it->second;
+        if (song.left < 0 || (song.left -= dt) > 0) {
+            ++it;
+            continue;
+        }
+        const int handle = it->first;
+        it = music_playing_.erase(it);
+        if (on_music_stop) on_music_stop(handle, 0);
+    }
     if (!pending_travel_.empty()) {
         const std::string url = std::move(pending_travel_);
         pending_travel_.clear();
@@ -856,7 +905,10 @@ void GameEngine::exec_player_command(std::string_view command) {
     if (skip_any_cutscene_ && iequals(verb, "BypassCutscene") && world_)
         if (Class* cut = rt_.find_class("KWGame.KWCutScene"))
             for (Object* a : world_->actors)
-                if (a && a->is_a(cut)) rt_.prop(a, "bNoBypass") = Value::boolean(false);
+                if (a && a->is_a(cut) && rt_.prop(a, "bInCutScene").as_bool() && rt_.prop(a, "bNoBypass").as_bool()) {
+                    fast_forwarding_ = true;
+                    return;
+                }
     Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
     for (Object* o : {controller, controller ? rt_.prop(controller, "PlayerInput").o : nullptr,
                       controller ? rt_.prop(controller, "Pawn").o : nullptr,
@@ -1097,7 +1149,8 @@ int GameEngine::play_music(const std::string& song, float fade_in, bool loop, bo
         for (int h : songs) stop_music(h, fade_in);
     }
     const int handle = next_music_handle_++;
-    music_playing_[handle] = Song{stab, sound_.play_music(clip, fade_in, loop), song};
+    music_playing_[handle] = Song{stab, sound_.play_music(clip, fade_in, loop), song,
+                                  loop ? -1.0f : static_cast<float>(clip->seconds())};
     if (!stab) {
         current_song_ = song;
         current_song_handle_ = handle;

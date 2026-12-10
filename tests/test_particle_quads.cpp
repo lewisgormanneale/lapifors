@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "render/types.h"
 #include "vm/particles.h"
 
 using lapifors::vm::ParticleDraw;
@@ -25,6 +26,11 @@ bool near(float a, float b) { return std::fabs(a - b) <= 1e-3f; }
 }  // namespace
 
 int main() {
+    // Field of view: 90 degrees across a 4:3 screen; a 16:9 screen keeps
+    // 4:3's vertical view (2 atan(0.75) = 73.74 degrees).
+    check(near(lapifors::render::unreal_fov_y(90, 4.0f / 3.0f) * 57.29578f, 73.7398f), "4:3 vertical FOV for 90 across");
+    check(near(lapifors::render::unreal_fov_y(90, 16.0f / 9.0f), lapifors::render::unreal_fov_y(90, 4.0f / 3.0f)), "16:9 keeps 4:3's vertical FOV");
+    check(near(lapifors::render::unreal_fov_y(90, 1.0f) * 57.29578f, 90), "a square screen keeps the horizontal FOV");
     // Looking along +X: right is +Y, up is +Z.
     std::array<float, 3> right{}, up{};
     lapifors::vm::camera_axes(0, 0, right, up);

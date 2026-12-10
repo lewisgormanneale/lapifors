@@ -15,6 +15,11 @@ Mat4 multiply(const Mat4& a, const Mat4& b) {
     return r;
 }
 
+float unreal_fov_y(float fov_degrees, float aspect) {
+    const float framed = aspect > 4.0f / 3.0f ? 4.0f / 3.0f : (aspect > 0 ? aspect : 1.0f);
+    return 2.0f * std::atan(std::tan(fov_degrees * 3.14159265f / 360.0f) / framed);
+}
+
 Mat4 perspective(float fov_y, float aspect, float n, float f) {
     const float t = 1.0f / std::tan(fov_y / 2);
     Mat4 p;

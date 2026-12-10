@@ -39,6 +39,11 @@ struct Mat4 {
 Mat4 multiply(const Mat4& a, const Mat4& b);
 // Perspective projection with depth 0..1 (vertical field of view in radians).
 Mat4 perspective(float fov_y, float aspect, float near_plane, float far_plane);
+// The vertical field of view (radians) for Unreal's horizontal FOVAngle
+// (degrees). The game was made for 4:3 screens: wider ones keep 4:3's
+// vertical view and see more at the sides ("Hor+"), instead of losing the
+// top and bottom of the picture (cutscene faces at 16:9).
+float unreal_fov_y(float fov_degrees, float aspect);
 // View from `eye` in Unreal's coordinates (X forward, Y right, Z up), turned by
 // yaw (about Z) and pitch (up), both in radians.
 Mat4 unreal_view(const std::array<float, 3>& eye, float yaw, float pitch);

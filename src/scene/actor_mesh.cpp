@@ -35,6 +35,14 @@ std::optional<ActorMesh> build(PackageSet& set, ObjectHandle handle, const Skele
         out.bottom = 1e30f;
         for (const Vec3& p : points) out.bottom = std::min(out.bottom, render::transform_point(out.local, p)[2]);
     }
+    {
+        const auto& b = mesh->bounds;
+        out.box_bottom = 1e30f;
+        for (int c = 0; c < 8; ++c) {
+            const Vec3 p{b[(c & 1) ? 3 : 0], b[(c & 2) ? 4 : 1], b[(c & 4) ? 5 : 2]};
+            out.box_bottom = std::min(out.box_bottom, render::transform_point(out.local, p)[2]);
+        }
+    }
     // The mesh's own material for each texture slot. Slots past these (or
     // empty ones) are for the actor's Skins to fill.
     std::size_t slots = mesh->textures.size();

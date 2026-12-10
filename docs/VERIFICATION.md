@@ -153,6 +153,7 @@ Checks (one line each; `by T` / `at T` / `from T` / `to T` bound the time):
 | `health OP N at T`, `fov OP N at T` | the pawn's Health / the view's horizontal FOV |
 | `effects-settle S [from T] [to T]` | no spawned effect kept live particles longer than S s |
 | `pawn-class CLASS at T` | the player's pawn was of CLASS |
+| `no-effect ACTOR [from T] [to T]` | that effect (actor name or class) had no particles drawn in any sample of the span |
 | `effect CLASS N [reach R] [from T] [by T]` | an effect of that class (or actor name) had at least N live particles in a sample, the farthest at least R units from the effect's actor |
 
 Write checks for what a player would notice, and for the engine behaviour

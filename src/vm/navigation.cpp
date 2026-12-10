@@ -528,6 +528,7 @@ void World::tick_ai(float dt) {
             continue;
         }
         if (!controller_class || !a->is_a(controller_class)) continue;
+        if (prop(a, "bStasis").as_bool()) continue;  // frozen, as in World::tick
         Object* pawn = prop(a, "Pawn").o;
         auto move = moves_.find(a);
         if (move != moves_.end()) {
@@ -583,7 +584,8 @@ void World::check_sight() {
     if (players.empty()) return;
     static const bool log = std::getenv("LAPIFORS_SIGHT_LOG") != nullptr;
     for (Object* c : std::vector<Object*>(actors)) {
-        if (!c->is_a(controller_class) || c->is_a(player_class) || prop(c, "bDeleteMe").as_bool() || !c->probing(see_player))
+        if (!c->is_a(controller_class) || c->is_a(player_class) || prop(c, "bDeleteMe").as_bool() || !c->probing(see_player) ||
+            prop(c, "bStasis").as_bool())
             continue;
         Function* fn = rt.find_function(c, see_player);
         // The engine's own SeePlayer is empty: skip the traces for it.
