@@ -1,0 +1,27 @@
+id = "crb-01-retractum-strand"
+title = "Carpe Retractum draws its strand from Ron's wand to the target"
+covers = ["HP3_Ch1CarpeRetractumB", "Carpe Retractum", "Emitter line shape (KW PTLS_Line, LineExpression)"]
+reports = ["Lewis 2026-12-09: i also tested start of carpe retractum final exam and was unable to see the 'strand' connecting rons wand and the thing you cast at"]
+expect = "pass"
+start = "map:HP3_Ch1CarpeRetractumB"
+seconds = 52
+skip_cutscenes = true
+watch = ["RetractumSpell", "CarpeFlyEmitter", "RetractumTarget3"]
+sources = ["HGame.RetractumSpell.StatePreHit.BeginState: spawns its fxFlyParticleEffectClass (CarpeFlyEmitter for Ron), sets its LineExpression delegate to LineForFX and fTimeToFill to fTimeToHit",
+           "Engine.Emitter (KW source in Engine.u): fTimeToFill, bAddOverTime, delegate coords LineExpression(float alpha) 'describes this line'; ParticleEmitter EParticleStartLocationShape has KW's PTLS_Line before PTLS_All",
+           "inferred: particles start at LineExpression(alpha) for alpha within the part filled so far"]
+inputs = [
+  "key 13 20 20.2",
+  "key 13 30 30.2",
+  "warp -700 5760 1250 34",    # shortcut: past the practice fight, in front of the first target
+  "aim 38 RetractumTarget3",
+  "key 1 41 45",               # hold fire: lock on, release casts
+]
+
+[[check]]
+name = "Ron casts Carpe Retractum"
+expr = "spawned RetractumSpell by 48"
+
+[[check]]
+name = "the strand's particles reach out toward the target"
+expr = "effect CarpeFlyEmitter 3 reach 300 by 48"
