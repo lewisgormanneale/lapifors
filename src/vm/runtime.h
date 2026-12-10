@@ -299,6 +299,8 @@ public:
     void forget_package_objects(const unreal::Package& pkg);
     // Makes an object without instancing its class's subobjects (restoring a save).
     Object* new_bare_object(Class* cls, Object* outer, NameId name);
+    // Calls `fn` for every object made so far whose class is `cls` or a subclass.
+    void for_each_object(const Class* cls, const std::function<void(Object*)>& fn);
 
     // Messages from the scripts (Log, Warn) and from the VM itself.
     std::function<void(const std::string&)> log;
