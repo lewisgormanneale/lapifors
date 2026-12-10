@@ -177,7 +177,7 @@ def to_args(line: str, where: str = "") -> list[str]:
             return ["--aim", f"{rest[0]},{rest[1]}"]
         if verb == "route" and len(rest) == 2:
             return ["--route", f"{rest[0]},{rest[1]}"]
-        if verb == "react" and 5 <= len(rest) <= 7:
+        if verb == "react" and 5 <= len(rest) <= 8:
             return ["--react", ",".join(rest)]
         if verb == "trigger" and len(rest) == 2:
             return ["--trigger", f"{rest[0]},{rest[1]}"]

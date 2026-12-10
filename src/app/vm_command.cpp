@@ -94,7 +94,7 @@ int usage() {
                  "                                     [--goto T,ACTOR,STATE]\n"
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "                                     [--observe FILE] [--watch ACTOR|CLASS] [--sample T,ACTOR.Prop] [--sample-every S]\n"
-                 "                                     [--react T0,T1,ACTOR,STATE,TARGET[,KEY[,DEGREES]]]\n"
+                 "                                     [--react T0,T1,ACTOR,STATE,TARGET[,KEY[,DEGREES[,HOLD]]]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "       lapifors vm <system folder> --audit\n"
@@ -671,12 +671,13 @@ int run_vm(std::span<char*> args) {
         // The verification harness (docs/VERIFICATION.md): --observe FILE
         // writes the observation log, --watch NAME follows an actor or class,
         // --sample T,ACTOR.Prop logs a property at a time, --sample-every S.
-        // --react T0,T1,ACTOR,STATE,TARGET[,KEY[,DEGREES]]: from T0 to T1, whenever ACTOR
-        // is in STATE (something the player can see, such as an opened crate),
-        // turn the view onto TARGET and press KEY (1, fire, by default) once
-        // aimed within DEGREES (1.5 by default; the spell cursor locks on from a
-        // little way off), as a player reacting to it would.
-        struct React { float t0, t1; std::string actor, state, target; int key = 1; float tolerance = 1.5f; float pressed = -1, until = 0; };
+        // --react T0,T1,ACTOR,STATE,TARGET[,KEY[,DEGREES[,HOLD]]]: from T0 to T1,
+        // whenever ACTOR is in STATE (something the player can see, such as an
+        // opened crate), turn the view onto TARGET and press KEY (1, fire, by
+        // default) once aimed within DEGREES (1.5 by default; the spell cursor
+        // locks on from a little way off), holding it HOLD seconds (0.8 by
+        // default; a quick click casts sooner), as a player reacting to it would.
+        struct React { float t0, t1; std::string actor, state, target; int key = 1; float tolerance = 1.5f; float hold = 0.8f; float pressed = -1, until = 0; };
         std::vector<React> reacts;
         std::string observe_file;
         std::vector<std::string> watch;
@@ -775,6 +776,7 @@ int run_vm(std::span<char*> args) {
                 React r{static_cast<float>(std::atof(f[0].c_str())), static_cast<float>(std::atof(f[1].c_str())), f[2], f[3], f[4]};
                 if (f.size() > 5) r.key = std::atoi(f[5].c_str());
                 if (f.size() > 6) r.tolerance = static_cast<float>(std::atof(f[6].c_str()));
+                if (f.size() > 7) r.hold = static_cast<float>(std::atof(f[7].c_str()));
                 reacts.push_back(r);
             } else if (opt == "--observe") {
                 observe_file = args[i + 1];
@@ -994,7 +996,7 @@ int run_vm(std::span<char*> args) {
                             engine.key_event(r.key, 1);
                             observer.input(t, "react press " + std::to_string(r.key) + " at " + r.target);
                             r.pressed = t;
-                            r.until = t + 0.8f;
+                            r.until = t + r.hold;
                         }
                         break;
                     }

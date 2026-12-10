@@ -15,9 +15,9 @@ inputs = [
   "key 13 90 90.2",
   # Cast Depulso at each lock as it opens (the door lock first, then each crate's).
   "react 92 190 DementorEncounter0 StateFirstPuzzle SpellTrigger0",
-  "react 92 415 DementorCrate0 Exposed SpellTrigger2 1 6",
-  "react 92 415 DementorCrate1 Exposed SpellTrigger4 1 6",
-  "react 92 415 DementorCrate2 Exposed SpellTrigger3 1 6",
+  "react 92 415 DementorCrate0 Exposed SpellTrigger2 1 6 0.25",
+  "react 92 415 DementorCrate1 Exposed SpellTrigger4 1 6 0.25",
+  "react 92 415 DementorCrate2 Exposed SpellTrigger3 1 6 0.25",
   # TODO (train thread): replace the warp above with walking there.
 ]
 

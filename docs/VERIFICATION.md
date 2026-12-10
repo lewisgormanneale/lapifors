@@ -126,11 +126,12 @@ Inputs (times in game seconds from the start of the run):
 `key CODE FROM TO`, `look DX DY FROM TO` (mouse pixels per tick, about 56 a
 degree), `aim T ACTOR` (turns the view onto an actor over 1.5 s),
 `route T A+B+C` (holds W and steers to each actor in turn), `click X Y T`,
-`mouse X Y`, `react T0 T1 ACTOR STATE TARGET [KEY [DEGREES]]` (from T0 to
-T1, whenever ACTOR is in STATE, turn onto TARGET and press KEY, fire by
-default, once within DEGREES, 1.5 unless given: a player reacting to
-something they can see, such as a crate opening; key it only on states the
-player can see); shortcuts: `warp X Y Z T`, `trigger T EVENT`,
+`mouse X Y`, `react T0 T1 ACTOR STATE TARGET [KEY [DEGREES [HOLD]]]` (from
+T0 to T1, whenever ACTOR is in STATE, turn onto TARGET and press KEY, fire
+by default, once within DEGREES, 1.5 unless given, holding it HOLD seconds,
+0.8 unless given: a player reacting to something they can see, such as a
+crate opening; key it only on states the player can see. A spell is cast
+when fire is let go, so a short HOLD is a quick click); shortcuts: `warp X Y Z T`, `trigger T EVENT`,
 `goto T ACTOR STATE`, `exec T COMMAND`.
 
 Checks (one line each; `by T` / `at T` / `from T` / `to T` bound the time):
