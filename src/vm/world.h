@@ -31,12 +31,13 @@ class FluidSystem;
 // Unreal's fixedTurn (rotator units): toward desired the short way, at most delta.
 int fixed_turn(int current, int desired, int delta);
 
-// KW's Actor.CollideType CT_Cylinder (0) uses CollisionWidth as the
-// cylinder's vertical offset: its middle sits CollisionWidth / 2 below
-// Location. (CT_Box, 1, uses it as the box's half size on Y.)
-inline float cylinder_drop(Runtime& rt, Object* a) {
-    return rt.prop(a, "CollideType").as_int() == 0 ? rt.prop(a, "CollisionWidth").as_float() * 0.5f : 0.0f;
-}
+// KW's Actor.CollideType comment says CT_Cylinder uses CollisionWidth "as
+// vertical offset", but the maps show no offset in use: chest spawners
+// (CollisionWidth 32) are placed with their cylinder bottom on the floor,
+// and the editor's saved ColLocation equals Location for them. The
+// cylinder's middle is the actor's Location. (CT_Box, 1, uses
+// CollisionWidth as the box's half size on Y.)
+inline float cylinder_drop(Runtime&, Object*) { return 0.0f; }
 
 struct World {
     explicit World(Runtime& r);
@@ -247,6 +248,7 @@ struct World {
 private:
     bool ticked_ = false;
     Class* player_controller_class_ = nullptr;
+    Class* controller_class_ = nullptr;
     std::map<std::pair<Class*, NameId>, Property*> prop_cache_;
     // Sequence lengths by mesh object: frames and frames per second.
     std::map<Object*, std::map<std::string, std::pair<float, float>>> sequences_;

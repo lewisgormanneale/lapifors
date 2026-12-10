@@ -769,11 +769,21 @@ void Runtime::goto_state(Object* self, NameId state, NameId label) {
     }
 }
 
+// UObject::ProcessState: state code runs until it sleeps, waits on a latent
+// action or stops. A goto to a label, or a GotoState from the code, carries
+// on at once in the same tick (Unreal steps the state frame in a loop and
+// only pauses after more than 4 changes of state node in one tick).
 void Runtime::run_state_code(Object* self) {
-    if (!self || !self->state_frame || self->sleep_until > time || self->latent_action) return;
-    std::shared_ptr<Frame> keep = self->state_frame;  // stays alive even if the state changes
-    Interpreter in(*this);
-    in.execute(*keep);
+    int node_changes = 0, restarts = 0;
+    while (self && self->state_frame && self->sleep_until <= time && !self->latent_action && ++restarts <= 1000) {
+        std::shared_ptr<Frame> keep = self->state_frame;  // stays alive even if the state changes
+        Interpreter in(*this);
+        in.execute(*keep);
+        const Frame* now = self->state_frame.get();
+        if (!now || now == keep.get()) return;  // stopped, or paused where it was
+        if (now->node != keep->node && ++node_changes > 4) return;
+    }
+    if (restarts > 1000 && log) log("state code of " + describe(Value::object(self)) + " jumps without waiting");
 }
 
 Value Runtime::call(Object* self, Function* fn, std::vector<Value> args) {

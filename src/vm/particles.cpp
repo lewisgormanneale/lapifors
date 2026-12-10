@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <numbers>
 #include <string_view>
 
@@ -139,6 +141,7 @@ struct ParticleSystem::State {
     float reset_wait = -1;      // AutoReset: seconds until the reset
     float trigger_spawn_left = 0;  // SpawnOnTriggerPPS: particles still to come
     bool seen = false;          // still part of a live Emitter this tick
+    bool killed = false;        // Emitter.Kill: never spawns again
     float line_time = 0;        // KW line shape: seconds since the emitter began filling its line
 };
 
@@ -484,7 +487,7 @@ void ParticleSystem::update(State& s, float dt) {
         }
     }
     // Spawn.
-    const bool disabled = r.b("Disabled");
+    const bool disabled = r.b("Disabled") || s.killed;
     if (!disabled && !s.inactive) {
         const int max = static_cast<int>(s.particles.size());
         float pps = r.f("ParticlesPerSecond");
@@ -513,7 +516,7 @@ void ParticleSystem::update(State& s, float dt) {
     }
     // Done for good: no particles left and none to come.
     const bool can_spawn = !disabled && (r.b("RespawnDeadParticles") || s.spawned < static_cast<int>(s.particles.size()));
-    if (alive == 0 && !can_spawn && s.spawned > 0 && !s.inactive) {
+    if (alive == 0 && !can_spawn && (s.spawned > 0 || s.killed) && !s.inactive) {
         s.inactive = true;
         if (r.b("AutoReset")) {
             const auto wait = r.range("AutoResetTimeRange");
@@ -571,12 +574,27 @@ void ParticleSystem::spawn(Object* emitter, int amount) {
 }
 
 void ParticleSystem::kill(Object* actor) {
-    for (auto& [o, s] : states_) {
-        if (s->actor != actor) continue;
-        for (auto& p : s->particles) p.alive = false;
-        s->inactive = true;
+    // UE2 AEmitter::Kill: every emitter stops spawning (no respawn, no auto
+    // reset), the particles already out live their lives, and the actor is
+    // destroyed once they are gone (AutoDestroy).
+    for (const Value& e : world_.prop(actor, "Emitters").elems) {
+        if (!e.o) continue;
+        world_.prop(e.o, "RespawnDeadParticles") = Value::boolean(false);
+        world_.prop(e.o, "AutoReset") = Value::boolean(false);
+        world_.prop(e.o, "ParticlesPerSecond") = Value::flt(0.0f);
+        world_.prop(e.o, "InitialParticlesPerSecond") = Value::flt(0.0f);
+        world_.prop(e.o, "AutomaticInitialSpawning") = Value::boolean(false);
+        State& s = state(e.o, actor);
+        if (!s.initialized) {
+            s.initialized = true;
+            reset(s);
+        }
+        s.killed = true;
+        s.trigger_spawn_left = 0;
+        s.reset_wait = -1;
     }
     world_.prop(actor, "AutoDestroy") = Value::boolean(true);
+    if (std::getenv("LAPIFORS_PARTICLE_LOG")) std::fprintf(stderr, "particles: kill %s\n", std::string(name_text(actor->name)).c_str());
 }
 
 std::size_t ParticleSystem::live_particles() const {

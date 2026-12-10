@@ -1131,7 +1131,12 @@ void World::walk_or_fall(Object* a, float dt) {
     }
     // Floors: look below the cylinder's bottom (a step's height further when walking).
     const float reach = physics == kPhysWalking ? kMaxStepHeight : 0.0f;
-    const unreal::Vec3 top{target[0], target[1], std::max(target[2], loc[2])};
+    unreal::Vec3 top{target[0], target[1], std::max(target[2], loc[2])};
+    // A walker's floor is at most a step above its feet: Unreal sweeps the
+    // whole cylinder down, and a surface already inside the cylinder higher
+    // than a step (a pawn placed in a blocking volume, like the train's crate
+    // stack) is one it starts in, not one it is lifted onto.
+    if (physics == kPhysWalking) top[2] = std::min(top[2], target[2] - height + kMaxStepHeight);
     const unreal::Vec3 bottom{target[0], target[1], target[2] - height - reach};
     Object* floor_actor = nullptr;
     // A faller on its way up meets nothing below it: one that starts with
@@ -1542,7 +1547,7 @@ void World::update_touching() {
     // colliders sit in a grid of cells on X and Y (large ones, like volumes
     // spanning a room, are tested by everything).
     // KW's collision shapes (Actor.CollideType): CT_Cylinder, an upright
-    // cylinder (CollisionWidth lowers it by half: see cylinder_drop), or CT_Box, a box turned with the
+    // cylinder (see cylinder_drop), or CT_Box, a box turned with the
     // actor, CollisionRadius/Width/Height its half sizes on X/Y/Z.
     struct Cyl {
         unreal::Vec3 l;
@@ -1574,8 +1579,6 @@ void World::update_touching() {
                 c.ay[k] = t.m[4 + k];
                 c.az[k] = t.m[8 + k];
             }
-        } else {
-            c.l[2] -= width * 0.5f;
         }
     }
     // Whether a box and another shape (taken as an upright cylinder, or a
@@ -1807,8 +1810,14 @@ void World::tick(float dt) {
     tick_anims(dt);
     std::vector<Object*> now = actors;
     ticked_ = !ticked_;
+    if (!controller_class_) controller_class_ = rt.find_class("Engine", "Controller");
     for (Object* a : now) {
         if (prop(a, "bDeleteMe").as_bool()) continue;
+        // AController::Tick (KW Engine.dll) returns at once for a controller
+        // in stasis: no Tick event, timers, state code or latent actions. A
+        // cutscene puts the pawn's own controller there (KWCutController
+        // sets PendingController.bStasis) until it hands the pawn back.
+        if (controller_class_ && prop(a, "bStasis").as_bool() && a->is_a(controller_class_)) continue;
         // The engine flips every actor's bTicked each frame (scripts compare it
         // to see whether something already happened this frame).
         prop(a, "bTicked") = Value::boolean(ticked_);
@@ -2358,7 +2367,9 @@ void register_engine_natives(Runtime& rt) {
         r = W(rt).prop(self, "Location");
         if (r.elems.size() == 3) r.elems.push_back(Value::flt(W(rt).prop(self, "CollisionRadius").f));
     });
-    A(Sleep) { USE; self->sleep_until = rt.time + a[0]->f; });
+    // Sleep is latent: like every latent function it gives up the rest of
+    // the tick, even for 0 seconds (UE2 polls it from the next tick on).
+    A(Sleep) { USE; self->sleep_until = std::nextafter(rt.time + std::max(0.0f, a[0]->f), 1e300); });
     A(GetMapName) { USE; r = Value::string(rt.world ? W(rt).map_name : ""); });
     A(GetURLMap) { USE; r = Value::string(rt.world ? W(rt).map_name : ""); });
     A(Error) { USE; if (rt.log) rt.log("ScriptError: " + a[0]->s); });

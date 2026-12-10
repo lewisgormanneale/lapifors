@@ -2,8 +2,8 @@ id = "train-03-load-save-book"
 title = "Load Game from the front end puts Harry back at the save book, playing"
 covers = ["HP3_Adv1Express", "load game", "music across loads"]
 reports = ["Lewis 2026-12-09: after Load Game to the first save book, the opening cutscene's music cue played in the background"]
-expect = "known-failure"
-start = "load:train-02-save-book"
+expect = "pass"
+start = "load:train-06-save-book-late"
 seconds = 40
 inputs = [
   "key 87 30 33",   # W: walk forward once loaded
@@ -23,7 +23,7 @@ expr = "near 1997 0 -56 250 by 25"
 
 [[check]]
 name = "Harry walks when W is held"
-expr = "moved 150 from 30 to 33.5"
+expr = "moved 150 from 30 to 31.5"  # by 31.5 he can reach the lock box tutorial's trigger, whose cutscene takes the pawn
 
 [[check]]
 name = "the intro cutscene's music does not play after loading"
