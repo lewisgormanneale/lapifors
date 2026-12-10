@@ -13,8 +13,8 @@ sources = ["UE2 UnPhysic.cpp physWalking/processLanded: a pawn landing on a move
 inputs = [
   "key 13 20 20.2",
   "key 13 30 30.2",
-  "trigger 33 bigplat",          # shortcut: Trigger34 on the way there starts the platform pounding
-  "warp 96 5760 1530 35",        # shortcut: drop onto the platform (Mover25)
+  "warp 96 5760 1530 33",        # shortcut: drop onto the platform (Mover25) while it rests
+  "trigger 36 bigplat",          # shortcut: what Trigger34 on the way there does: the platform starts pounding
 ]
 
 [[check]]

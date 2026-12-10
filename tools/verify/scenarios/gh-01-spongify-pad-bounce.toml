@@ -7,6 +7,7 @@ start = "map:HP3_GroundsHub"
 seconds = 56
 skip_cutscenes = true
 watch = ["SpongifyPad7", "SpongifySheet"]
+samples = ["37 Player.Touching", "37 Player.HitSpongifyPad", "37 SpongifyPad7.bCollideActors", "37 Player.Physics", "37.5 Player.Velocity"]
 sources = ["HGame.HPHeroPawn.Landed: an enabled SpongifyPad in Touching becomes HitSpongifyPad; HPHeroPawn.Tick then calls DoJump and SpongifyPad.OnBounce",
            "HGame.SpongifyPad.OnBounce: Velocity = ComputeTrajectoryByTime(Location, Target.Location, fTimeToHitTarget)",
            "UE2 UnPhysic.cpp physFalling: MoveActor (which updates Touching) runs before processLanded calls Landed"]

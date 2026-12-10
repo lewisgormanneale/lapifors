@@ -6,8 +6,8 @@ expect = "known-failure"
 start = "map:HP3_Ch1CarpeRetractumB"
 seconds = 52
 skip_cutscenes = true
-watch = ["RetractumSpell", "RetFlyEmitter", "RetractumTarget3"]
-sources = ["HGame.RetractumSpell.StatePreHit.BeginState: spawns RetFlyEmitter, sets its LineExpression delegate to LineForFX and fTimeToFill to fTimeToHit",
+watch = ["RetractumSpell", "CarpeFlyEmitter", "RetractumTarget3"]
+sources = ["HGame.RetractumSpell.StatePreHit.BeginState: spawns its fxFlyParticleEffectClass (CarpeFlyEmitter for Ron), sets its LineExpression delegate to LineForFX and fTimeToFill to fTimeToHit",
            "Engine.Emitter (KW source in Engine.u): fTimeToFill, bAddOverTime, delegate coords LineExpression(float alpha) 'describes this line'; ParticleEmitter EParticleStartLocationShape has KW's PTLS_Line before PTLS_All",
            "inferred: particles start at LineExpression(alpha) for alpha within the part filled so far"]
 inputs = [
@@ -24,4 +24,4 @@ expr = "spawned RetractumSpell by 48"
 
 [[check]]
 name = "the strand's particles reach out toward the target"
-expr = "effect RetFlyEmitter 10 reach 150 by 50"
+expr = "effect CarpeFlyEmitter 3 reach 300 by 48"
