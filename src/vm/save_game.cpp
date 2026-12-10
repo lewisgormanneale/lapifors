@@ -9,8 +9,11 @@
 // File: "LAPSAVE\0", u32 version, u64 size of the data, then the data
 // compressed with deflate (miniz).
 
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
+#include <string>
 #include <unordered_map>
 
 #include <miniz.h>
@@ -24,6 +27,21 @@
 namespace lapifors::vm {
 
 namespace {
+
+// The property a save names: "Name" is the first of that name in the class's
+// properties (super classes first), "Name#N" the Nth (a shadowing redeclaration).
+Property* saved_property(const Class& cls, const std::string& saved) {
+    std::string name = saved;
+    int nth = 1;
+    if (const auto hash = saved.rfind('#'); hash != std::string::npos) {
+        name = saved.substr(0, hash);
+        nth = std::atoi(saved.c_str() + hash + 1);
+    }
+    const NameId id = intern(name);
+    for (Property* p : cls.properties)
+        if (p->name == id && --nth == 0) return p;
+    return nullptr;
+}
 
 constexpr char kMagic[8] = {'L', 'A', 'P', 'S', 'A', 'V', 'E', '\0'};
 constexpr std::uint32_t kVersion = 2;
@@ -278,13 +296,20 @@ bool World::save_game(const std::filesystem::path& file, const std::map<Object*,
         std::uint32_t count = 0;
         for (const Property* p : o->cls->properties) count += static_cast<std::uint32_t>(p->array_dim);
         body.u32(count);
-        for (const Property* p : o->cls->properties)
+        // A class may declare a property its super class already has (BaseCam's
+        // bDoWorldCollisionCheck shadows KWPawn's): each is its own variable, so
+        // the second of a name is saved as "Name#2", the third "Name#3".
+        std::map<NameId, int> seen;
+        for (const Property* p : o->cls->properties) {
+            const int nth = ++seen[p->name];
+            const std::string saved = nth == 1 ? std::string(name_text(p->name)) : std::string(name_text(p->name)) + "#" + std::to_string(nth);
             for (int i = 0; i < p->array_dim; ++i) {
-                body.str(name_text(p->name));
+                body.str(saved);
                 body.i32(i);
                 const std::size_t slot = static_cast<std::size_t>(p->slot + i);
                 write_value(body, t, slot < o->props.size() ? o->props[slot] : Value{});
             }
+        }
     }
     t.walk_all();  // write_value only refers to objects already in the table
     // The level: its actors in order, its special actors, animations, contacts.
@@ -532,7 +557,7 @@ bool World::load_game(const std::filesystem::path& file, const std::filesystem::
             const std::int32_t index = r.i32();
             Value v = read_value(r, objects);
             if (!o || !o->cls) continue;
-            Property* p = o->cls->find_property(intern(name));
+            Property* p = saved_property(*o->cls, name);
             if (p && index >= 0 && index < p->array_dim) rt.property_ref(o, *p, index) = std::move(v);
         }
     }
@@ -633,6 +658,13 @@ bool World::load_game(const std::filesystem::path& file, const std::filesystem::
         }
         start_move(c, target, dest, 0);
     }
+    // Bone attachments: as in Unreal, an actor's Base and AttachmentBone say
+    // what it rides on (Harry's wand on his hand).
+    bone_attachments.clear();
+    for (Object* a : actors)
+        if (Object* base = prop(a, "Base").o; base && prop(a, "AttachmentBone").i != 0 && !prop(a, "bDeleteMe").as_bool())
+            bone_attachments[a] = base;
+    place_bone_attachments();
     for (Object* a : std::vector<Object*>(actors))
         if (!prop(a, "bDeleteMe").as_bool()) rt.call(a, "PostLoadGame", {Value::boolean(true)});
     if (rt.log)

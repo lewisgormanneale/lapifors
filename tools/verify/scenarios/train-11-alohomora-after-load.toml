@@ -1,0 +1,36 @@
+id = "train-11-alohomora-after-load"
+title = "After Load Game at the first save book, Alohomora still opens the cage padlocks"
+covers = ["HP3_Adv1Express", "load game", "Alohomora"]
+reports = ["Lewis 2026-12-09: after Load Game to the first save book the Alohomora on the cupboard didn't work, though it did in a new game"]
+expect = "pass"
+start = "load:train-02-save-book"
+sources = [
+  "data: the cage doors by the first save book (AlohomoraTrigger1/2 at x 1882, padlocks AlohomoraPadLock5/0 facing -X); Harry's wand rides his hand bone (WeaponWand.AttachToPawn)",
+  "ue2: an attached actor's Base and AttachmentBone record the bone attachment (Actor.AttachToBone), so a loaded game keeps it",
+  "script: kwGame.BaseCam declares its own bDoWorldCollisionCheck, shadowing KWPawn's; StateStandardCam.Tick skips CheckCollisionWithWorld when it is false",
+]
+seconds = 45
+watch = ["AlohomoraPadLock5", "AlohomoraPadLock0", "AlohomoraTrigger1", "AlohomoraTrigger2", "SpellCursor"]
+inputs = [
+  "warp 1740 -30 -58 20",   # in front of the cage doors (their padlocks face -X)
+  "aim 22 AlohomoraTrigger1",
+  "key 1 24 28",
+  "aim 32 AlohomoraTrigger2",
+  "key 1 34 38",
+]
+
+[[check]]
+name = "the saved train level loads"
+expr = "loaded HP3_Adv1Express by 18"
+
+[[check]]
+name = "Alohomora is cast"
+expr = "spawned AlohomoraSpell by 30"
+
+[[check]]
+name = "the first cast opens the right-hand padlock"
+expr = "destroyed AlohomoraPadLock5 by 32"
+
+[[check]]
+name = "the second cast opens the left-hand padlock"
+expr = "destroyed AlohomoraPadLock0 by 42"
