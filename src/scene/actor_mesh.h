@@ -32,6 +32,8 @@ struct ActorMesh {
     // The lowest point of the reference pose, in actor space (after `local`):
     // the bottom of the mesh's visual bounds.
     float bottom = 0;
+    // The bottom of the mesh's stored bounding box, in actor space.
+    float box_bottom = 0;
 };
 
 // A material decoded for drawing on a skeletal mesh: its texture, and how it

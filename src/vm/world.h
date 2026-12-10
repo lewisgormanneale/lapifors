@@ -248,6 +248,7 @@ struct World {
 private:
     bool ticked_ = false;
     Class* player_controller_class_ = nullptr;
+    Class* controller_class_ = nullptr;
     std::map<std::pair<Class*, NameId>, Property*> prop_cache_;
     // Sequence lengths by mesh object: frames and frames per second.
     std::map<Object*, std::map<std::string, std::pair<float, float>>> sequences_;

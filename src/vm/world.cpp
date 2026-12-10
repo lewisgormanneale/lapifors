@@ -1810,8 +1810,14 @@ void World::tick(float dt) {
     tick_anims(dt);
     std::vector<Object*> now = actors;
     ticked_ = !ticked_;
+    if (!controller_class_) controller_class_ = rt.find_class("Engine", "Controller");
     for (Object* a : now) {
         if (prop(a, "bDeleteMe").as_bool()) continue;
+        // AController::Tick (KW Engine.dll) returns at once for a controller
+        // in stasis: no Tick event, timers, state code or latent actions. A
+        // cutscene puts the pawn's own controller there (KWCutController
+        // sets PendingController.bStasis) until it hands the pawn back.
+        if (controller_class_ && prop(a, "bStasis").as_bool() && a->is_a(controller_class_)) continue;
         // The engine flips every actor's bTicked each frame (scripts compare it
         // to see whether something already happened this frame).
         prop(a, "bTicked") = Value::boolean(ticked_);
@@ -2361,7 +2367,9 @@ void register_engine_natives(Runtime& rt) {
         r = W(rt).prop(self, "Location");
         if (r.elems.size() == 3) r.elems.push_back(Value::flt(W(rt).prop(self, "CollisionRadius").f));
     });
-    A(Sleep) { USE; self->sleep_until = rt.time + a[0]->f; });
+    // Sleep is latent: like every latent function it gives up the rest of
+    // the tick, even for 0 seconds (UE2 polls it from the next tick on).
+    A(Sleep) { USE; self->sleep_until = std::nextafter(rt.time + std::max(0.0f, a[0]->f), 1e300); });
     A(GetMapName) { USE; r = Value::string(rt.world ? W(rt).map_name : ""); });
     A(GetURLMap) { USE; r = Value::string(rt.world ? W(rt).map_name : ""); });
     A(Error) { USE; if (rt.log) rt.log("ScriptError: " + a[0]->s); });
