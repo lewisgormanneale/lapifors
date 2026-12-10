@@ -322,8 +322,8 @@ public:
         play_movie_textures(engine.world().rt.time);
         set_scene_fog(r_, *scene_, v.location);
         const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
-        // Unreal's field of view is horizontal.
-        const float fov_y = 2.0f * std::atan(std::tan(v.fov * 3.14159265f / 360.0f) / aspect);
+        // Unreal's field of view is horizontal (at 4:3; see unreal_fov_y).
+        const float fov_y = render::unreal_fov_y(v.fov, aspect);
         queue_fluids(engine.world());
         queue_particles(engine.world(), v.location, v.rotation[1], v.rotation[0]);
         const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);
@@ -1102,6 +1102,7 @@ int run_run(std::span<char*> args_in) {
     int rc = 0;
     {
         vm::GameEngine engine(rt);
+        engine.set_fast_forward_budget(40);  // a skipped unskippable cutscene runs on while the window draws
         if (debug_console) engine.enable_debug_console();
         engine.dev_tools().enabled = dev_tools;
         engine.dev_tools().show_collision = show_collision;

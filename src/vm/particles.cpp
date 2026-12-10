@@ -622,6 +622,11 @@ std::vector<ParticleDraw> ParticleSystem::draws() {
         d.actor = s.actor;
         d.emitter = s.emitter;
         d.texture = world_.prop(s.emitter, "Texture").o;
+        // A sprite, spark or beam emitter whose Texture was set to None (the
+        // class default is S_Emitter) draws nothing; its particles still
+        // live. Drawn untextured they were plain squares (the Dementor door's
+        // blue light, Emitter15 on the train).
+        if (!is_mesh && !d.texture) continue;
         d.static_mesh = is_mesh ? world_.prop(s.emitter, "StaticMesh").o : nullptr;
         d.draw_scale = world_.prop(s.actor, "DrawScale").as_float();
         if (d.draw_scale <= 0) d.draw_scale = 1;

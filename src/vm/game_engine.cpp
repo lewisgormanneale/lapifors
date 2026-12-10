@@ -1,5 +1,7 @@
 #include "vm/game_engine.h"
 
+#include <chrono>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -456,10 +458,15 @@ bool GameEngine::cutscene_running() const {
 
 void GameEngine::tick(float dt) {
     if (fast_forwarding_) {
-        // About 60 times normal speed, in the game's own tick size; at most
-        // 10 minutes of game time in all.
+        // In the game's own tick size: 60 ticks a frame headless, or as many
+        // as the frame's time budget allows; at most 10 minutes of game time.
         constexpr float kStep = 1.0f / 30.0f;
-        for (int i = 0; i < 60 && fast_forwarding_; ++i) {
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; fast_forwarding_; ++i) {
+            if (fast_forward_budget_ms_ <= 0 ? i >= 60
+                                              : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >=
+                                                    fast_forward_budget_ms_)
+                break;
             if (!cutscene_running() || ++fast_forward_steps_ > 18000) {
                 fast_forwarding_ = false;
                 break;

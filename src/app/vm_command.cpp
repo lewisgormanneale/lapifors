@@ -214,7 +214,7 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
     if (!level) return false;
     update_material_switches(rt, *level, find_material_switches(rt, *level));
     const float aspect = static_cast<float>(w) / static_cast<float>(h);
-    const float fov_y = 2.0f * std::atan(std::tan(v.fov * 3.14159265f / 360.0f) / aspect);
+    const float fov_y = render::unreal_fov_y(v.fov, aspect);
     const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);
     const render::Mat4 vp = render::multiply(projection, render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
     scene::SoftRaster raster(w, h, {0, 0, 0});
