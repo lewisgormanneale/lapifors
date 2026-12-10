@@ -36,6 +36,11 @@ void GameEngine::register_caption_hooks() {
     });
 }
 
+void GameEngine::show_notice(const std::string& text) {
+    caption_ = text;
+    caption_left_ = 2.0f;
+}
+
 void GameEngine::show_caption(const std::string& line, std::string text, float seconds) {
     if (!enhanced_.settings.subtitles_all) return;
     // The game's "...Emotes_N" lines are grunts and gasps: their text

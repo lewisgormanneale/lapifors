@@ -201,6 +201,11 @@ private:
     float caption_left_ = 0;
     void register_caption_hooks();
     void show_caption(const std::string& line, std::string text, float seconds);
+    // A short message where captions go ("Quick saved"), whatever the subtitle option.
+    void show_notice(const std::string& text);
+    // F5 / F8 with the Quick Save option on; true if the key was taken.
+    bool quick_save_key(int key, int action);
+    int quick_save_id();
     void tick_captions(float dt);
     void draw_caption(DrawList& out);
     View with_player_fov(View v) const;
