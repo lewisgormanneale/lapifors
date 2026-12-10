@@ -1,0 +1,60 @@
+#pragma once
+
+// Lapifors' own options (not in the original game), shown in the game's
+// Options pages in the grid places the original leaves empty, drawn with the
+// game's own controls. Every option defaults to the original's behaviour.
+// They are kept in LapiforsUser.ini, section [Lapifors.Enhanced].
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "vm/runtime.h"
+
+namespace lapifors::vm {
+
+struct EnhancedSettings {
+    int frame_rate_limit = 60;  // frames a second drawn (0: no limit); the logic always ticks 60 a second
+    bool vsync = true;
+    float fov = 90;             // field of view outside cutscenes, degrees at 4:3 (90: the game's own)
+    int anisotropy = 1;         // 1 (the original's LevelOfAnisotropy), 2, 4, 8, 16
+    int msaa = 1;               // samples per pixel: 1 (off, the original), 2, 4, 8; applies at the next start
+    int serial = 0;             // counts changes, so the app can see one
+};
+
+class EnhancedOptions {
+public:
+    explicit EnhancedOptions(Runtime& rt);
+    EnhancedSettings settings;
+
+    // A testing aid: set an option by its key ("FrameRateLimit 120").
+    bool set(const std::string& key, const std::string& value);
+    std::string describe() const;
+
+private:
+    struct Choice {
+        std::string text;
+        int value;
+    };
+    struct Row {
+        std::string key, caption, hint;
+        enum Kind { Combo, Check, Slider } kind = Combo;
+        std::vector<Choice> choices;  // Combo
+        float min = 0, max = 1;       // Slider
+        int label = 0;                // OptionLabel index (its control goes in ControlLoc[2 * label + 1])
+    };
+    void load();
+    int value_of(const Row& row) const;
+    void store(const Row& row, int value);
+    void add_rows(Object* page, const std::vector<Row>& rows);
+    Object* add_control(Object* page, const Row& row);
+    void show_value(Object* control, const Row& row);
+    bool control_changed(Object* control);
+
+    Runtime& rt_;
+    std::vector<Row> advanced_rows_;
+    std::map<Object*, const Row*> controls_;
+    bool showing_ = false;  // the controls Lapifors added, by object
+};
+
+}  // namespace lapifors::vm

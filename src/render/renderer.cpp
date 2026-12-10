@@ -33,6 +33,7 @@ struct Renderer::Impl {
     static constexpr int kBlends = 6;
     SDL_GPUGraphicsPipeline* pipelines[kBlends] = {};
     SDL_GPUSampler* sampler = nullptr;
+    SDL_GPUSamplerCreateInfo sampler_info{};  // how `sampler` was made
     SDL_GPUTextureFormat colour_format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     SDL_GPUTextureFormat depth_format = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
     SDL_GPUTexture* target = nullptr;  // offscreen colour target
@@ -347,6 +348,7 @@ struct Renderer::Impl {
         s.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         s.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         s.max_lod = 1000;
+        sampler_info = s;
         sampler = SDL_CreateGPUSampler(device, &s);
         if (!sampler) {
             error = std::string("cannot create a sampler: ") + SDL_GetError();
@@ -410,6 +412,20 @@ std::unique_ptr<Renderer> Renderer::create_for_window(SDL_Window* window, std::s
     impl->colour_format = SDL_GetGPUSwapchainTextureFormat(impl->device, window);
     if (!impl->create_pipeline(error)) return nullptr;
     return std::unique_ptr<Renderer>(new Renderer(std::move(impl)));
+}
+
+bool Renderer::set_anisotropy(int level) {
+    Impl& d = *impl_;
+    level = std::clamp(level, 1, 16);
+    SDL_GPUSamplerCreateInfo s = d.sampler_info;
+    s.enable_anisotropy = level > 1;
+    s.max_anisotropy = static_cast<float>(level);
+    SDL_GPUSampler* made = SDL_CreateGPUSampler(d.device, &s);
+    if (!made) return false;
+    if (d.sampler) SDL_ReleaseGPUSampler(d.device, d.sampler);  // freed once frames using it are done
+    d.sampler = made;
+    d.sampler_info = s;
+    return true;
 }
 
 bool Renderer::set_vsync(bool on) {

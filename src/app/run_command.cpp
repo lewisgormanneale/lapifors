@@ -53,14 +53,6 @@ namespace {
 // moved in steps of a sixtieth of a second.
 constexpr double kTick = 1.0 / 60.0;
 
-// A Lapifors-only setting from the game's Options > Enhanced tab.
-int enhanced_int(vm::Runtime& rt, std::string_view key, int fallback) {
-    const auto v = rt.config("User").get("Lapifors.Enhanced", std::string(key));
-    if (!v || v->empty()) return fallback;
-    if (iequals(*v, "True")) return 1;
-    if (iequals(*v, "False")) return 0;
-    return std::atoi(v->c_str());
-}
 
 namespace fs = std::filesystem;
 constexpr int kNoGpu = 3;  // exit code when no GPU can be used (tests skip on it)
@@ -1071,13 +1063,6 @@ int run_run(std::span<char*> args_in) {
         if (width < 320 || height < 240) width = 640, height = 480;
     }
 
-    // Frames a second and vsync (Options > Enhanced). The game logic always
-    // ticks at the original's 60 a second; these only say how often the
-    // screen is drawn. The original drew at 60 with vsync (D3DDrv UseVSync,
-    // DesiredRefreshRate=60), so that is the default; 0 is no limit.
-    const int frame_limit = fps_arg >= 0 ? fps_arg : enhanced_int(rt, "FrameRateLimit", 60);
-    const bool vsync = vsync_arg >= 0 ? vsync_arg != 0 : enhanced_int(rt, "VSync", 1) != 0;
-
     const bool headless = !shot.empty();
     SDL_Window* window = nullptr;
     std::unique_ptr<render::Renderer> renderer;
@@ -1179,13 +1164,25 @@ int run_run(std::span<char*> args_in) {
             } else {
                 Uint64 last = SDL_GetTicksNS();
                 double pending = 0;  // game time not yet ticked, seconds
-                const Uint64 frame_ns = frame_limit > 0 ? 1000000000ull / static_cast<Uint64>(frame_limit) : 0;
                 Uint64 next_frame = last;
-                if (!vsync && !renderer->set_vsync(false))
-                    std::fprintf(stderr, "lapifors run: this GPU cannot turn off vsync; keeping it on\n");
+                // Options > Advanced (Frame Rate, Vertical Sync, Texture
+                // Filtering), or --fps / --no-vsync: applied when they change.
+                // The game logic always ticks 60 times a second; these only
+                // say how the screen is drawn.
+                int applied_serial = -1;
+                Uint64 frame_ns = 0;
                 bool running = true;
                 float cursor_x = static_cast<float>(width) / 2, cursor_y = static_cast<float>(height) / 2;
                 while (running && !engine.quit_requested()) {
+                    if (const vm::EnhancedSettings& es = engine.enhanced().settings; es.serial != applied_serial) {
+                        applied_serial = es.serial;
+                        const int limit = fps_arg >= 0 ? fps_arg : es.frame_rate_limit;
+                        frame_ns = limit > 0 ? 1000000000ull / static_cast<Uint64>(limit) : 0;
+                        const bool vsync = vsync_arg >= 0 ? vsync_arg != 0 : es.vsync;
+                        if (!renderer->set_vsync(vsync) && !vsync)
+                            std::fprintf(stderr, "lapifors run: this GPU cannot turn off vsync; keeping it on\n");
+                        renderer->set_anisotropy(es.anisotropy);
+                    }
                     SDL_Event ev;
                     int ww = 1, wh = 1;
                     SDL_GetWindowSize(window, &ww, &wh);

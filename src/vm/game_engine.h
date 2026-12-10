@@ -23,6 +23,7 @@
 #include "unreal/material.h"
 #include "vm/canvas.h"
 #include "vm/dev_menu.h"
+#include "vm/enhanced_options.h"
 #include "vm/gui.h"
 #include "vm/runtime.h"
 #include "vm/sound_system.h"
@@ -99,7 +100,9 @@ public:
     std::vector<DebugShape> debug_shapes();
     // The view as of the last tick: the game works it out once a frame (it
     // compares bTicked to see whether it already did).
-    View view() const { return blending_ ? blend_view_ : view_; }
+    // The field of view is widened (or narrowed) by Options > Advanced >
+    // Field of View outside cutscenes; scripts never see it.
+    View view() const { return with_player_fov(blending_ ? blend_view_ : view_); }
 
     // Smooth drawing between ticks. The game logic ticks at a steady rate (60
     // a second, as the original ran with vsync at 60 Hz); a screen that draws
@@ -130,6 +133,8 @@ public:
 
     World& world() { return *world_; }
     GuiSystem& gui() { return gui_; }
+    // Lapifors' own options (Options > Advanced and the other tabs' empty places).
+    EnhancedOptions& enhanced() { return enhanced_; }
     Object* player() const { return player_; }
     bool quit_requested() const { return quit_; }
     bool fullscreen = false;
@@ -191,6 +196,7 @@ private:
     bool blending_ = false;
     int pose_serial_ = -1;
     void capture_poses();
+    View with_player_fov(View v) const;
     struct PoseSlots {
         int location = -1, rotation = -1;
     };
@@ -221,6 +227,7 @@ private:
     void tick_once(float dt);
     CanvasSystem canvas_;
     GuiSystem gui_;
+    EnhancedOptions enhanced_{rt_};
     std::filesystem::path maps_dir_;
     std::filesystem::path map_path_;
     Object* viewport_ = nullptr;
