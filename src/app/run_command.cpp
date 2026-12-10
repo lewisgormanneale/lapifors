@@ -22,6 +22,7 @@
 #include <SDL3/SDL.h>
 
 #include "app/fire_uploads.h"
+#include "app/gamepad.h"
 #include "app/particle_draw.h"
 #include "vm/fluid.h"
 #include "app/material_switches.h"
@@ -1172,6 +1173,7 @@ int run_run(std::span<char*> args_in) {
                 // The game logic always ticks 60 times a second; these only
                 // say how the screen is drawn.
                 int applied_serial = -1;
+                app::Gamepad gamepad;
                 Uint64 frame_ns = 0;
                 bool running = true;
                 float cursor_x = static_cast<float>(width) / 2, cursor_y = static_cast<float>(height) / 2;
@@ -1247,6 +1249,11 @@ int run_run(std::span<char*> args_in) {
                         }
                     }
                     const Uint64 now = SDL_GetTicksNS();
+                    // A game controller, if the Controller option is on.
+                    gamepad.update(engine, engine.enhanced().settings.controller,
+                                   static_cast<float>(std::min(static_cast<double>(now - last) / 1e9, 0.1)), cursor_x, cursor_y,
+                                   width, height);
+                    engine.enhanced().controller_prompts = engine.enhanced().settings.controller && gamepad.connected();
                     // As much game time as passed, at most a tenth of a second
                     // (a stall, a window drag), in whole ticks of the game's
                     // own rate; what is left over carries to the next frame.

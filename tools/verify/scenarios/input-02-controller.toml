@@ -1,0 +1,57 @@
+id = "input-02-controller"
+title = "With Enable Joystick ticked, a game controller moves, looks, jumps and opens the menu"
+covers = ["Options > Advanced > Enable Joystick (Lapifors' own)", "game controller", "src/app/gamepad.h"]
+reports = ["Lewis 2026-12-10 approved controller support; he has no controller, so it is checked with SDL's virtual controller"]
+sources = ["data: the original's User.ini binds no Joy keys (UseJoystick=False), so the controller acts as the keys and mouse the game binds (W/A/S/D, Space, Enter, Tab, Escape, mouse look); see docs/ENHANCEMENTS.md",
+           "inferred: Lapifors' own feature, no original behaviour to match beyond the keys it stands for"]
+expect = "pass"
+start = "menu"
+seconds = 68
+skip_cutscenes = true
+samples = ["57.5 Player.Physics"]
+inputs = [
+  "click 150 330 13",      # Options
+  "click 530 120 15",      # Advanced
+  "click 531 364 16",      # Enable Joystick
+  "click 40 440 17",       # back to the front end
+  "click 150 268 19",      # New Game
+  "click 134 160 21",      # the first slot
+  "pad b 49 49.2",         # B (Enter): past the opening message, as key 13 is in other runs
+  "stick left 0 -1 52 55", # forward
+  "pad a 57 57.3",         # jump
+  "stick right 1 0 59 60", # look right
+  "pad start 62 62.2",     # the menu
+  "pad b 65 65.2",         # B goes back out of it
+]
+
+[[check]]
+name = "the level is running"
+expr = "level HP3_Adv1Express by 30"
+
+[[check]]
+name = "the left stick walks Harry forward"
+expr = "moved 300 from 52 to 55.5"
+
+[[check]]
+name = "standing still with the stick at rest"
+expr = "moved 0 from 56 to 57"
+
+[[check]]
+name = "A jumps"
+expr = "prop Player.Physics == 2 at 57.5"
+
+[[check]]
+name = "the right stick turns the view"
+expr = "turned 45 from 59 to 60.5"
+
+[[check]]
+name = "no menu is open while playing"
+expr = "menu none at 61"
+
+[[check]]
+name = "Start opens the game's menu"
+expr = "menu any at 63.5"
+
+[[check]]
+name = "B closes the menu"
+expr = "menu none at 67"

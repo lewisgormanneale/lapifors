@@ -28,6 +28,7 @@ script sees them (`Runtime::register_script_before` / `register_script_after`).
 | Advanced | Texture Filtering | Original, 2x to 16x anisotropic | Original | at once |
 | Advanced | Anti-aliasing | Off, 2x, 4x, 8x MSAA (the most the GPU offers) | Off | at once |
 | Advanced | Spell Cursor | Original, Colour-blind (blue in range instead of orange) | Original | at once |
+| Advanced | Enable Joystick | on, off | off | at once |
 | Sound & Video | Voice Volume | 0 to 100% of Effects Volume | 100% | new lines |
 | Sound & Video | Subtitles | Cutscenes (original), All speech | Cutscenes | at once |
 
@@ -47,6 +48,29 @@ lines itself, low on the screen in the HUD's font, for the line's length. It
 leaves out the "...Emotes" lines (grunts and gasps, whose text only
 describes the sound) and strips the mood tag each line starts with
 (`[_Calm]`).
+
+Enable Joystick uses the game's own, unused, label (`optionsmenu_17`). The
+original binds no controller keys, so a controller (anything SDL knows as a
+gamepad) acts as the keys and mouse the game already binds
+(`src/app/gamepad.h`): the left stick is W/A/S/D, the right stick moves the
+mouse (so Game Mouse Speed and Invert Mouse apply), A is Space (jump), B
+Enter (use, skip a cutscene), X and the right trigger the left mouse button
+(cast), the left trigger the right mouse button, Y and Back Tab (map),
+Start Escape (menu), LB/RB the mouse wheel (choose a spell), the d-pad the
+arrow keys and the right stick's click End (centre view). Rebinding those
+keys in the Input tab changes what the controller does too. In a menu,
+either stick moves the pointer, A clicks and B goes back. A button held
+when a menu opens or closes counts again only once it is let go. Checked
+with SDL's virtual controller (`vm --pad`, `--stick`; scenario
+input-02-controller).
+
+While a controller is connected and Enable Joystick is on, the game's hints
+name its buttons: every localized string passes through
+`EnhancedOptions::controller_text`, which rewrites whole control phrases
+("Hold down the LEFT MOUSE BUTTON and aim your wand by moving the MOUSE"
+becomes "Hold down the RIGHT TRIGGER and aim your wand by moving the RIGHT
+STICK"). Key names on their own (the Input tab's "Spacebar") are left
+alone. The spoken lines still say what they said.
 
 `lapifors run --fps N --no-vsync` overrides the frame options for a run;
 the console command `enhanced` lists the options and `enhanced KEY VALUE`

@@ -32,6 +32,7 @@
 #include "app/actor_draw.h"
 #include "render/types.h"
 #include "app/material_switches.h"
+#include "app/gamepad.h"
 #include "app/observer.h"
 #include "scene/actor_mesh.h"
 #include "scene/level_scene.h"
@@ -92,7 +93,7 @@ int usage() {
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
                  "                                     [--look-at ACTOR[,DISTANCE]] [--aim T,ACTOR] [--route T,A+B..] [--sounds] [--trigger T,EVENT]\n"
-                 "                                     [--goto T,ACTOR,STATE]\n"
+                 "                                     [--goto T,ACTOR,STATE] [--pad BUTTON,FROM,TO] [--stick left|right,X,Y,FROM,TO]\n"
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "                                     [--observe FILE] [--watch ACTOR|CLASS] [--sample T,ACTOR.Prop] [--sample-every S]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
@@ -645,6 +646,10 @@ int run_vm(std::span<char*> args) {
         // A key held from t0 to t1 (Unreal key code, e.g. 87 for W).
         struct Hold { int key; float t0, t1; bool down = false, done = false; };
         std::vector<Hold> holds;
+        // A virtual game controller: a button held from t0 to t1, or a stick
+        // pushed to (x, y) from t0 to t1 (read as a real one would be).
+        struct PadHold { std::string name; float x = 0, y = 0, t0 = 0, t1 = 0; };
+        std::vector<PadHold> pad_holds;
         bool actors = false;
         std::string world_shot;
         std::vector<std::pair<std::string, float>> look_ats;  // actor, distance
@@ -711,6 +716,20 @@ int run_vm(std::span<char*> args) {
                 Hold k{};
                 if (std::sscanf(args[i + 1], "%d,%f,%f", &k.key, &k.t0, &k.t1) == 3) holds.push_back(k);
                 else return usage();
+            } else if (opt == "--pad" || opt == "--stick") {
+                // --pad NAME,T0,T1 (a, b, x, y, start, back, lb, rb, lt, rt, up,
+                // down, left, right, rs); --stick left|right,X,Y,T0,T1.
+                const std::string text = args[i + 1];
+                PadHold ph;
+                const auto comma = text.find(',');
+                if (comma == std::string::npos) return usage();
+                ph.name = text.substr(0, comma);
+                const char* rest = text.c_str() + comma + 1;
+                const bool ok = opt == "--pad" ? std::sscanf(rest, "%f,%f", &ph.t0, &ph.t1) == 2
+                                               : std::sscanf(rest, "%f,%f,%f,%f", &ph.x, &ph.y, &ph.t0, &ph.t1) == 4;
+                if (!ok) return usage();
+                if (opt == "--stick") ph.name = "stick:" + ph.name;
+                pad_holds.push_back(ph);
             } else if (opt == "--warp") {
                 Warp wp{};
                 if (std::sscanf(args[i + 1], "%f,%f,%f,%f", &wp.x, &wp.y, &wp.z, &wp.t) == 4) warps.push_back(wp);
@@ -816,6 +835,22 @@ int run_vm(std::span<char*> args) {
             vm::GameEngine::BlendCheck blend_totals;
             std::size_t next_click = 0;
             std::sort(clicks.begin(), clicks.end(), [](const Click& a, const Click& b) { return a.t < b.t; });
+            // The virtual controller, if the run uses one.
+            app::Gamepad gamepad;
+            SDL_Joystick* virtual_pad = nullptr;
+            float pad_x = static_cast<float>(w) / 2, pad_y = static_cast<float>(h) / 2;
+            if (!pad_holds.empty() && SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+                SDL_VirtualJoystickDesc desc;
+                SDL_INIT_INTERFACE(&desc);
+                desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+                desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+                desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+                desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
+                desc.button_mask = (1u << SDL_GAMEPAD_BUTTON_COUNT) - 1;
+                desc.name = "Lapifors test controller";
+                if (const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc)) virtual_pad = SDL_OpenJoystick(id);
+                if (!virtual_pad) std::fprintf(stderr, "vm: no virtual controller: %s\n", SDL_GetError());
+            }
             for (float t = 0; t < seconds; t += dt) {
                 observe_t = t;
                 for (auto& [when, what] : samples)
@@ -862,6 +897,30 @@ int run_vm(std::span<char*> args) {
                         k.done = true;
                         observer.input(t, "key up " + std::to_string(k.key));
                     }
+                }
+                if (virtual_pad) {
+                    static const std::map<std::string, int> kButtons = {
+                        {"a", SDL_GAMEPAD_BUTTON_SOUTH}, {"b", SDL_GAMEPAD_BUTTON_EAST}, {"x", SDL_GAMEPAD_BUTTON_WEST},
+                        {"y", SDL_GAMEPAD_BUTTON_NORTH}, {"start", SDL_GAMEPAD_BUTTON_START}, {"back", SDL_GAMEPAD_BUTTON_BACK},
+                        {"lb", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}, {"rb", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER},
+                        {"up", SDL_GAMEPAD_BUTTON_DPAD_UP}, {"down", SDL_GAMEPAD_BUTTON_DPAD_DOWN},
+                        {"left", SDL_GAMEPAD_BUTTON_DPAD_LEFT}, {"right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
+                        {"rs", SDL_GAMEPAD_BUTTON_RIGHT_STICK}};
+                    std::map<int, bool> buttons;
+                    float axes[SDL_GAMEPAD_AXIS_COUNT] = {};
+                    for (const PadHold& ph : pad_holds) {
+                        const bool on = t >= ph.t0 && t < ph.t1;
+                        if (auto it = kButtons.find(ph.name); it != kButtons.end()) buttons[it->second] |= on;
+                        else if (ph.name == "lt" && on) axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER] = 1;
+                        else if (ph.name == "rt" && on) axes[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER] = 1;
+                        else if (ph.name == "stick:left" && on) axes[SDL_GAMEPAD_AXIS_LEFTX] = ph.x, axes[SDL_GAMEPAD_AXIS_LEFTY] = ph.y;
+                        else if (ph.name == "stick:right" && on) axes[SDL_GAMEPAD_AXIS_RIGHTX] = ph.x, axes[SDL_GAMEPAD_AXIS_RIGHTY] = ph.y;
+                    }
+                    for (const auto& [b, on] : buttons) SDL_SetJoystickVirtualButton(virtual_pad, b, on);
+                    for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; ++a)
+                        SDL_SetJoystickVirtualAxis(virtual_pad, a, static_cast<Sint16>(std::clamp(axes[a], -1.0f, 1.0f) * 32767));
+                    gamepad.update(engine, engine.enhanced().settings.controller, dt, pad_x, pad_y, w, h);
+                    engine.enhanced().controller_prompts = engine.enhanced().settings.controller && gamepad.connected();
                 }
                 vm::Object* pawn = engine.player() ? rt.prop(engine.player(), "Pawn").o : nullptr;
                 for (auto& wp : warps)
