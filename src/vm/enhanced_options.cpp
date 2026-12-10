@@ -48,10 +48,18 @@ EnhancedOptions::EnhancedOptions(Runtime& rt) : rt_(rt) {
          {{"Original", 1}, {"2x Anisotropic", 2}, {"4x Anisotropic", 4}, {"8x Anisotropic", 8}, {"16x Anisotropic", 16}}, 0, 0, 7},
         {"AntiAliasing", "Anti-aliasing", "Smooths jagged edges. Higher settings cost more GPU time.", Row::Combo,
          {{"Off (original)", 1}, {"2x MSAA", 2}, {"4x MSAA", 4}, {"8x MSAA", 8}}, 0, 0, 9},
+        {"Controller", "", "Play with a game controller: the left stick moves, the right stick looks, A jumps, the right trigger casts, B uses, Y opens the map and Start the menu.",
+         Row::Check, {}, 0, 1, 11},
         {"SpellCursor", "Spell Cursor", "The spell cursor turns from yellow to orange when it reaches something in range. Blue is easier to tell apart with red-green colour blindness.",
          Row::Combo, {{"Original", 0}, {"Colour-blind (blue)", 1}}, 0, 0, 10},
     };
-    for (Row& row : rows_) row.tab = "Tab_OptionsAdvanced";
+    for (Row& row : rows_) {
+        row.tab = "Tab_OptionsAdvanced";
+        if (row.key == "Controller") {
+            row.caption = rt_.localize("All", "optionsmenu_17", "HPMenu");  // "Enable Joystick": the game's own, unused, label
+            if (row.caption.empty() || row.caption.find('?') == 0) row.caption = "Enable Joystick";
+        }
+    }
     // Sound & Video: Gamma, Brightness, Contrast, Resolution, Colour Depth,
     // Music Volume, Effects Volume and Reverse Stereo use labels 0, 1, 2, 4,
     // 5, 8, 9 and 10 (the credits button sits in place 3).
@@ -102,6 +110,7 @@ void EnhancedOptions::load() {
     settings.voice_volume = std::clamp(num("VoiceVolume", 100), 0, 100);
     settings.subtitles_all = num("Subtitles", 0) != 0;
     settings.spell_cursor = std::clamp(num("SpellCursor", 0), 0, 1);
+    settings.controller = num("Controller", 0) != 0;
 }
 
 int EnhancedOptions::value_of(const Row& row) const {
@@ -113,6 +122,7 @@ int EnhancedOptions::value_of(const Row& row) const {
     if (row.key == "VoiceVolume") return settings.voice_volume;
     if (row.key == "Subtitles") return settings.subtitles_all ? 1 : 0;
     if (row.key == "SpellCursor") return settings.spell_cursor;
+    if (row.key == "Controller") return settings.controller ? 1 : 0;
     return 0;
 }
 
@@ -125,6 +135,7 @@ void EnhancedOptions::store(const Row& row, int value) {
     else if (row.key == "VoiceVolume") settings.voice_volume = std::clamp(value, 0, 100);
     else if (row.key == "Subtitles") settings.subtitles_all = value != 0;
     else if (row.key == "SpellCursor") settings.spell_cursor = std::clamp(value, 0, 1);
+    else if (row.key == "Controller") settings.controller = value != 0;
     else return;
     ++settings.serial;
     rt_.set_setting("User", kSection, row.key, row.kind == Row::Check ? (value ? "True" : "False") : std::to_string(value));

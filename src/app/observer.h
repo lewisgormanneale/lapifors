@@ -223,6 +223,10 @@ private:
                 line += b;
             }
         }
+        if (engine.gui().active()) {
+            vm::Object* page = engine.gui().controller ? rt.prop(engine.gui().controller, "ActivePage").o : nullptr;
+            line += ",\"menu\":" + quote(page ? vm::name_text(page->cls->name) : "open");
+        }
         if (controller)
             line += ",\"controller_state\":" + quote(controller->state ? vm::name_text(controller->state->name) : "None");
         const auto v = engine.view();

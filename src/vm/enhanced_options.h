@@ -22,6 +22,7 @@ struct EnhancedSettings {
     int msaa = 1;               // samples per pixel: 1 (off, the original), 2, 4, 8 (the renderer takes the most the GPU offers)
     int voice_volume = 100;     // speech, as a percentage of the game's Effects Volume (100: as the original)
     bool subtitles_all = false; // captions for the lines the game leaves without subtitles
+    bool controller = false;    // a game controller acts as the keys and mouse the game binds (the original had none)
     int spell_cursor = 0;       // 0: original colours; 1: blue over a target (for red-green colour blindness)
     int serial = 0;             // counts changes, so the app can see one
 };
