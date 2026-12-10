@@ -39,7 +39,7 @@ EnhancedOptions::EnhancedOptions(Runtime& rt) : rt_(rt) {
     // Advanced: World Detail, Character Detail, Object Detail, Shadows and
     // Dynamic Lighting use labels 0, 1, 4, 5 and 8. (Anti-aliasing will take
     // label 9.)
-    advanced_rows_ = {
+    rows_ = {
         {"FrameRateLimit", "Frame Rate", "How many frames a second are drawn. The game itself always runs at 60, as the original did.",
          Row::Combo, {{"60 (original)", 60}, {"75", 75}, {"90", 90}, {"120", 120}, {"144", 144}, {"165", 165}, {"240", 240}, {"Unlimited", 0}},
          0, 0, 2},
@@ -48,13 +48,26 @@ EnhancedOptions::EnhancedOptions(Runtime& rt) : rt_(rt) {
         {"Anisotropy", "Texture Filtering", "Sharper textures on floors and walls seen at an angle.", Row::Combo,
          {{"Original", 1}, {"2x Anisotropic", 2}, {"4x Anisotropic", 4}, {"8x Anisotropic", 8}, {"16x Anisotropic", 16}}, 0, 0, 7},
     };
-    rt_.register_script_after("Tab_OptionsAdvanced", "InitComponent", [this](Frame&, Object* self, std::vector<Value*>&, Value&) {
-        add_rows(self, advanced_rows_);
-    });
-    rt_.register_script_before("Tab_OptionsAdvanced", "TabOptionsAdv_OnChange",
-                               [this](Frame&, Object*, std::vector<Value*>& args, Value&) {
-                                   return !args.empty() && control_changed(args[0]->o);
-                               });
+    for (Row& row : rows_) row.tab = "Tab_OptionsAdvanced";
+    // Sound & Video: Gamma, Brightness, Contrast, Resolution, Colour Depth,
+    // Music Volume, Effects Volume and Reverse Stereo use labels 0, 1, 2, 4,
+    // 5, 8, 9 and 10 (the credits button sits in place 3).
+    Row voice{"VoiceVolume", "", "Changes the volume of all in game voice messages.", Row::Slider, {}, 0, 100, 11, "Tab_OptionsSoundVid"};
+    voice.caption = rt_.localize("All", "optionsmenu_36", "HPMenu");  // "Voice Volume": the game's own, unused, label
+    if (voice.caption.empty() || voice.caption.find('?') == 0) voice.caption = "Voice Volume";
+    rows_.push_back(voice);
+    rows_.push_back({"Subtitles", "Subtitles", "Which spoken lines show their words on screen.", Row::Combo,
+                     {{"Cutscenes (original)", 0}, {"All speech", 1}}, 0, 0, 6, "Tab_OptionsSoundVid"});
+    for (const auto& [tab, handler] : {std::pair<const char*, const char*>{"Tab_OptionsAdvanced", "TabOptionsAdv_OnChange"},
+                                       {"Tab_OptionsSoundVid", "TabOptions_OnChange"}}) {
+        const std::string page_class = tab;
+        rt_.register_script_after(tab, "InitComponent", [this, page_class](Frame&, Object* self, std::vector<Value*>&, Value&) {
+            add_rows(self, page_class);
+        });
+        rt_.register_script_before(tab, handler, [this](Frame&, Object*, std::vector<Value*>& args, Value&) {
+            return !args.empty() && control_changed(args[0]->o);
+        });
+    }
 }
 
 void EnhancedOptions::load() {
@@ -71,6 +84,8 @@ void EnhancedOptions::load() {
     settings.fov = static_cast<float>(std::clamp(num("FieldOfView", 90), 80, 120));
     settings.anisotropy = std::clamp(num("Anisotropy", 1), 1, 16);
     settings.msaa = std::clamp(num("AntiAliasing", 1), 1, 8);
+    settings.voice_volume = std::clamp(num("VoiceVolume", 100), 0, 100);
+    settings.subtitles_all = num("Subtitles", 0) != 0;
 }
 
 int EnhancedOptions::value_of(const Row& row) const {
@@ -79,6 +94,8 @@ int EnhancedOptions::value_of(const Row& row) const {
     if (row.key == "FieldOfView") return static_cast<int>(std::lround(settings.fov));
     if (row.key == "Anisotropy") return settings.anisotropy;
     if (row.key == "AntiAliasing") return settings.msaa;
+    if (row.key == "VoiceVolume") return settings.voice_volume;
+    if (row.key == "Subtitles") return settings.subtitles_all ? 1 : 0;
     return 0;
 }
 
@@ -88,13 +105,16 @@ void EnhancedOptions::store(const Row& row, int value) {
     else if (row.key == "FieldOfView") settings.fov = static_cast<float>(std::clamp(value, 80, 120));
     else if (row.key == "Anisotropy") settings.anisotropy = std::clamp(value, 1, 16);
     else if (row.key == "AntiAliasing") settings.msaa = std::clamp(value, 1, 8);
+    else if (row.key == "VoiceVolume") settings.voice_volume = std::clamp(value, 0, 100);
+    else if (row.key == "Subtitles") settings.subtitles_all = value != 0;
     else return;
     ++settings.serial;
     rt_.set_setting("User", kSection, row.key, row.kind == Row::Check ? (value ? "True" : "False") : std::to_string(value));
+    if (on_change) on_change(row.key);
 }
 
 bool EnhancedOptions::set(const std::string& key, const std::string& value) {
-    for (const Row& row : advanced_rows_)
+    for (const Row& row : rows_)
         if (row.key == key) {
             int v = std::atoi(value.c_str());
             if (value == "True" || value == "true") v = 1;
@@ -106,13 +126,14 @@ bool EnhancedOptions::set(const std::string& key, const std::string& value) {
 
 std::string EnhancedOptions::describe() const {
     std::string out;
-    for (const Row& row : advanced_rows_) out += row.key + "=" + std::to_string(value_of(row)) + " ";
+    for (const Row& row : rows_) out += row.key + "=" + std::to_string(value_of(row)) + " ";
     return out;
 }
 
-void EnhancedOptions::add_rows(Object* page, const std::vector<Row>& rows) {
-    if (!page) return;
-    for (const Row& row : rows) {
+void EnhancedOptions::add_rows(Object* page, const std::string& page_class) {
+    if (!page || name_text(page->cls->name) != page_class) return;
+    for (const Row& row : rows_) {
+        if (row.tab != page_class) continue;
         // Only a place the tab left empty.
         Object* label = rt_.prop(page, "lbl" + std::to_string(row.label)).o;
         if (!label || !rt_.prop(label, "Caption").s.empty()) continue;
@@ -129,7 +150,10 @@ Object* EnhancedOptions::add_control(Object* page, const Row& row) {
     // combo box or check box copied from one on the page, or a slider.
     Object* combo_template = rt_.prop(page, "cbWorldDetail").o;
     Object* check_template = rt_.prop(page, "ckbDynamicLighting").o;
-    Object* tmpl = row.kind == Row::Combo ? combo_template : row.kind == Row::Check ? check_template : nullptr;
+    if (!combo_template) combo_template = rt_.prop(page, "cbResolution").o;
+    if (!check_template) check_template = rt_.prop(page, "ckbReverseStereo").o;
+    Object* slider_template = rt_.prop(page, "sldEffectsVolume").o;
+    Object* tmpl = row.kind == Row::Combo ? combo_template : row.kind == Row::Check ? check_template : slider_template;
     Class* cls = tmpl ? tmpl->cls : rt_.find_class("GUI", "GUISlider");
     if (!cls) return nullptr;
     Object* c = rt_.new_object(cls, page);
@@ -141,12 +165,15 @@ Object* EnhancedOptions::add_control(Object* page, const Row& row) {
             if (!change && (!kind_copies(p->kind) || name == "IniOption" || name == "IniDefault" || name == "Hint")) continue;
             for (int i = 0; i < p->array_dim; ++i) rt_.property_ref(c, *p, i) = rt_.property_ref(tmpl, *p, i);
         }
-    } else {
-        rt_.prop(c, "StyleName") = Value::string("HPOptSlider");  // as the Sound & Video sliders
-        rt_.prop(c, "ButtonStyleName") = Value::string("HPOptSliderButton");
-        rt_.prop(c, "bIntSlider") = Value::boolean(true);
+    }
+    if (row.kind == Row::Slider) {
         rt_.prop(c, "MinValue") = Value::flt(row.min);
         rt_.prop(c, "MaxValue") = Value::flt(row.max);
+        rt_.prop(c, "bIntSlider") = Value::boolean(true);
+    }
+    if (!tmpl) {
+        rt_.prop(c, "StyleName") = Value::string("HPOptSlider");  // as the Sound & Video sliders
+        rt_.prop(c, "ButtonStyleName") = Value::string("HPOptSliderButton");
         if (combo_template) rt_.prop(c, "__OnChange__Delegate") = rt_.prop(combo_template, "__OnChange__Delegate");
     }
     rt_.prop(c, "Hint") = Value::string(row.hint);

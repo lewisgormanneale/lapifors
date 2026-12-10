@@ -74,9 +74,12 @@ public:
     // The player's settings, read from the ini on each update.
     struct Settings {
         float sound_volume = 1, ambient_volume = 1, music_volume = 0.5f;
+        float voice_scale = 1;  // speech (AllDialog sounds) on top of SoundVolume: Lapifors' Voice Volume
         bool reverse_stereo = false;
     };
     const Settings& settings() const { return settings_; }
+    // Reads the volumes again (the options changed them).
+    void reload_settings() { read_settings(); }
 
     // What is playing, for testing without an audio device.
     struct Stats {

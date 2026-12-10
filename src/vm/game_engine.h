@@ -196,6 +196,13 @@ private:
     bool blending_ = false;
     int pose_serial_ = -1;
     void capture_poses();
+    // Subtitles for every spoken line (captions.cpp).
+    std::string caption_;
+    float caption_left_ = 0;
+    void register_caption_hooks();
+    void show_caption(const std::string& line, std::string text, float seconds);
+    void tick_captions(float dt);
+    void draw_caption(DrawList& out);
     View with_player_fov(View v) const;
     struct PoseSlots {
         int location = -1, rotation = -1;
