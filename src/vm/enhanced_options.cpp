@@ -48,6 +48,8 @@ EnhancedOptions::EnhancedOptions(Runtime& rt) : rt_(rt) {
          {{"Original", 1}, {"2x Anisotropic", 2}, {"4x Anisotropic", 4}, {"8x Anisotropic", 8}, {"16x Anisotropic", 16}}, 0, 0, 7},
         {"AntiAliasing", "Anti-aliasing", "Smooths jagged edges. Higher settings cost more GPU time.", Row::Combo,
          {{"Off (original)", 1}, {"2x MSAA", 2}, {"4x MSAA", 4}, {"8x MSAA", 8}}, 0, 0, 9},
+        {"SpellCursor", "Spell Cursor", "The spell cursor turns from yellow to orange when it reaches something in range. Blue is easier to tell apart with red-green colour blindness.",
+         Row::Combo, {{"Original", 0}, {"Colour-blind (blue)", 1}}, 0, 0, 10},
     };
     for (Row& row : rows_) row.tab = "Tab_OptionsAdvanced";
     // Sound & Video: Gamma, Brightness, Contrast, Resolution, Colour Depth,
@@ -59,6 +61,18 @@ EnhancedOptions::EnhancedOptions(Runtime& rt) : rt_(rt) {
     rows_.push_back(voice);
     rows_.push_back({"Subtitles", "Subtitles", "Which spoken lines show their words on screen.", Row::Combo,
                      {{"Cutscenes (original)", 0}, {"All speech", 1}}, 0, 0, 6, "Tab_OptionsSoundVid"});
+    // The spell cursor's sparkles are yellow, and turn orange-red while its
+    // trace reaches something in range (SpellCursorEmitter.DoHitSomething,
+    // each tick). With the colour-blind option that look uses the game's own
+    // blue-violet sparkle instead.
+    rt_.register_script_after("SpellCursorEmitter", "DoHitSomething", [this](Frame&, Object* self, std::vector<Value*>& args, Value&) {
+        if (settings.spell_cursor == 0 || args.empty() || !args[0]->as_bool()) return;
+        const Value& emitters = rt_.prop(self, "Emitters");
+        if (emitters.elems.empty() || !emitters.elems[0].o) return;
+        if (!on_target_texture_)
+            on_target_texture_ = rt_.load_object("HP_FX.Particles.Sparkle_4", rt_.find_class("Engine", "Texture"));
+        if (on_target_texture_) rt_.prop(emitters.elems[0].o, "Texture") = Value::object(on_target_texture_);
+    });
     for (const auto& [tab, handler] : {std::pair<const char*, const char*>{"Tab_OptionsAdvanced", "TabOptionsAdv_OnChange"},
                                        {"Tab_OptionsSoundVid", "TabOptions_OnChange"}}) {
         const std::string page_class = tab;
@@ -87,6 +101,7 @@ void EnhancedOptions::load() {
     settings.msaa = std::clamp(num("AntiAliasing", 1), 1, 8);
     settings.voice_volume = std::clamp(num("VoiceVolume", 100), 0, 100);
     settings.subtitles_all = num("Subtitles", 0) != 0;
+    settings.spell_cursor = std::clamp(num("SpellCursor", 0), 0, 1);
 }
 
 int EnhancedOptions::value_of(const Row& row) const {
@@ -97,6 +112,7 @@ int EnhancedOptions::value_of(const Row& row) const {
     if (row.key == "AntiAliasing") return settings.msaa;
     if (row.key == "VoiceVolume") return settings.voice_volume;
     if (row.key == "Subtitles") return settings.subtitles_all ? 1 : 0;
+    if (row.key == "SpellCursor") return settings.spell_cursor;
     return 0;
 }
 
@@ -108,6 +124,7 @@ void EnhancedOptions::store(const Row& row, int value) {
     else if (row.key == "AntiAliasing") settings.msaa = std::clamp(value, 1, 8);
     else if (row.key == "VoiceVolume") settings.voice_volume = std::clamp(value, 0, 100);
     else if (row.key == "Subtitles") settings.subtitles_all = value != 0;
+    else if (row.key == "SpellCursor") settings.spell_cursor = std::clamp(value, 0, 1);
     else return;
     ++settings.serial;
     rt_.set_setting("User", kSection, row.key, row.kind == Row::Check ? (value ? "True" : "False") : std::to_string(value));
