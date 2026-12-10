@@ -810,6 +810,10 @@ int run_vm(std::span<char*> args) {
             const char* fps_env = std::getenv("LAPIFORS_VM_FPS");
             const float dt = 1.0f / std::clamp(fps_env ? static_cast<float>(std::atof(fps_env)) : 30.0f, 5.0f, 240.0f);
             vm::DrawList frame;
+            // LAPIFORS_BLEND_CHECK=1: after every tick, draw-blend the world
+            // part way back to the tick before and check it all goes back.
+            const bool blend_check = std::getenv("LAPIFORS_BLEND_CHECK") != nullptr;
+            vm::GameEngine::BlendCheck blend_totals;
             std::size_t next_click = 0;
             std::sort(clicks.begin(), clicks.end(), [](const Click& a, const Click& b) { return a.t < b.t; });
             for (float t = 0; t < seconds; t += dt) {
@@ -959,6 +963,8 @@ int run_vm(std::span<char*> args) {
                         std::printf("aim:       %s off by yaw %.2f, pitch %.2f degrees at %.2f s\n", name.c_str(), dyaw, dpitch, t);
                 }
                 engine.tick(dt);
+                if (blend_check)
+                    for (const float bt : {0.0f, 0.25f, 0.5f, 0.75f}) engine.check_blend(bt, blend_totals);
                 observer.tick(t + dt, engine, rt);
                 if (sounds) {
                     // Each second: what is playing, how far away and how loud
@@ -1134,6 +1140,9 @@ int run_vm(std::span<char*> args) {
                             v.location[1], v.location[2], v.rotation[0] * 57.2958f, v.rotation[1] * 57.2958f,
                             v.rotation[2] * 57.2958f, v.fov);
             vm::Object* page = engine.gui().controller ? rt.prop(engine.gui().controller, "ActivePage").o : nullptr;
+            if (blend_check)
+                std::printf("blend:     %ld actors drawn between ticks, %ld outside their tick's span, %ld values not restored\n",
+                            blend_totals.blended, blend_totals.outside, blend_totals.not_restored);
             std::printf("ran:       %.1f seconds; map %s; menu %s; %zu things drawn\n", rt.time,
                         engine.world().map_name.c_str(), page ? page->cls->path.c_str() : "none", frame.items.size());
             if (engine.world().particles)
