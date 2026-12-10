@@ -280,6 +280,23 @@ private:
     void tick_physics(float dt);
     void update_lumos();
     void update_touching();
+    // An actor's touch shape: an upright cylinder, or (CT_Box) a box turned
+    // with the actor (half sizes bx, by and h on its own axes; r its XY reach).
+    struct TouchShape {
+        unreal::Vec3 l{};
+        float r = 0, h = 0;
+        bool box = false;
+        float bx = 0, by = 0;
+        unreal::Vec3 ax{}, ay{}, az{};
+    };
+    TouchShape touch_shape(Object* o);
+    static bool touch_shapes_overlap(const TouchShape& m, const TouchShape& o);
+    void apply_touching(std::set<std::pair<Object*, Object*>> now);
+    struct Guard {
+        bool& flag;
+        explicit Guard(bool& f) : flag(f) { flag = true; }
+        ~Guard() { flag = false; }
+    };
     bool in_touching_ = false;
     bool controlled_by_player(Object* pawn);
     void modify_velocity(Object* a, float dt, const unreal::Vec3& old_vel, unreal::Vec3& loc, unreal::Vec3& vel);
