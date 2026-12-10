@@ -29,6 +29,10 @@ public:
     ~Renderer();
 
     std::string driver() const;
+    // Window only: wait for the display's refresh before showing a frame
+    // (the original's UseVSync, on by default), or show frames at once.
+    // Returns false if the GPU cannot present without waiting.
+    bool set_vsync(bool on);
 
     // RGBA8 pixels; mipmaps are generated unless `mipmaps` is false.
     TextureId add_texture(std::span<const std::uint8_t> rgba, int width, int height, bool mipmaps = true);

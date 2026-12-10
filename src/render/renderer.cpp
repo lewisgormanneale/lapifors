@@ -412,6 +412,18 @@ std::unique_ptr<Renderer> Renderer::create_for_window(SDL_Window* window, std::s
     return std::unique_ptr<Renderer>(new Renderer(std::move(impl)));
 }
 
+bool Renderer::set_vsync(bool on) {
+    Impl& d = *impl_;
+    if (!d.window) return false;
+    SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
+    if (!on) {
+        if (SDL_WindowSupportsGPUPresentMode(d.device, d.window, SDL_GPU_PRESENTMODE_IMMEDIATE)) mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
+        else if (SDL_WindowSupportsGPUPresentMode(d.device, d.window, SDL_GPU_PRESENTMODE_MAILBOX)) mode = SDL_GPU_PRESENTMODE_MAILBOX;
+        else return false;
+    }
+    return SDL_SetGPUSwapchainParameters(d.device, d.window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode);
+}
+
 std::unique_ptr<Renderer> Renderer::create_offscreen(int width, int height, std::string& error) {
     auto impl = std::make_unique<Impl>();
     // The GPU backends load through the video subsystem. With no display (a

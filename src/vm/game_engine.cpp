@@ -533,6 +533,7 @@ void GameEngine::tick_once(float dt) {
         rt_.prop(world_->level, "LevelAction").as_int() == 2)
         rt_.prop(world_->level, "LevelAction") = Value::byte(0);
     save_queued_game();
+    view_before_ = view_;
     view_ = world_ ? compute_view() : View{};
     sound_.update(world_.get(), {view_.valid, view_.location, view_.rotation}, dt,
                   [this](Object* s) { return sound_clip(s); });
@@ -570,6 +571,7 @@ void GameEngine::tick_once(float dt) {
         }
         end_movie(m.object);
     }
+    capture_poses();
 }
 
 void GameEngine::end_movie(Object* obj) {
