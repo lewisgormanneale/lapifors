@@ -126,6 +126,8 @@ struct Runtime::Impl {
     std::map<Function*, const NativeFn*> native_cache;
     std::map<std::string, NativeFn> overrides_by_name;  // script functions Lapifors replaces
     std::map<Function*, const NativeFn*> override_cache;
+    std::map<std::string, Runtime::ScriptHooks> hooks_by_name;  // Lapifors additions around script functions
+    std::map<Function*, const Runtime::ScriptHooks*> hooks_cache;
     std::size_t functions = 0, states = 0, structs = 0;
     std::set<Class*> linking;  // classes whose fields are being linked right now
     std::filesystem::path system_dir;
@@ -1006,6 +1008,30 @@ void Runtime::register_native(std::string_view class_name, std::string_view func
 void Runtime::register_script_override(std::string_view class_name, std::string_view function, NativeFn fn) {
     impl_->overrides_by_name[to_lower(std::string(class_name) + "." + std::string(function))] = std::move(fn);
     impl_->override_cache.clear();
+}
+
+void Runtime::register_script_before(std::string_view class_name, std::string_view function, BeforeFn fn) {
+    impl_->hooks_by_name[to_lower(std::string(class_name) + "." + std::string(function))].before = std::move(fn);
+    impl_->hooks_cache.clear();
+}
+
+void Runtime::register_script_after(std::string_view class_name, std::string_view function, NativeFn fn) {
+    impl_->hooks_by_name[to_lower(std::string(class_name) + "." + std::string(function))].after = std::move(fn);
+    impl_->hooks_cache.clear();
+}
+
+const Runtime::ScriptHooks* Runtime::script_hooks(const Function& fn) const {
+    if (impl_->hooks_by_name.empty()) return nullptr;
+    auto& cache = impl_->hooks_cache;
+    Function* key = const_cast<Function*>(&fn);
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    const ScriptHooks* out = nullptr;
+    if (fn.owner) {
+        auto it = impl_->hooks_by_name.find(to_lower(name_text(fn.owner->name) + "." + name_text(fn.name)));
+        if (it != impl_->hooks_by_name.end()) out = &it->second;
+    }
+    cache[key] = out;
+    return out;
 }
 
 const NativeFn* Runtime::script_override(const Function& fn) const {

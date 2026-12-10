@@ -1019,6 +1019,15 @@ std::string GameEngine::exec(std::string_view command) {
         sound_.pause_all(iequals(verb, "pausesounds"));
         return "";
     }
+    // A testing aid: "enhanced" lists Lapifors' own options, "enhanced KEY
+    // VALUE" sets one as its Options control would.
+    if (iequals(verb, "enhanced")) {
+        std::istringstream in{std::string(rest)};
+        std::string key, value;
+        in >> key >> value;
+        if (!key.empty() && !enhanced_.set(key, value)) return "unknown option " + key;
+        return enhanced_.describe();
+    }
     if (iequals(verb, "togglefullscreen")) {
         fullscreen = !fullscreen;
         rt_.set_setting("System", "WinDrv.WindowsClient", "StartupFullscreen", fullscreen ? "True" : "False");

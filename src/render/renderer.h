@@ -33,6 +33,9 @@ public:
     // (the original's UseVSync, on by default), or show frames at once.
     // Returns false if the GPU cannot present without waiting.
     bool set_vsync(bool on);
+    // Anisotropic filtering of the world's textures: 1 (off, as the original's
+    // LevelOfAnisotropy=1) up to 16.
+    bool set_anisotropy(int level);
 
     // RGBA8 pixels; mipmaps are generated unless `mipmaps` is false.
     TextureId add_texture(std::span<const std::uint8_t> rgba, int width, int height, bool mipmaps = true);

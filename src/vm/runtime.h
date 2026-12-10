@@ -229,6 +229,18 @@ public:
     // more screen sizes than the game's fixed list).
     void register_script_override(std::string_view class_name, std::string_view function, NativeFn fn);
     const NativeFn* script_override(const Function& fn) const;
+    // Lapifors additions around a script function that still runs: `before`
+    // runs first and returns true when it has done the call itself (the
+    // script is skipped; used for controls Lapifors adds to the game's
+    // menus); `after` runs once the script has returned.
+    using BeforeFn = std::function<bool(Frame& caller, Object* self, std::vector<Value*>& args, Value& result)>;
+    struct ScriptHooks {
+        BeforeFn before;
+        NativeFn after;
+    };
+    void register_script_before(std::string_view class_name, std::string_view function, BeforeFn fn);
+    void register_script_after(std::string_view class_name, std::string_view function, NativeFn fn);
+    const ScriptHooks* script_hooks(const Function& fn) const;
     void register_iterator(std::string_view class_name, std::string_view function, IteratorFn fn);
     const IteratorFn* iterator(const Function& fn) const;
 

@@ -170,6 +170,17 @@ GameEngine::View GameEngine::blended_view(float t) const {
     return v;
 }
 
+GameEngine::View GameEngine::with_player_fov(View v) const {
+    const float wanted = enhanced_.settings.fov;
+    if (!v.valid || wanted == 90.0f || cutscene_running()) return v;
+    // The game's FOV scaled as 90 degrees is to the wanted one (so a script's
+    // own zoom still shows), on the horizontal at 4:3.
+    constexpr float kHalfDeg = 3.14159265f / 360.0f;
+    const float t = std::tan(v.fov * kHalfDeg) * std::tan(wanted * kHalfDeg);
+    v.fov = std::clamp(std::atan(t) / kHalfDeg, 1.0f, 170.0f);
+    return v;
+}
+
 void GameEngine::check_blend(float t, BlendCheck& out) {
     if (!world_) return;
     struct Kept {
