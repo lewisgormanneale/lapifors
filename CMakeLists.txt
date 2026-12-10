@@ -108,6 +108,7 @@ add_library(lapifors_core STATIC
     src/vm/game_engine.cpp
     src/vm/frame_blend.cpp
     src/vm/enhanced_options.cpp
+    src/vm/captions.cpp
     src/vm/dev_menu.cpp
     src/vm/gui.cpp
     src/vm/interpreter.cpp

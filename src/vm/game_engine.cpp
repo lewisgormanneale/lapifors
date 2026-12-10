@@ -36,6 +36,10 @@ std::pair<std::string, std::string> split_word(std::string_view s) {
 }  // namespace
 
 GameEngine::GameEngine(Runtime& rt) : rt_(rt), sound_(rt, mixer_), canvas_(rt), gui_(rt, canvas_) {
+    register_caption_hooks();
+    enhanced_.on_change = [this](const std::string& key) {
+        if (key == "VoiceVolume") sound_.reload_settings();
+    };
     rt.canvas = &canvas_;
     rt.console_command = [this](std::string_view c) { return exec(c); };
     rt.player_command = [this](std::string_view c) { exec_player_command(c); };
@@ -559,6 +563,7 @@ void GameEngine::tick_once(float dt) {
         if (viewport_) rt_.call(master_, "Process_Tick", {rt_.prop(viewport_, "LocalInteractions"), Value::flt(dt)});
     }
     gui_.tick(dt);
+    tick_captions(dt);
     for (std::size_t i = 0; i < movies_.size();) {
         PlayingMovie& m = *movies_[i];
         bool ended = false;
@@ -684,6 +689,7 @@ void GameEngine::draw(int width, int height, DrawList& out) {
         draw_screen_flash(out);
         if (Object* hud = rt_.prop(player_, "myHUD").o) {
             rt_.call(hud, "PostRender", {canvas});
+            draw_caption(out);
             draw_movie(hud, out);
         }
     }
@@ -1027,6 +1033,11 @@ std::string GameEngine::exec(std::string_view command) {
         in >> key >> value;
         if (!key.empty() && !enhanced_.set(key, value)) return "unknown option " + key;
         return enhanced_.describe();
+    }
+    // A testing aid: shows a dialogue line's caption as "All speech" would.
+    if (iequals(verb, "caption")) {
+        show_caption(trim(rest), rt_.localize("all", trim(rest), "HPdialog"), 4.0f);
+        return caption_;
     }
     if (iequals(verb, "togglefullscreen")) {
         fullscreen = !fullscreen;

@@ -1,6 +1,7 @@
 #include "vm/sound_system.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -81,6 +82,9 @@ void SoundSystem::read_settings() {
     settings_.ambient_volume = std::clamp(parse_float(ini.get(section, "AmbientVolume"), 1.0f), 0.0f, 1.0f);
     settings_.music_volume = std::clamp(parse_float(ini.get(section, "MusicVolume"), 0.5f), 0.0f, 1.0f);
     settings_.reverse_stereo = parse_bool(ini.get(section, "ReverseStereo"), false);
+    // Lapifors' Voice Volume (Options > Sound & Video): a share of the above
+    // for speech; 100 plays it as the original.
+    settings_.voice_scale = std::clamp(parse_float(rt_.config("User").get("Lapifors.Enhanced", "VoiceVolume"), 100.0f), 0.0f, 100.0f) / 100.0f;
 }
 
 bool SoundSystem::actor_location(Object* actor, std::array<float, 3>& out) const {
@@ -158,6 +162,12 @@ void SoundSystem::play(const SoundRequest& r, media::Mixer::Clip clip) {
     if (r.actor && rt_.prop(r.actor, "SoundDampening").type == ValueType::Float)
         volume *= rt_.prop(r.actor, "SoundDampening").f;
     v.volume = std::clamp(volume, 0.0f, 1.0f) * settings_.sound_volume;
+    // Speech: the game loads every spoken line from the AllDialog package.
+    if (settings_.voice_scale != 1.0f) {
+        std::string path = rt_.path_name(r.sound).substr(0, 10);
+        for (char& ch : path) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (path == "alldialog.") v.volume *= settings_.voice_scale;
+    }
     v.radius = r.radius > 0 ? r.radius : kDefaultRadius;
     v.pitch = std::clamp(r.pitch > 0 ? r.pitch : 1.0f, 0.5f, 2.0f);
     v.spatial = !r.no3d;

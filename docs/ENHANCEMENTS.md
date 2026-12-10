@@ -26,12 +26,26 @@ script sees them (`Runtime::register_script_before` / `register_script_after`).
 | Advanced | Vertical Sync | on, off | on | at once |
 | Advanced | Field of View | 80 to 120 | 90 | at once, outside cutscenes |
 | Advanced | Texture Filtering | Original, 2x to 16x anisotropic | Original | at once |
+| Sound & Video | Voice Volume | 0 to 100% of Effects Volume | 100% | new lines |
+| Sound & Video | Subtitles | Cutscenes (original), All speech | Cutscenes | at once |
 
 The game logic always ticks 60 times a second, as the original did with vsync
 at 60 Hz; frames drawn between ticks are blended (see `docs/SEMANTICS.md`,
 "Game tick rate"). Field of View scales the game's own field of view (so a
 script's zoom still shows) and is left alone while a cutscene runs.
 
+Voice Volume uses the game's own, unused, "Voice Volume" label
+(`optionsmenu_36`). Speech is told apart by where the game loads it from:
+every spoken line is a sound in the `AllDialog` package.
+
+Subtitles: the game shows a line's words in its cutscene bars unless the
+script asks for none (`DeliverLocalizedDialog`'s `bNoSubtitle`, the cutscene
+command `Say ... NoSubTitleText`). With "All speech", Lapifors shows those
+lines itself, low on the screen in the HUD's font, for the line's length. It
+leaves out the "...Emotes" lines (grunts and gasps, whose text only
+describes the sound) and strips the mood tag each line starts with
+(`[_Calm]`).
+
 `lapifors run --fps N --no-vsync` overrides the frame options for a run;
 the console command `enhanced` lists the options and `enhanced KEY VALUE`
-sets one (a testing aid).
+sets one (a testing aid); `caption LINE_ID` shows a line's caption.
