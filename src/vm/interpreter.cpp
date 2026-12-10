@@ -77,8 +77,12 @@ public:
     const unreal::Package& pkg(Frame& f) { return *f.node->package; }
 
     Property* prop(Frame& f, const Expr& e) {
+        // An expression always belongs to one function's code, so the
+        // variable it names never changes: found once, kept on the node.
+        if (e.resolved) return static_cast<Property*>(const_cast<void*>(e.resolved));
         Property* p = rt_.property(pkg(f), e.object);
         if (!p) throw std::runtime_error("unknown variable in " + f.node->path);
+        e.resolved = p;
         return p;
     }
 
