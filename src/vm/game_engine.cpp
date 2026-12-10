@@ -717,6 +717,7 @@ void GameEngine::key_event(int key, int action, float delta) {
         }
     }
     if (gui_.key_event(key, action, delta)) return;
+    if (quick_save_key(key, action)) return;
     const bool menu_was_open = gui_.active();
     if (std::getenv("LAPIFORS_INPUT_LOG")) std::fprintf(stderr, "input: key %d action %d past menus\n", key, action);
     if (!master_ || !viewport_) return;

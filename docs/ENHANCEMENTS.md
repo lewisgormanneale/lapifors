@@ -31,6 +31,7 @@ script sees them (`Runtime::register_script_before` / `register_script_after`).
 | Advanced | Enable Joystick | on, off | off | at once |
 | Sound & Video | Voice Volume | 0 to 100% of Effects Volume | 100% | new lines |
 | Sound & Video | Subtitles | Cutscenes (original), All speech | Cutscenes | at once |
+| Sound & Video | Quick Save | on, off (F5 saves, F8 loads) | off | at once |
 
 The game logic always ticks 60 times a second, as the original did with vsync
 at 60 Hz; frames drawn between ticks are blended (see `docs/SEMANTICS.md`,
@@ -71,6 +72,16 @@ name its buttons: every localized string passes through
 becomes "Hold down the RIGHT TRIGGER and aim your wand by moving the RIGHT
 STICK"). Key names on their own (the Input tab's "Spacebar") are left
 alone. The spoken lines still say what they said.
+
+Quick Save (`src/vm/quick_save.cpp`): F5 saves wherever the player is and
+F8 loads it back, one quick save for each of the game's six games (slot 90
+of the game's numbering, beside its level-start slot 0 and save-book slot
+1). The save is the game's own `SaveSlottedGame`, as a save book calls it.
+It refuses during a cutscene, in a menu or when Harry has no health left.
+F5 and F8 are unbound in the original; a binding the player gives them
+wins. Checked from New Game by scenario save-01-quick-save. The original
+already saves at each level's start (slot 0), so autosave on a level change
+needs nothing new, and its six games each keep their own saves.
 
 `lapifors run --fps N --no-vsync` overrides the frame options for a run;
 the console command `enhanced` lists the options and `enhanced KEY VALUE`
