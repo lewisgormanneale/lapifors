@@ -241,6 +241,7 @@ EXPRS = {
     "effect": r"effect\s+(\S+)\s+(\d+)(?:\s+reach\s+([\d.]+))?" + _OPT,
     "no-effect": r"no-effect\s+(\S+)" + _OPT,
     "fire-texture": r"fire-texture\s+(\S+)" + _OPT,
+    "opacity": r"opacity\s+(\S+)\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
 }
 
 
@@ -465,6 +466,20 @@ def check(c: Check, log: Log) -> None:
         else:
             detail = (f"{len(seen)} samples, lit {min(e['fire_lit'] for _, e in seen):.0%}"
                       f"..{max(e['fire_lit'] for _, e in seen):.0%} of the frame, {len(frames)} different frames")
+    elif verb == "opacity":
+        actor, op, value = g[0], g[1], float(g[2])
+        seen = [e for e in log.kinds("opacity") if ieq(e["actor"], actor)]
+        # The opacity in force at each moment of the span: the last change
+        # before it starts, and every change inside it.
+        lo = times.get("from", -math.inf)
+        span = [e for e in seen if in_span(e["t"], times)]
+        before = [e for e in seen if e["t"] < lo]
+        if before:
+            span.insert(0, before[-1])
+        e = next((e for e in span if cmp(e["value"], op, value)), None)
+        ok = e is not None
+        detail = (f"{e['value']} at {e['t']:.1f} s" if e else
+                  "opacities: " + (", ".join(f"{x['value']}@{x['t']:.1f}" for x in span[:12]) or f"none (watch {actor})"))
     elif verb == "pawn-class":
         t = times.get("at", log.end)
         s = log.sample_at(t)

@@ -150,6 +150,7 @@ Checks (one line each; `by T` / `at T` / `from T` / `to T` bound the time):
 | `pawn-class CLASS at T` | the player's pawn was of CLASS |
 | `no-effect ACTOR [from T] [to T]` | that effect (actor name or class) had no particles drawn in any sample of the span |
 | `fire-texture ACTOR [from T] [to T]` | that effect drew with a fire texture whose frame was partly lit (neither blank nor solid) and changed frame within the span |
+| `opacity ACTOR OP N [from T] [to T]` | a watched Lumos surface was drawn at an opacity (0 hidden, 1 solid) that compares, at some moment of the span |
 | `effect CLASS N [reach R] [from T] [by T]` | an effect of that class (or actor name) had at least N live particles in a sample, the farthest at least R units from the effect's actor |
 
 Write checks for what a player would notice, and for the engine behaviour

@@ -109,6 +109,9 @@ struct World {
         float tween = 0;  // seconds of blending in left before frame 0 plays (PlayAnim/TweenAnim TweenTime)
     };
     std::map<Object*, Anim> anims;  // channel 0
+    // Lumos surfaces drawn see-through this frame, by actor: their opacity
+    // (AActor::SetOpacity), 0..1. See World::update_lumos.
+    std::map<Object*, float> lumos_opacity;
     std::map<std::pair<Object*, int>, Anim> channel_anims;  // the other channels
     // How a channel above 0 blends over the ones below (AnimBlendParams): its
     // weight, the bone whose subtree it moves (None: the whole skeleton), and
@@ -275,6 +278,7 @@ private:
     void fire_anim_notify(Object* actor, const AnimNotifyEntry& e);
     float notify_fraction(Object* actor, const AnimNotifyEntry& e);
     void tick_physics(float dt);
+    void update_lumos();
     void update_touching();
     bool in_touching_ = false;
     bool controlled_by_player(Object* pawn);

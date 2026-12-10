@@ -118,6 +118,17 @@ public:
                 std::fprintf(out_, "{\"t\":%.3f,\"k\":\"state\",\"actor\":%s,\"class\":%s,\"state\":%s}\n", t,
                              quote(vm::name_text(a->name)).c_str(), quote(vm::name_text(a->cls->name)).c_str(), quote(st).c_str());
             }
+            // A watched Lumos surface: the opacity it is drawn with, as changes
+            // (0 while hidden).
+            if (watched(a) && rt.prop(a, "LumosType").as_int() != 0) {
+                const float o = rt.prop(a, "bHidden").as_bool() ? 0.0f : std::round(world.lumos_opacity.count(a) ? world.lumos_opacity.at(a) * 100 : 100) / 100;
+                auto [ot, ofresh] = opacity_.try_emplace(a->name, o);
+                if (ofresh || ot->second != o) {
+                    ot->second = o;
+                    std::fprintf(out_, "{\"t\":%.3f,\"k\":\"opacity\",\"actor\":%s,\"value\":%.2f}\n", t,
+                                 quote(vm::name_text(a->name)).c_str(), o);
+                }
+            }
         }
         for (auto it = known_.begin(); it != known_.end();) {
             if (alive.count(it->first)) {
@@ -145,7 +156,8 @@ private:
     std::multiset<std::string> songs_;
     std::set<std::string> tick_started_, tick_stopped_;
     std::map<vm::NameId, std::string> known_;   // followed actors alive, by name: their class
-    std::map<vm::NameId, std::string> states_;  // ... and their state
+    std::map<vm::NameId, std::string> states_;
+    std::map<vm::NameId, float> opacity_;  // watched Lumos surfaces' drawn opacity  // ... and their state
     std::map<vm::NameId, float> first_seen_;
     std::set<vm::NameId> level_actors_;         // there when the level started
 

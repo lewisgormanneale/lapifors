@@ -3,6 +3,7 @@
 #include "app/commands.h"
 
 #include <algorithm>
+#include <functional>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -218,13 +219,16 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
     const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);
     const render::Mat4 vp = render::multiply(projection, render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
     scene::SoftRaster raster(w, h, {0, 0, 0});
-    // Lumos surfaces (see lumos_light): by scene draw, the actor's LumosType.
-    const LumosLight lumos = lumos_light(rt, engine.world());
-    std::map<std::size_t, int> lumos_type;
+    // Lumos surfaces (see lumos_opacity): by scene draw, hidden (-1) or the
+    // opacity they are drawn with.
+    std::map<std::size_t, float> lumos_draws;
     for (vm::Object* a : engine.world().actors)
-        if (const int type = rt.prop(a, "LumosType").as_int(); type != 0 && actor_drawn(rt, a))
-            if (auto it = level->actor_draws.find(std::string(vm::name_text(a->name))); it != level->actor_draws.end())
-                for (std::size_t d : it->second) lumos_type[d] = type;
+        if (rt.prop(a, "LumosType").as_int() != 0) {
+            const float opacity = actor_drawn(rt, a) ? lumos_opacity(engine.world(), a) : -1.0f;
+            if (opacity < 1)
+                if (auto it = level->actor_draws.find(std::string(vm::name_text(a->name))); it != level->actor_draws.end())
+                    for (std::size_t d : it->second) lumos_draws[d] = opacity;
+        }
     std::vector<render::Vertex> lumos_verts;
     auto draw_level = [&](const render::Mat4& view) {
         for (int pass = 0; pass < 2; ++pass)
@@ -232,12 +236,14 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
                 const auto& d = level->draws[di];
                 const auto& m = level->meshes[d.mesh];
                 if (m.blend == unreal::BlendMode::Modulated) continue;
-                if (auto lt = lumos_type.find(di); lt != lumos_type.end() && (lumos.on || lt->second == 1)) {
-                    if (pass == 1 && lumos.on && lumos_vertices(lt->second, lumos, d.transform, m.vertices, lumos_verts))
+                if (auto lt = lumos_draws.find(di); lt != lumos_draws.end()) {
+                    if (pass == 1 && lt->second >= 0) {
+                        faded_vertices(lt->second, m.vertices, lumos_verts);
                         raster.draw(lumos_verts, m.indices,
                                     m.texture >= 0 ? &level->textures[static_cast<std::size_t>(m.texture)].image : nullptr,
                                     render::multiply(view, d.transform),
                                     m.blend == unreal::BlendMode::Translucent ? render::Blend::Translucent : render::Blend::Alpha);
+                    }
                     continue;
                 }
                 if ((m.blend == unreal::BlendMode::Opaque || m.blend == unreal::BlendMode::Masked) != (pass == 0)) continue;
@@ -284,8 +290,7 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
             const render::Mat4 to_world = render::unreal_transform(location, rotation, scale);
             const render::Mat4 mvp = render::multiply(vp, to_world);
             const vm::Value& skins = rt.prop(a, "Skins");
-            const int lumos_type = rt.prop(a, "LumosType").as_int();
-            if (lumos_type == 1 && !lumos.on) return;
+            const float opacity = lumos_opacity(engine.world(), a);
             for (std::size_t p = 0; p < pit->second->size(); ++p) {
                 const auto& part = (*pit->second)[p];
                 unreal::ObjectHandle source = part.material;
@@ -297,9 +302,9 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
                     it = materials.emplace(key, source ? scene::load_actor_material(rt.packages(), source, 0, merr) : std::nullopt).first;
                 }
                 if (it->second && it->second->blend == unreal::BlendMode::Modulated) continue;
-                if (lumos_type != 0 && lumos.on) {
-                    if (lumos_vertices(lumos_type, lumos, to_world, part.vertices, lumos_verts))
-                        raster.draw(lumos_verts, part.indices, it->second ? &it->second->image : nullptr, mvp,
+                if (opacity < 1) {
+                    faded_vertices(opacity, part.vertices, lumos_verts);
+                    raster.draw(lumos_verts, part.indices, it->second ? &it->second->image : nullptr, mvp,
                                     it->second && it->second->blend == unreal::BlendMode::Translucent ? render::Blend::Translucent
                                                                                                          : render::Blend::Alpha);
                     continue;
@@ -1194,6 +1199,55 @@ int run_vm(std::span<char*> args) {
             std::fprintf(stderr, "lapifors vm: %s\n", e.what());
             return 1;
         }
+        return 0;
+    }
+    if (args.size() >= 3 && std::string_view(args[1]) == "--layout") {
+        // Where each property sits in the original's C++ object, by UE2's
+        // packing (bools share a 32-bit word, bytes pack, the rest align
+        // to 4): for reading the original game's native code.
+        vm::Class* cls = rt.find_class(args[2]);
+        if (!cls) {
+            std::fprintf(stderr, "lapifors vm: no class %s\n", args[2]);
+            return 1;
+        }
+        struct Layout {
+            static int size_of(const vm::Property& p) {
+                switch (p.kind) {
+                    case vm::PropKind::Byte: return 1;
+                    case vm::PropKind::String: case vm::PropKind::Array: return 12;
+                    case vm::PropKind::Delegate: return 8;
+                    case vm::PropKind::Struct: return p.struct_type ? walk(*p.struct_type, nullptr) : 4;
+                    default: return 4;
+                }
+            }
+            static int walk(const vm::Struct& st, const std::function<void(const vm::Property&, int, int)>* print) {
+                int offset = 0, bit = 32;
+                for (const vm::Property* p : st.properties) {
+                    if (p->kind == vm::PropKind::Bool) {
+                        if (bit >= 32) {
+                            offset = (offset + 3) & ~3;
+                            bit = 0;
+                            offset += 4;
+                        }
+                        if (print) (*print)(*p, offset - 4, bit);
+                        ++bit;
+                        continue;
+                    }
+                    bit = 32;
+                    const int size = size_of(*p);
+                    if (size != 1) offset = (offset + 3) & ~3;
+                    if (print) (*print)(*p, offset, -1);
+                    offset += size * p->array_dim;
+                }
+                return (offset + 3) & ~3;
+            }
+        };
+        const std::function<void(const vm::Property&, int, int)> print = [](const vm::Property& p, int offset, int bit) {
+            if (bit >= 0) std::printf("0x%04x bit %2d (0x%08x)  %s\n", offset, bit, 1u << bit, vm::name_text(p.name).c_str());
+            else std::printf("0x%04x                    %s%s\n", offset, vm::name_text(p.name).c_str(),
+                             p.array_dim > 1 ? ("[" + std::to_string(p.array_dim) + "]").c_str() : "");
+        };
+        std::printf("size 0x%x\n", Layout::walk(*cls, &print));
         return 0;
     }
     if (args.size() >= 3 && std::string_view(args[1]) == "--decompile") {
