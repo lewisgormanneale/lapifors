@@ -119,7 +119,7 @@ for bad in ("levle X", "music", "prop Foo > 3", "near 1 2 3"):
         pass
 
 # docs/SEMANTICS.md rows use the allowed words.
-kinds = {"script", "ue2", "lewis", "data", "inferred"}
+kinds = {"script", "ue2", "lewis", "data", "binary", "inferred"}
 statuses = {"verified", "matches-source", "open", "inferred"}
 rows = [l for l in (ROOT / "docs" / "SEMANTICS.md").read_text().splitlines() if l.startswith("| ")][2:]
 expect(rows, "the ledger has rows")
@@ -128,7 +128,7 @@ for row in rows:
     if len(cells) != 6:
         expect(False, f"ledger row has 6 cells: {row[:60]}")
         continue
-    found = set(re.findall(r"\b(script|ue2|lewis|data|inferred):", cells[2]))
+    found = set(re.findall(r"\b(script|ue2|lewis|data|binary|inferred):", cells[2]))
     expect(found and found <= kinds, f"ledger row names a source kind: {cells[0]}")
     expect(re.match(r"(verified \([ABC]\)|matches-source|open|inferred)$", cells[4]) is not None,
            f"ledger row has a known status: {cells[0]} ({cells[4]})")
