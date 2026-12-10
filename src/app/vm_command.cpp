@@ -920,6 +920,7 @@ int run_vm(std::span<char*> args) {
                     for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; ++a)
                         SDL_SetJoystickVirtualAxis(virtual_pad, a, static_cast<Sint16>(std::clamp(axes[a], -1.0f, 1.0f) * 32767));
                     gamepad.update(engine, engine.enhanced().settings.controller, dt, pad_x, pad_y, w, h);
+                    engine.enhanced().controller_prompts = engine.enhanced().settings.controller && gamepad.connected();
                 }
                 vm::Object* pawn = engine.player() ? rt.prop(engine.player(), "Pawn").o : nullptr;
                 for (auto& wp : warps)

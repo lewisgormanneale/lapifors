@@ -1253,6 +1253,7 @@ int run_run(std::span<char*> args_in) {
                     gamepad.update(engine, engine.enhanced().settings.controller,
                                    static_cast<float>(std::min(static_cast<double>(now - last) / 1e9, 0.1)), cursor_x, cursor_y,
                                    width, height);
+                    engine.enhanced().controller_prompts = engine.enhanced().settings.controller && gamepad.connected();
                     // As much game time as passed, at most a tenth of a second
                     // (a stall, a window drag), in whole ticks of the game's
                     // own rate; what is left over carries to the next frame.

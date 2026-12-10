@@ -64,6 +64,14 @@ when a menu opens or closes counts again only once it is let go. Checked
 with SDL's virtual controller (`vm --pad`, `--stick`; scenario
 input-02-controller).
 
+While a controller is connected and Enable Joystick is on, the game's hints
+name its buttons: every localized string passes through
+`EnhancedOptions::controller_text`, which rewrites whole control phrases
+("Hold down the LEFT MOUSE BUTTON and aim your wand by moving the MOUSE"
+becomes "Hold down the RIGHT TRIGGER and aim your wand by moving the RIGHT
+STICK"). Key names on their own (the Input tab's "Spacebar") are left
+alone. The spoken lines still say what they said.
+
 `lapifors run --fps N --no-vsync` overrides the frame options for a run;
 the console command `enhanced` lists the options and `enhanced KEY VALUE`
 sets one (a testing aid); `caption LINE_ID` shows a line's caption.

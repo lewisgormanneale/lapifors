@@ -261,6 +261,9 @@ public:
     std::optional<std::string> player_setting(std::string_view which, std::string_view section, std::string_view key) const;
     // Localized text from <package>.int (the current language's file).
     std::string localize(std::string_view section, std::string_view key, std::string_view package);
+    // If set, sees every localized string before the game does (Lapifors'
+    // controller button names in the game's hints).
+    std::function<void(std::string& text)> localize_filter;
     std::string language = "int";
     // Sets a property from its text form, as in an ini file ("(X=1,Y=2)", "True", "HGame.Harry").
     bool import_text(const Property& p, std::string_view text, Value& out);

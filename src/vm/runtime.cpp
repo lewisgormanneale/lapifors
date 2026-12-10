@@ -837,7 +837,11 @@ unreal::IniFile& Runtime::config(std::string_view which) {
 
 std::string Runtime::localize(std::string_view section, std::string_view key, std::string_view package) {
     if (const unreal::IniFile* f = impl_->localization_file(std::string(package)))
-        if (auto v = f->get(section, key)) return *v;
+        if (auto v = f->get(section, key)) {
+            std::string text = *v;
+            if (localize_filter) localize_filter(text);
+            return text;
+        }
     return "<?" + language + "?" + std::string(package) + "." + std::string(section) + "." + std::string(key) + "?>";
 }
 

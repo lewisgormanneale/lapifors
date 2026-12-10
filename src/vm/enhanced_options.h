@@ -32,6 +32,12 @@ public:
     explicit EnhancedOptions(Runtime& rt);
     EnhancedSettings settings;
 
+    // True while a controller is in use (Enable Joystick on and one
+    // connected): the game's hints then name its buttons (set by the app).
+    bool controller_prompts = false;
+    // Rewrites a hint's keyboard and mouse controls as controller buttons.
+    static void controller_text(std::string& text);
+
     // Called after the player changes an option (by its key).
     std::function<void(const std::string& key)> on_change;
 

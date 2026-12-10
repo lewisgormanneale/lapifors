@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <regex>
 
 #include "vm/names.h"
 
@@ -81,6 +82,9 @@ EnhancedOptions::EnhancedOptions(Runtime& rt) : rt_(rt) {
             on_target_texture_ = rt_.load_object("HP_FX.Particles.Sparkle_4", rt_.find_class("Engine", "Texture"));
         if (on_target_texture_) rt_.prop(emitters.elems[0].o, "Texture") = Value::object(on_target_texture_);
     });
+    rt_.localize_filter = [this](std::string& text) {
+        if (controller_prompts) controller_text(text);
+    };
     for (const auto& [tab, handler] : {std::pair<const char*, const char*>{"Tab_OptionsAdvanced", "TabOptionsAdv_OnChange"},
                                        {"Tab_OptionsSoundVid", "TabOptions_OnChange"}}) {
         const std::string page_class = tab;
@@ -91,6 +95,38 @@ EnhancedOptions::EnhancedOptions(Runtime& rt) : rt_(rt) {
             return !args.empty() && control_changed(args[0]->o);
         });
     }
+}
+
+// The game's hints name keys and mouse buttons ("Hold down the LEFT MOUSE
+// BUTTON and aim your wand by moving the MOUSE"). With a controller in use
+// they name the buttons that stand for those keys (src/app/gamepad.h).
+// Only whole phrases that name a control are changed, so key names on
+// their own (the Input tab's "Spacebar") and words like "Invert Mouse" stay.
+void EnhancedOptions::controller_text(std::string& text) {
+    static const std::vector<std::pair<std::regex, std::string>> kRules = [] {
+        const auto icase = std::regex::icase | std::regex::ECMAScript;
+        std::vector<std::pair<std::regex, std::string>> r;
+        for (const auto& [from, to] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {"CONTROL key or RIGHT mouse button", "A BUTTON"},
+                 {"UP arrow or the W key", "LEFT STICK UP"},
+                 {"DOWN arrow or S key", "LEFT STICK DOWN"},
+                 {"LEFT MOUSE BUTTON", "RIGHT TRIGGER"},
+                 {"RIGHT MOUSE BUTTON", "A BUTTON"},  // jump or flap: Space does what the right button does
+                 {"MOUSE BUTTON", "TRIGGER"},
+                 {"FORWARD ARROW key", "LEFT STICK UP"},
+                 {"\\bUP arrow", "LEFT STICK UP"},
+                 {"\\bDOWN arrow", "LEFT STICK DOWN"},
+                 {"ARROW keys", "LEFT STICK"},
+                 {"\\bthe MOUSE\\b", "the RIGHT STICK"},
+                 {"ENTER key", "B BUTTON"},
+                 {"TAB key on your keyboard", "Y BUTTON"},
+                 {"TAB key", "Y BUTTON"},
+                 {"\\bthe SPACEBAR\\b", "the A BUTTON"},
+             })
+            r.emplace_back(std::regex(from, icase), to);
+        return r;
+    }();
+    for (const auto& [re, to] : kRules) text = std::regex_replace(text, re, to);
 }
 
 void EnhancedOptions::load() {

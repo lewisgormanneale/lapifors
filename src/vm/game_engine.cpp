@@ -1044,7 +1044,9 @@ std::string GameEngine::exec(std::string_view command) {
     }
     // A testing aid: shows a dialogue line's caption as "All speech" would.
     if (iequals(verb, "caption")) {
-        show_caption(trim(rest), rt_.localize("all", trim(rest), "HPdialog"), 4.0f);
+        std::string text = rt_.localize("all", trim(rest), "HPdialog");
+        if (text.starts_with("<?")) text = rt_.localize("all", trim(rest), "BumpDialog");  // the hint lines
+        show_caption(trim(rest), text, 4.0f);
         return caption_;
     }
     if (iequals(verb, "togglefullscreen")) {
