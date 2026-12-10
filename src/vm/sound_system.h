@@ -63,6 +63,8 @@ public:
     bool paused() const { return paused_; }
     // The level is going away: its sounds stop (music does not).
     void clear_level();
+    // Stops every effect voice (not ambient loops or music).
+    void stop_effects();
 
     // Music and movie soundtracks: not positional.
     int play_music(media::Mixer::Clip clip, float fade_in, bool loop);

@@ -159,6 +159,15 @@ private:
     // Enter skips any cutscene, also ones the game makes unskippable (a
     // quality-of-life change: it does nothing unless the player presses it).
     bool skip_any_cutscene_ = true;
+    // Skipping a cutscene the game marks unskippable (NoBypass) does not use
+    // the game's bypass, whose forced finish can reorder what the scripts
+    // do (an encounter starting before the cutscene's exit commands).
+    // Instead the world runs at many ticks a frame, silently, until the
+    // cutscene ends: the same script order as watching it.
+    bool fast_forwarding_ = false;
+    int fast_forward_steps_ = 0;
+    bool cutscene_running() const;
+    void tick_once(float dt);
     CanvasSystem canvas_;
     GuiSystem gui_;
     std::filesystem::path maps_dir_;

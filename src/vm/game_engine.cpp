@@ -38,6 +38,7 @@ GameEngine::GameEngine(Runtime& rt) : rt_(rt), sound_(rt, mixer_), canvas_(rt), 
     rt.console_command = [this](std::string_view c) { return exec(c); };
     rt.player_command = [this](std::string_view c) { exec_player_command(c); };
     rt.play_sound = [this](const SoundRequest& r) {
+        if (fast_forwarding_) return;  // a skipped cutscene runs silently
         if (media::Mixer::Clip clip = sound_clip(r.sound)) sound_.play(r, std::move(clip));
     };
     rt.stop_sound = [this](Object* actor, Object* sound) { sound_.stop(actor, sound); };
@@ -444,7 +445,35 @@ void GameEngine::travel(const std::string& url) {
         rt_.log("travel to " + map + ": " + error);
 }
 
+bool GameEngine::cutscene_running() const {
+    if (!world_) return false;
+    Class* cut = rt_.find_class("KWGame.KWCutScene");
+    if (!cut) return false;
+    for (Object* a : world_->actors)
+        if (a && a->is_a(cut) && rt_.prop(a, "bInCutScene").as_bool() && !rt_.prop(a, "bDeleteMe").as_bool()) return true;
+    return false;
+}
+
 void GameEngine::tick(float dt) {
+    if (fast_forwarding_) {
+        // About 60 times normal speed, in the game's own tick size; at most
+        // 10 minutes of game time in all.
+        constexpr float kStep = 1.0f / 30.0f;
+        for (int i = 0; i < 60 && fast_forwarding_; ++i) {
+            if (!cutscene_running() || ++fast_forward_steps_ > 18000) {
+                fast_forwarding_ = false;
+                break;
+            }
+            tick_once(kStep);
+        }
+        if (fast_forwarding_) return;
+        fast_forward_steps_ = 0;
+        sound_.stop_effects();  // as the game's bypass (ConsoleCommand "stopsounds")
+    }
+    tick_once(dt);
+}
+
+void GameEngine::tick_once(float dt) {
     // A song that does not loop is over once it has played through: it is no
     // longer the current music (FindCurrentMusic, so a saved game does not
     // start it again when loaded).
@@ -869,7 +898,10 @@ void GameEngine::exec_player_command(std::string_view command) {
     if (skip_any_cutscene_ && iequals(verb, "BypassCutscene") && world_)
         if (Class* cut = rt_.find_class("KWGame.KWCutScene"))
             for (Object* a : world_->actors)
-                if (a && a->is_a(cut)) rt_.prop(a, "bNoBypass") = Value::boolean(false);
+                if (a && a->is_a(cut) && rt_.prop(a, "bInCutScene").as_bool() && rt_.prop(a, "bNoBypass").as_bool()) {
+                    fast_forwarding_ = true;
+                    return;
+                }
     Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
     for (Object* o : {controller, controller ? rt_.prop(controller, "PlayerInput").o : nullptr,
                       controller ? rt_.prop(controller, "Pawn").o : nullptr,

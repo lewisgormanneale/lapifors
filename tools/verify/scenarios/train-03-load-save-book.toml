@@ -23,7 +23,7 @@ expr = "near 1997 0 -56 250 by 25"
 
 [[check]]
 name = "Harry walks when W is held"
-expr = "moved 150 from 30 to 33.5"
+expr = "moved 150 from 30 to 31.5"  # by 31.5 he can reach the lock box tutorial's trigger, whose cutscene takes the pawn
 
 [[check]]
 name = "the intro cutscene's music does not play after loading"

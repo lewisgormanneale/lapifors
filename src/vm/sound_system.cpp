@@ -338,6 +338,18 @@ void SoundSystem::update(World* world, const Listener& listener, float dt,
     }
 }
 
+void SoundSystem::stop_effects() {
+    for (auto it = voices_.begin(); it != voices_.end();) {
+        if (it->second.ambient) {
+            ++it;
+            continue;
+        }
+        mixer_.stop(it->first, 0.05f);
+        std::erase_if(slots_, [&](const auto& e) { return e.second == it->first; });
+        it = voices_.erase(it);
+    }
+}
+
 void SoundSystem::clear_level() {
     for (const auto& [id, v] : voices_) mixer_.stop(id, 0.05f);
     voices_.clear();

@@ -368,12 +368,11 @@ void DevMenu::travel_to(const std::string& map) {
 
 // As the game's skip key, for any cutscene (also those marked unskippable).
 void DevMenu::skip_cutscene() {
-    Runtime& rt = engine_.rt_;
-    if (engine_.world_)
-        if (Class* cut = rt.find_class("KWGame.KWCutScene"))
-            for (Object* a : engine_.world_->actors)
-                if (a && a->is_a(cut)) rt.prop(a, "bNoBypass") = Value::boolean(false);
+    // An unskippable one is fast-forwarded (GameEngine::exec_player_command).
+    const bool any = engine_.skip_any_cutscene_;
+    engine_.skip_any_cutscene_ = true;
     engine_.exec_player_command("BypassCutscene");
+    engine_.skip_any_cutscene_ = any;
     message_ = "Skipped";
     close();
 }
