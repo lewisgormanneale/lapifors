@@ -949,8 +949,8 @@ Value& Runtime::prop(Object* o, std::string_view name) {
     // lives skips interning and the table (the text is compared too, so a
     // reused buffer holding other text misses).
     struct Entry { std::uint64_t serial = 0; const Class* cls = nullptr; const char* data = nullptr; std::string copy; Property* p = nullptr; };
-    thread_local Entry cache[1024];
-    Entry& e = cache[((reinterpret_cast<std::uintptr_t>(o->cls) >> 4) * 31u ^ (reinterpret_cast<std::uintptr_t>(name.data()) >> 2) ^ name.size()) & 1023];
+    thread_local Entry cache[16384];
+    Entry& e = cache[((reinterpret_cast<std::uintptr_t>(o->cls) >> 4) * 31u ^ (reinterpret_cast<std::uintptr_t>(name.data()) >> 2) ^ name.size()) & 16383];
     Property* p;
     if (e.serial == impl_->serial && e.cls == o->cls && e.data == name.data() && std::string_view(e.copy) == name) {
         p = e.p;
