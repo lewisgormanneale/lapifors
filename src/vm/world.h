@@ -243,6 +243,10 @@ struct World {
     void touch_now(Object* actor);
     bool find_spot(Object* actor, unreal::Vec3& spot);
     bool move_actor(Object* actor, const unreal::Vec3& delta, bool slide);
+    // UE2's MoveActor carries the actors based on whatever moves (movers do it
+    // in move_mover): each based actor moves by the same delta, and so on
+    // down the chain. Bone-attached and bStatic actors stay put.
+    void carry_based(Object* base, const unreal::Vec3& delta, int depth = 0);
 
 private:
     bool ticked_ = false;
