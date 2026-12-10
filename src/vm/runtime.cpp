@@ -991,6 +991,11 @@ Object* Runtime::new_object(Class* cls, Object* outer, NameId name) {
 
 Object* Runtime::new_bare_object(Class* cls, Object* outer, NameId name) { return impl_->new_object(cls, outer, name); }
 
+void Runtime::for_each_object(const Class* cls, const std::function<void(Object*)>& fn) {
+    for (Object& o : impl_->heap)
+        if (o.cls && o.cls->is_a(cls)) fn(&o);
+}
+
 void Runtime::forget_package_objects(const unreal::Package& pkg) {
     std::erase_if(impl_->objects, [&](const auto& e) { return e.first.pkg == &pkg && !e.second->as_class; });
 }

@@ -1010,6 +1010,14 @@ std::string GameEngine::exec(std::string_view command) {
         if (!cls) cls = rt_.find_class(std::string("Engine.") + where);
         if (cls && cls->defaults)
             if (Property* p = cls->find_property(intern(key))) {
+                // As UE2's UObject::GlobalSetProperty: every object of the
+                // class takes the value, then the class defaults. (The
+                // Options menu's mouse speed and invert reach the player's
+                // live PlayerInput this way.)
+                const auto slot = static_cast<std::size_t>(p->slot);
+                rt_.for_each_object(cls, [&](Object* o) {
+                    if (o != cls->defaults && slot < o->props.size()) rt_.import_text(*p, value, o->props[slot]);
+                });
                 rt_.import_text(*p, value, cls->defaults->props[static_cast<std::size_t>(p->slot)]);
                 // A config variable is saved, as the original engine did
                 // ("set PlayerInput MouseSensitivity 3" from the options).

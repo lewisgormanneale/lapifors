@@ -828,6 +828,7 @@ int run_vm(std::span<char*> args) {
                             if (iequals(vm::name_text(a->name), name)) target = a;
                         // "Player" names the player's pawn, "Controller" its controller.
                         if (iequals(name, "Controller")) target = engine.player();
+                        if (iequals(name, "PlayerInput") && engine.player()) target = rt.prop(engine.player(), "PlayerInput").o;
                         if (iequals(name, "Player") && engine.player()) target = rt.prop(engine.player(), "Pawn").o;
                         bool found = target && target->cls && target->cls->find_property(vm::intern(prop));
                         observer.prop(t, name, prop, found ? rt.describe(rt.prop(target, prop)) : "", found);
