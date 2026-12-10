@@ -527,7 +527,11 @@ void GameEngine::tick_once(float dt) {
         first_tick_ = false;
         rt_.call(player_, "OnEnginePreFirstTick", {Value::boolean(loaded_from_save_)});
     }
-    if (world_ && !held_still) world_->tick(dt);
+    if (world_ && !held_still) {
+        world_->tick(dt);
+        // Fire textures move on with the game (UTexture::Update by level time).
+        unreal::PackageSet::tick_fire_textures(dt);
+    }
     dev_.after_world_tick();
     if (saving_title_left_ > 0 && (saving_title_left_ -= dt) <= 0 && world_ && world_->level &&
         rt_.prop(world_->level, "LevelAction").as_int() == 2)

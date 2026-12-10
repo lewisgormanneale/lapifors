@@ -46,6 +46,13 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_level.py $<TARGET_FILE:lapifors>)
 endif()
 
+add_executable(test_fire_texture test_fire_texture.cpp)
+target_link_libraries(test_fire_texture PRIVATE lapifors_core lapifors_warnings)
+add_test(NAME fire_texture COMMAND test_fire_texture)
+if(LAPIFORS_HAVE_FFMPEG AND NOT WIN32)
+    set_property(TARGET test_fire_texture APPEND PROPERTY BUILD_RPATH ${LAPIFORS_FFMPEG_LIBRARY_DIR})
+endif()
+
 if(Python3_Interpreter_FOUND AND LAPIFORS_VIEWER)
     add_test(NAME renderer
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_render.py $<TARGET_FILE:lapifors>)

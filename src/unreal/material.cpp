@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "platform/text.h"
+#include "unreal/fire_texture.h"
 #include "unreal/properties.h"
 #include "unreal/texture.h"
 
@@ -152,6 +153,21 @@ std::optional<RgbaImage> load_texture(PackageSet& set, ObjectHandle texture, std
     }
     auto tex = read_texture(*texture.pkg, texture.ref, error);
     if (!tex) return std::nullopt;
+    if (tex->fire) {
+        auto fire = set.fire_texture(texture);
+        if (!fire) {
+            error = "cannot run fire texture";
+            return std::nullopt;
+        }
+        RgbaImage img;
+        img.width = fire->width();
+        img.height = fire->height();
+        img.rgba = fire->rgba();
+        img.masked = tex->masked;
+        img.alpha = tex->alpha;
+        img.fire = fire;
+        return img;
+    }
     const std::size_t level = first_available_mip(*tex);
     if (level >= tex->mips.size()) {
         error = "texture has no data";

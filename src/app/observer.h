@@ -22,6 +22,8 @@
 #include <vector>
 
 #include "platform/text.h"
+#include "unreal/fire_texture.h"
+#include "unreal/material.h"
 #include "vm/game_engine.h"
 #include "vm/particles.h"
 #include "vm/runtime.h"
@@ -160,6 +162,19 @@ private:
             if (iequals(vm::name_text(c->name), cls)) return true;
         return false;
     }
+    // The fire texture an emitter draws with, if its texture is one.
+    unreal::FireTexture* fire_texture(vm::Runtime& rt, vm::Object* texture) {
+        if (!texture || !texture->source) return nullptr;
+        auto [it, fresh] = fire_textures_.try_emplace(texture);
+        if (fresh) {
+            std::string error;
+            if (auto m = unreal::resolve_material(rt.packages(), *texture->source.pkg, texture->source.ref, error);
+                m && m->texture && unreal::PackageSet::class_of(*m->texture.pkg, m->texture.ref) == "FireTexture")
+                it->second = rt.packages().fire_texture(m->texture);
+        }
+        return it->second.get();
+    }
+    std::map<vm::Object*, std::shared_ptr<unreal::FireTexture>> fire_textures_;
     static bool is_effect(vm::Runtime&, vm::Object* a) { return is_a_named(a, "Emitter") || is_a_named(a, "Projectile"); }
 
     static std::string vec(const vm::Value& v) {
@@ -213,8 +228,10 @@ private:
         if (world.particles) {
             std::map<vm::Object*, std::size_t> live;
             std::map<vm::Object*, float> reach;  // farthest live particle from the actor
+            std::map<vm::Object*, unreal::FireTexture*> fires;  // effects drawn with a fire texture
             for (const auto& d : world.particles->draws()) {
                 if (!d.actor) continue;
+                if (auto* f = fire_texture(world.rt, d.texture)) fires[d.actor] = f;
                 live[d.actor] += d.particles.size();
                 const vm::Value& at = world.prop(d.actor, "Location");
                 float far = reach[d.actor];
@@ -238,6 +255,17 @@ private:
                               first ? "" : ",", quote(vm::name_text(a->name)).c_str(), quote(vm::name_text(a->cls->name)).c_str(),
                               n, reach[a], age, level_actors_.count(a->name) ? "true" : "false");
                 line += b;
+                if (auto f = fires.find(a); f != fires.end()) {
+                    // How much of its frame is lit, and which frame it is.
+                    const auto& px = f->second->rgba();
+                    std::size_t lit = 0;
+                    for (std::size_t i = 0; i + 3 < px.size(); i += 4) lit += (px[i] | px[i + 1] | px[i + 2]) != 0;
+                    line.pop_back();
+                    std::snprintf(b, sizeof b, ",\"fire_lit\":%.3f,\"fire_frame\":%llu}",
+                                  px.empty() ? 0.0 : static_cast<double>(lit) / static_cast<double>(px.size() / 4),
+                                  static_cast<unsigned long long>(f->second->serial()));
+                    line += b;
+                }
                 first = false;
             }
             line += "]";

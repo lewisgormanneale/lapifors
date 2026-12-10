@@ -110,8 +110,10 @@ public:
         if (auto it = textures_.find(tkey); it != textures_.end()) return it->second;
         auto img = load_texture(set_, m.texture, error);
         if (!img) return -1;
-        if (m.blend == BlendMode::Opaque || m.blend == BlendMode::Modulated)
+        if (m.blend == BlendMode::Opaque || m.blend == BlendMode::Modulated) {
             for (std::size_t i = 3; i < img->rgba.size(); i += 4) img->rgba[i] = 255;
+            img->opaque = true;
+        }
         scene_.textures.push_back({m.texture.pkg->object_path(m.texture.ref), std::move(*img), m.pan_u, m.pan_v});
         const int index = static_cast<int>(scene_.textures.size() - 1);
         textures_[tkey] = index;

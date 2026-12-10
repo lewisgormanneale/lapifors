@@ -21,6 +21,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "app/fire_uploads.h"
 #include "app/particle_draw.h"
 #include "vm/fluid.h"
 #include "app/material_switches.h"
@@ -85,6 +86,7 @@ public:
     DrawListRenderer(vm::Runtime& rt, render::Renderer& r) : rt_(rt), r_(r) {}
 
     void draw(const vm::DrawList& list) {
+        fire_.refresh(r_);
         r_.set_2d_size(static_cast<float>(list.width), static_cast<float>(list.height));
         for (const vm::DrawItem& it : list.items) {
             if (it.w <= 0 || it.h <= 0 || it.style == vm::kStyleNone) continue;
@@ -123,6 +125,7 @@ public:
     }
 
 private:
+    FireUploads fire_;  // HUD textures that are fire textures
     struct Texture {
         render::TextureId id = 0;
         bool masked = false;
@@ -140,6 +143,7 @@ private:
             if (auto m = unreal::resolve_material(rt_.packages(), *material->source.pkg, material->source.ref, error)) {
                 if (auto img = unreal::load_texture(rt_.packages(), m->texture, error)) {
                     t.id = r_.add_texture(img->rgba, img->width, img->height);
+                    fire_.add(*img, t.id);
                     t.masked = img->masked;
                     t.alpha = img->alpha;
                     t.width = static_cast<float>(img->width), t.height = static_cast<float>(img->height);
@@ -263,6 +267,7 @@ public:
 
     // Queues the level as the player sees it; returns its view-projection.
     render::Mat4 queue(vm::GameEngine& engine, int width, int height) {
+        fire_.refresh(r_);
         if (engine.level_serial() != serial_ && engine.map_path() == loaded_) {
             // The same map again (a saved game of it): new objects, same geometry.
             serial_ = engine.level_serial();
@@ -302,11 +307,14 @@ public:
             particle_mesh_parts_.clear();
             static_mesh_parts_.clear();
             fluid_meshes_.clear();
+            fire_.clear();
             std::string error;
             scene_ = scene::build_level_scene(loaded_, error);
             material_switches_.clear();
             if (scene_) {
                 uploaded_ = upload_scene(r_, *scene_);
+                for (std::size_t i = 0; i < scene_->textures.size() && i < uploaded_.textures.size(); ++i)
+                    fire_.add(scene_->textures[i].image, uploaded_.textures[i]);
                 material_switches_ = find_material_switches(engine.world().rt, *scene_);
             }
             else std::fprintf(stderr, "lapifors run: cannot draw %s: %s\n", path_to_utf8(loaded_).c_str(), error.c_str());
@@ -374,6 +382,7 @@ private:
                 std::string error;
                 const auto m = particle_texture(world.rt.packages(), d, error);
                 const render::TextureId id = m ? r_.add_texture(m->image.rgba, m->image.width, m->image.height) : r_.white_texture();
+                if (m) fire_.add(m->image, id);
                 tex = particle_textures_.emplace(std::make_pair(d.texture, d.blend), id).first;
             }
             auto& pm = particle_meshes_[d.emitter];
@@ -793,6 +802,7 @@ private:
         }
     }
     std::map<std::pair<vm::Object*, std::size_t>, render::MeshId> lumos_actor_meshes_;
+    FireUploads fire_;  // level, actor and particle textures that are fire textures
     struct StaticPart {
         render::MeshId mesh;
         unreal::ObjectHandle material;
@@ -853,6 +863,7 @@ private:
             std::string error;
             if (auto mat = scene::load_actor_material(set, source, poly_flags, error)) {
                 m.texture = r_.add_texture(mat->image.rgba, mat->image.width, mat->image.height);
+                fire_.add(mat->image, m.texture);
                 m.blend = mat->blend;
                 m.width = mat->image.width, m.height = mat->image.height;
                 if (!mat->movie.empty()) {
