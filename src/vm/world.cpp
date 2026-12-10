@@ -1668,18 +1668,34 @@ void World::update_touching() {
             }
         }
     static const bool log = std::getenv("LAPIFORS_TOUCH_LOG") != nullptr;
+    // UE2 keeps each actor's Touching array: BeginTouch adds both actors to
+    // each other's before the Touch events, EndTouch takes each out after its
+    // UnTouch (AActor::BeginTouch/EndTouch). Scripts read it (HPHeroPawn.Landed
+    // looks there for the Spongify pad it landed on).
+    const auto touching_list = [&](Object* a, Object* other, bool add) {
+        Value& list = prop(a, "Touching");
+        if (list.type != ValueType::Array) return;
+        auto& e = list.elems;
+        const auto it = std::find_if(e.begin(), e.end(), [&](const Value& v) { return v.o == other; });
+        if (add && it == e.end()) e.push_back(Value::object(other));
+        if (!add && it != e.end()) e.erase(it);
+    };
     for (const auto& pair : now)
         if (!touching_.count(pair)) {
             if (log)
                 std::fprintf(stderr, "touch: %s and %s\n", rt.describe(Value::object(pair.first)).c_str(),
                              rt.describe(Value::object(pair.second)).c_str());
+            touching_list(pair.first, pair.second, true);
+            touching_list(pair.second, pair.first, true);
             rt.call(pair.first, "Touch", {Value::object(pair.second)});
             rt.call(pair.second, "Touch", {Value::object(pair.first)});
         }
     for (const auto& pair : touching_)
         if (!now.count(pair)) {
             if (!prop(pair.first, "bDeleteMe").as_bool()) rt.call(pair.first, "UnTouch", {Value::object(pair.second)});
+            touching_list(pair.first, pair.second, false);
             if (!prop(pair.second, "bDeleteMe").as_bool()) rt.call(pair.second, "UnTouch", {Value::object(pair.first)});
+            touching_list(pair.second, pair.first, false);
         }
     touching_ = std::move(now);
 }
