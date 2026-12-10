@@ -1,9 +1,8 @@
 id = "train-05-dementor-fight"
-title = "The Dementor encounter at the end of the train can be won by playing it"
+title = "The Dementor encounter at the end of the train is won by casting at each lock as it opens"
 covers = ["HP3_Adv1Express", "Dementor encounter", "level travel"]
 reports = ["Lewis 2026-12-09: the Dementor fight is broken (physics objects misplaced, Depulso targets blocked or missing, Harry frozen), so the train level cannot be finished",
            "Earlier 'verified' runs reached HP3_GroundsDADA only by warping Ron onto the exit trigger"]
-expect = "known-failure"
 start = "new-game"
 seconds = 420
 skip_cutscenes = true
