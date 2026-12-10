@@ -212,17 +212,31 @@ private:
         // long it has been followed; map-placed ones are marked.
         if (world.particles) {
             std::map<vm::Object*, std::size_t> live;
-            for (const auto& d : world.particles->draws())
-                if (d.actor) live[d.actor] += d.particles.size();
+            std::map<vm::Object*, float> reach;  // farthest live particle from the actor
+            for (const auto& d : world.particles->draws()) {
+                if (!d.actor) continue;
+                live[d.actor] += d.particles.size();
+                const vm::Value& at = world.prop(d.actor, "Location");
+                float far = reach[d.actor];
+                for (const auto& p : d.particles) {
+                    float d2 = 0;
+                    for (std::size_t k = 0; k < 3 && k < at.elems.size(); ++k) {
+                        const float dk = p.location[k] - at.elems[k].as_float();
+                        d2 += dk * dk;
+                    }
+                    far = std::max(far, std::sqrt(d2));
+                }
+                reach[d.actor] = far;
+            }
             line += ",\"effects\":[";
             first = true;
             for (const auto& [a, n] : live) {
                 if (!n) continue;
                 auto fs = first_seen_.find(a->name);
                 const float age = fs == first_seen_.end() ? -1 : t - fs->second;
-                std::snprintf(b, sizeof b, "%s{\"actor\":%s,\"class\":%s,\"particles\":%zu,\"age\":%.1f,\"placed\":%s}",
+                std::snprintf(b, sizeof b, "%s{\"actor\":%s,\"class\":%s,\"particles\":%zu,\"reach\":%.0f,\"age\":%.1f,\"placed\":%s}",
                               first ? "" : ",", quote(vm::name_text(a->name)).c_str(), quote(vm::name_text(a->cls->name)).c_str(),
-                              n, age, level_actors_.count(a->name) ? "true" : "false");
+                              n, reach[a], age, level_actors_.count(a->name) ? "true" : "false");
                 line += b;
                 first = false;
             }

@@ -714,8 +714,9 @@ private:
         for (std::size_t p = 0; p < up.parts.size(); ++p) {
             const unreal::ObjectHandle source = actor_part_material(rt, a, model->drawable, p);
             const GpuMaterial& mat = material(rt.packages(), source, model->drawable.poly_flags[p]);
-            if (mat.blend == unreal::BlendMode::Modulated) continue;  // shadows and decals: not yet
-            r_.draw(up.parts[p], mat.texture, t);
+            const auto styled = style_blend(rt, a);
+            if (!styled && mat.blend == unreal::BlendMode::Modulated) continue;  // shadows and decals: not yet
+            r_.draw(up.parts[p], mat.texture, t, styled.value_or(render::Blend::Opaque));
         }
     }
 
@@ -775,7 +776,20 @@ private:
                     continue;
                 }
             }
-            r_.draw(it->second[p].mesh, mat.texture, t, scene::render_blend(mat.blend));
+            r_.draw(it->second[p].mesh, mat.texture, t, style_blend(rt, a).value_or(scene::render_blend(mat.blend)));
+        }
+    }
+    // Actor.Style: UE2 draws an actor's mesh in its render style when that is
+    // not STY_Normal (a Spongify pad's rug, SpongifySheet, is STY_Translucent);
+    // STY_Normal leaves each material its own.
+    static std::optional<render::Blend> style_blend(vm::Runtime& rt, vm::Object* a) {
+        switch (rt.prop(a, "Style").as_int()) {
+            case vm::kStyleMasked: return render::Blend::Masked;
+            case vm::kStyleTranslucent: return render::Blend::Translucent;
+            case vm::kStyleModulated: return render::Blend::Modulated;
+            case vm::kStyleAlpha: case vm::kStyleParticle: case vm::kStyleAlphaZ: return render::Blend::Alpha;
+            case vm::kStyleAdditive: return render::Blend::Additive;
+            default: return std::nullopt;
         }
     }
     std::map<std::pair<vm::Object*, std::size_t>, render::MeshId> lumos_actor_meshes_;

@@ -237,6 +237,7 @@ EXPRS = {
     "fov": r"fov\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
     "effects-settle": r"effects-settle\s+([\d.]+)" + _OPT,
     "pawn-class": r"pawn-class\s+(\S+)" + _OPT,
+    "effect": r"effect\s+(\S+)\s+(\d+)(?:\s+reach\s+([\d.]+))?" + _OPT,
 }
 
 
@@ -425,6 +426,26 @@ def check(c: Check, log: Log) -> None:
         ok = not bad
         detail = ("; ".join(f"{a} ({c}) alive {age:.0f} s, still at {t:.0f} s" for a, (c, age, t) in list(bad.items())[:5])
                   if bad else "every spawned effect died out")
+    elif verb == "effect":
+        need, need_reach = int(g[1]), float(g[2]) if g[2] else 0.0
+        best = (0, 0.0, None)
+        for s in log.samples:
+            if not in_span(s["t"], times):
+                continue
+            for e in s.get("effects", []):
+                if not (ieq(e["class"], g[0]) or ieq(e["actor"], g[0])):
+                    continue
+                cand = (e["particles"], e.get("reach", 0.0), s["t"])
+                good = cand[0] >= need and cand[1] >= need_reach
+                if good or (best[2] is None or cand[:2] > best[:2]):
+                    best = cand
+                if good:
+                    break
+            if best[2] is not None and best[0] >= need and best[1] >= need_reach:
+                break
+        ok = best[2] is not None and best[0] >= need and best[1] >= need_reach
+        detail = (f"{best[0]} live particles reaching {best[1]:.0f} units at {best[2]:.1f} s" if best[2] is not None
+                  else "never seen with live particles")
     elif verb == "pawn-class":
         t = times.get("at", log.end)
         s = log.sample_at(t)
