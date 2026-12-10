@@ -36,6 +36,9 @@ public:
     // Anisotropic filtering of the world's textures: 1 (off, as the original's
     // LevelOfAnisotropy=1) up to 16.
     bool set_anisotropy(int level);
+    // Multisample anti-aliasing: 1 (off, as the original), 2, 4 or 8 samples a
+    // pixel. Takes the most the GPU supports up to `samples`; returns that.
+    int set_msaa(int samples);
 
     // RGBA8 pixels; mipmaps are generated unless `mipmaps` is false.
     TextureId add_texture(std::span<const std::uint8_t> rgba, int width, int height, bool mipmaps = true);

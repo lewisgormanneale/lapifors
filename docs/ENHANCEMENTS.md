@@ -26,6 +26,8 @@ script sees them (`Runtime::register_script_before` / `register_script_after`).
 | Advanced | Vertical Sync | on, off | on | at once |
 | Advanced | Field of View | 80 to 120 | 90 | at once, outside cutscenes |
 | Advanced | Texture Filtering | Original, 2x to 16x anisotropic | Original | at once |
+| Advanced | Anti-aliasing | Off, 2x, 4x, 8x MSAA (the most the GPU offers) | Off | at once |
+| Advanced | Spell Cursor | Original, Colour-blind (blue in range instead of orange) | Original | at once |
 | Sound & Video | Voice Volume | 0 to 100% of Effects Volume | 100% | new lines |
 | Sound & Video | Subtitles | Cutscenes (original), All speech | Cutscenes | at once |
 

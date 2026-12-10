@@ -19,9 +19,10 @@ struct EnhancedSettings {
     bool vsync = true;
     float fov = 90;             // field of view outside cutscenes, degrees at 4:3 (90: the game's own)
     int anisotropy = 1;         // 1 (the original's LevelOfAnisotropy), 2, 4, 8, 16
-    int msaa = 1;               // samples per pixel: 1 (off, the original), 2, 4, 8; applies at the next start
+    int msaa = 1;               // samples per pixel: 1 (off, the original), 2, 4, 8 (the renderer takes the most the GPU offers)
     int voice_volume = 100;     // speech, as a percentage of the game's Effects Volume (100: as the original)
     bool subtitles_all = false; // captions for the lines the game leaves without subtitles
+    int spell_cursor = 0;       // 0: original colours; 1: blue over a target (for red-green colour blindness)
     int serial = 0;             // counts changes, so the app can see one
 };
 
@@ -50,6 +51,7 @@ private:
         int label = 0;                // OptionLabel index (its control goes in ControlLoc[2 * label + 1])
         std::string tab;              // the page class
     };
+    Object* on_target_texture_ = nullptr;  // the colour-blind spell cursor's on-target sparkle
     void load();
     int value_of(const Row& row) const;
     void store(const Row& row, int value);
