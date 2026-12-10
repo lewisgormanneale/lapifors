@@ -8,6 +8,10 @@ read. This file lists where Lapifors differs from UE2 (build 2110-era, as KW's
 PoA uses), ordered by how much gameplay depends on it. Fix the general cause,
 never one level's symptom.
 
+How fixes are checked against the original, and the words used to report
+them, are in [VERIFICATION.md](VERIFICATION.md); new findings about UE2
+behaviour go in the ledger, [SEMANTICS.md](SEMANTICS.md).
+
 ## How to re-run the audit
 
 ```

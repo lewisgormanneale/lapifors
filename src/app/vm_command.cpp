@@ -31,6 +31,7 @@
 #include "app/actor_draw.h"
 #include "render/types.h"
 #include "app/material_switches.h"
+#include "app/observer.h"
 #include "scene/actor_mesh.h"
 #include "scene/level_scene.h"
 #include "scene/static_mesh_parts.h"
@@ -92,6 +93,7 @@ int usage() {
                  "                                     [--look-at ACTOR[,DISTANCE]] [--aim T,ACTOR] [--route T,A+B..] [--sounds] [--trigger T,EVENT]\n"
                  "                                     [--goto T,ACTOR,STATE]\n"
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
+                 "                                     [--observe FILE] [--watch ACTOR|CLASS] [--sample T,ACTOR.Prop] [--sample-every S]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "       lapifors vm <system folder> --audit\n"
@@ -462,10 +464,15 @@ int run_vm(std::span<char*> args) {
     const fs::path system = path_from_utf8(args[0]);
     vm::Runtime rt(system);
     std::size_t messages = 0;
+    // The verification harness's log (--observe), and the run's game time.
+    app::Observer observer;
+    float observe_t = 0;
     rt.log = [&](const std::string& m) {
         // Repeats of a message are counted, not printed.
         static std::map<std::string, int> seen;
-        if (++seen[m] > 3) return;
+        const int n = ++seen[m];
+        if (n <= 20) observer.log(observe_t, m);
+        if (n > 3) return;
         if (++messages <= 3000) std::printf("log: %s\n", m.c_str());
     };
     // LAPIFORS_TRACE=Fn1,Fn2 logs each call of those script functions.
@@ -660,6 +667,13 @@ int run_vm(std::span<char*> args) {
         // the open menu's controls listed when --menu-tree is given.
         std::vector<std::pair<float, std::string>> shots_at;
         bool menu_tree = false;
+        // The verification harness (docs/VERIFICATION.md): --observe FILE
+        // writes the observation log, --watch NAME follows an actor or class,
+        // --sample T,ACTOR.Prop logs a property at a time, --sample-every S.
+        std::string observe_file;
+        std::vector<std::string> watch;
+        std::vector<std::pair<float, std::string>> samples;
+        float sample_every = 0.5f;
         for (std::size_t i = 3; i < args.size(); i += 2) {
             const std::string_view opt = args[i];
             if (opt == "--list") { list = true; --i; continue; }
@@ -741,6 +755,17 @@ int run_vm(std::span<char*> args) {
                 const auto comma = text.find(',');
                 if (comma == std::string::npos) return usage();
                 shots_at.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
+            } else if (opt == "--observe") {
+                observe_file = args[i + 1];
+            } else if (opt == "--watch") {
+                watch.emplace_back(args[i + 1]);
+            } else if (opt == "--sample-every") {
+                sample_every = static_cast<float>(std::atof(args[i + 1]));
+            } else if (opt == "--sample") {
+                const std::string text = args[i + 1];
+                const auto comma = text.find(',');
+                if (comma == std::string::npos || text.find('.', comma) == std::string::npos) return usage();
+                samples.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
             } else if (opt == "--click") {
                 Click c{};
                 if (std::sscanf(args[i + 1], "%f,%f,%f", &c.x, &c.y, &c.t) == 3) clicks.push_back(c);
@@ -765,6 +790,10 @@ int run_vm(std::span<char*> args) {
                 std::printf("music:     %d stops (fade out %.1f s) at %.1f s\n", handle, fade_out, rt.time);
             };
             std::string error;
+            if (!observe_file.empty() && !observer.open(observe_file, watch, sample_every)) {
+                std::fprintf(stderr, "lapifors vm: cannot write %s\n", observe_file.c_str());
+                return 1;
+            }
             if (!engine.start(path_from_utf8(args[2]), error)) {
                 std::fprintf(stderr, "lapifors vm: %s\n", error.c_str());
                 return 1;
@@ -779,6 +808,21 @@ int run_vm(std::span<char*> args) {
             std::size_t next_click = 0;
             std::sort(clicks.begin(), clicks.end(), [](const Click& a, const Click& b) { return a.t < b.t; });
             for (float t = 0; t < seconds; t += dt) {
+                observe_t = t;
+                for (auto& [when, what] : samples)
+                    if (when >= 0 && t >= when) {
+                        when = -1;
+                        const std::string name = what.substr(0, what.find('.'));
+                        const std::string prop = what.substr(what.find('.') + 1);
+                        vm::Object* target = nullptr;
+                        for (vm::Object* a : engine.world().actors)
+                            if (iequals(vm::name_text(a->name), name)) target = a;
+                        // "Player" names the player's pawn, "Controller" its controller.
+                        if (iequals(name, "Controller")) target = engine.player();
+                        if (iequals(name, "Player") && engine.player()) target = rt.prop(engine.player(), "Pawn").o;
+                        bool found = target && target->cls && target->cls->find_property(vm::intern(prop));
+                        observer.prop(t, name, prop, found ? rt.describe(rt.prop(target, prop)) : "", found);
+                    }
                 while (next_click < clicks.size() && clicks[next_click].t <= t) {
                     const Click& c = clicks[next_click++];
                     // The menus see the pointer arrive, then a left-button press and release.
@@ -794,16 +838,19 @@ int run_vm(std::span<char*> args) {
                                             rt.describe(under->props[static_cast<std::size_t>(p->slot)]).c_str());
                     engine.key_event(0x01, 1);
                     engine.key_event(0x01, 3);
+                    observer.input(t, "click " + std::to_string(static_cast<int>(c.x)) + "," + std::to_string(static_cast<int>(c.y)));
                 }
                 for (auto& k : holds) {
                     if (!k.down && !k.done && t >= k.t0) {
                         engine.key_event(k.key, 1);
                         k.down = true;
+                        observer.input(t, "key down " + std::to_string(k.key));
                     }
                     if (k.down && t >= k.t1) {
                         engine.key_event(k.key, 3);
                         k.down = false;
                         k.done = true;
+                        observer.input(t, "key up " + std::to_string(k.key));
                     }
                 }
                 vm::Object* pawn = engine.player() ? rt.prop(engine.player(), "Pawn").o : nullptr;
@@ -812,6 +859,7 @@ int run_vm(std::span<char*> args) {
                         wp.done = true;
                         vm::Value& l = rt.prop(pawn, "Location");
                         if (l.elems.size() >= 3) l.elems[0] = vm::Value::flt(wp.x), l.elems[1] = vm::Value::flt(wp.y), l.elems[2] = vm::Value::flt(wp.z);
+                        observer.input(t, "warp (shortcut)");
                         std::printf("warp:      %s to (%.0f %.0f %.0f) at %.2f s\n", rt.describe(vm::Value::object(pawn)).c_str(), wp.x, wp.y, wp.z, t);
                     }
                 for (auto& pb : probes)
@@ -822,6 +870,7 @@ int run_vm(std::span<char*> args) {
                 for (auto& [when, command] : execs)
                     if (when >= 0 && t >= when) {
                         when = -1;
+                        observer.input(t, "exec " + command);
                         std::printf("exec:      %s at %.2f s -> %s\n", command.c_str(), t,
                                     rt.console_command ? rt.console_command(command).c_str() : "(no console)");
                     }
@@ -829,6 +878,7 @@ int run_vm(std::span<char*> args) {
                     if (when >= 0 && t >= when && engine.world().level) {
                         when = -1;
                         std::printf("trigger:   %s at %.2f s\n", event.c_str(), t);
+                        observer.input(t, "trigger " + event + " (shortcut)");
                         rt.call(engine.world().level, "TriggerEvent",
                                 {vm::Value::name(vm::intern(event)), vm::Value::object(engine.world().level), vm::Value::object(nullptr)});
                     }
@@ -840,6 +890,7 @@ int run_vm(std::span<char*> args) {
                         vm::Object* target = nullptr;
                         for (vm::Object* a : engine.world().actors)
                             if (iequals(vm::name_text(a->name), name)) target = a;
+                        observer.input(t, "goto " + what + " (shortcut)");
                         std::printf("goto:      %s to %s at %.2f s%s\n", name.c_str(), state.c_str(), t, target ? "" : " (no such actor)");
                         if (target) rt.goto_state(target, vm::intern(state));
                     }
@@ -903,6 +954,7 @@ int run_vm(std::span<char*> args) {
                         std::printf("aim:       %s off by yaw %.2f, pitch %.2f degrees at %.2f s\n", name.c_str(), dyaw, dpitch, t);
                 }
                 engine.tick(dt);
+                observer.tick(t + dt, engine, rt);
                 if (sounds) {
                     // Each second: what is playing, how far away and how loud
                     // in each ear (no audio device here; the mixer still runs).
