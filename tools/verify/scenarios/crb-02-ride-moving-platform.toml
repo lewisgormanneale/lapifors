@@ -1,0 +1,30 @@
+id = "crb-02-ride-moving-platform"
+title = "Ron rides the moving platform he drops onto in the Carpe Retractum exam"
+covers = ["HP3_Ch1CarpeRetractumB", "movers", "based actors move with their base"]
+reports = ["Lewis 2026-12-09: after dropping onto a moving platform ron didn't move with the movement of the platform and so fell off - pretty sure you are meant to move with it"]
+expect = "known-failure"
+start = "map:HP3_Ch1CarpeRetractumB"
+seconds = 48
+skip_cutscenes = true
+watch = ["Mover25"]
+samples = ["38 Player.Base", "47 Player.Base", "47 Player.Physics"]
+sources = ["UE2 UnPhysic.cpp physWalking/processLanded: a pawn landing on a mover is based on it (SetBase)",
+           "UE2 ULevel::MoveActor for a mover: actors based on it are moved with it"]
+inputs = [
+  "key 13 20 20.2",
+  "key 13 30 30.2",
+  "trigger 33 bigplat",          # shortcut: Trigger34 on the way there starts the platform pounding
+  "warp 96 5760 1530 35",        # shortcut: drop onto the platform (Mover25)
+]
+
+[[check]]
+name = "Ron stands on the platform after dropping onto it"
+expr = "prop Player.Base contains Mover25 to 39"
+
+[[check]]
+name = "Ron is still on it after several trips"
+expr = "prop Player.Base contains Mover25"
+
+[[check]]
+name = "and walking (not fallen off)"
+expr = "prop Player.Physics == 1"

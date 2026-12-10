@@ -1,0 +1,30 @@
+id = "gh-01-spongify-pad-bounce"
+title = "Jumping onto an enabled Spongify pad in the Grounds bounces Harry to the pad's target"
+covers = ["HP3_GroundsHub", "Spongify", "Landed and Touching"]
+reports = ["Lewis 2026-12-09: in brief check of grounds, i tried a spongify tile which i was unable to jump on and also the spongify 'effect' looked wrong"]
+expect = "known-failure"
+start = "map:HP3_GroundsHub"
+seconds = 56
+skip_cutscenes = true
+watch = ["SpongifyPad7", "SpongifySheet"]
+sources = ["HGame.HPHeroPawn.Landed: an enabled SpongifyPad in Touching becomes HitSpongifyPad; HPHeroPawn.Tick then calls DoJump and SpongifyPad.OnBounce",
+           "HGame.SpongifyPad.OnBounce: Velocity = ComputeTrajectoryByTime(Location, Target.Location, fTimeToHitTarget)",
+           "UE2 UnPhysic.cpp physFalling: MoveActor (which updates Touching) runs before processLanded calls Landed"]
+inputs = [
+  "key 13 20 20.2",
+  "key 13 30 30.2",
+  "goto 33 SpongifyPad7 stateGoingToEnabled",  # shortcut: the pad as Spongify leaves it
+  "warp -1727 -7023 1000 36",                   # above the pad: Harry drops onto it
+]
+
+[[check]]
+name = "the pad is enabled"
+expr = "state SpongifyPad7 stateEnabled by 40"
+
+[[check]]
+name = "the pad's rug effect is spawned"
+expr = "spawned SpongifySheet by 40"
+
+[[check]]
+name = "landing on the pad throws Harry to its target (SpongifyTarget8)"
+expr = "near 70 -7028 960 250 by 50"
