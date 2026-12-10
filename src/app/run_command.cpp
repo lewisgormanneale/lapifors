@@ -1102,6 +1102,7 @@ int run_run(std::span<char*> args_in) {
     int rc = 0;
     {
         vm::GameEngine engine(rt);
+        engine.set_fast_forward_budget(40);  // a skipped unskippable cutscene runs on while the window draws
         if (debug_console) engine.enable_debug_console();
         engine.dev_tools().enabled = dev_tools;
         engine.dev_tools().show_collision = show_collision;

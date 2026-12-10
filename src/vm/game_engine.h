@@ -73,6 +73,10 @@ public:
     // A testing aid: the game's cutscene skip key (Enter) also skips the
     // cutscenes the game marks as unskippable, such as the train intro.
     void allow_any_cutscene_skip() { skip_any_cutscene_ = true; }
+    // The interactive game: a skipped unskippable cutscene runs as fast as
+    // this much time a frame allows.
+    void set_fast_forward_budget(double ms) { fast_forward_budget_ms_ = ms; }
+    bool fast_forwarding() const { return fast_forwarding_; }
 
     // Where the player sees from, as the game's PlayerCalcView says: Unreal
     // units, and pitch, yaw and roll in radians; fov is horizontal, in degrees.
@@ -166,6 +170,10 @@ private:
     // cutscene ends: the same script order as watching it.
     bool fast_forwarding_ = false;
     int fast_forward_steps_ = 0;
+    // 0: a fixed 60 ticks a frame (headless runs, so they stay repeatable);
+    // otherwise ticks until this much wall time has gone in the frame, so
+    // the window keeps drawing while a skipped cutscene runs on.
+    double fast_forward_budget_ms_ = 0;
     bool cutscene_running() const;
     void tick_once(float dt);
     CanvasSystem canvas_;
