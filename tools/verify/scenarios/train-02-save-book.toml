@@ -1,0 +1,23 @@
+id = "train-02-save-book"
+title = "Saving at the first save book (makes the save the load scenarios use)"
+covers = ["HP3_Adv1Express", "save book", "SavePoint.Touch"]
+start = "new-game"
+seconds = 82
+skip_cutscenes = true
+inputs = [
+  "key 13 45 45.2",
+  "warp 1882 0 -58 56",   # onto the save tutorial trigger (Trigger19)
+  "key 13 60 60.2",
+  "key 13 64 64.2",
+  "key 13 68 68.2",
+  "route 72 SaveBook4",
+  "key 87 73 74.5",       # walk into the book: SavePoint.Touch saves
+]
+
+[[check]]
+name = "the save tutorial cutscene plays and ends"
+expr = "log /0090ADV1SAVETUT.CutScene\\]:SceneEnded/ by 72"
+
+[[check]]
+name = "touching the book saves the game to slot 0"
+expr = "log /saved Save0.lapsave: HP3_Adv1Express/ by 80"

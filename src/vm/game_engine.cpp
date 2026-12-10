@@ -153,6 +153,7 @@ bool GameEngine::start(const std::filesystem::path& map, std::string& error, con
     if (console_) rt_.call(console_, "NotifyLevelChange", {});
     first_tick_ = true;
     loaded_from_save_ = false;
+    from_save_level_ = false;
     ++level_serial_;
     dev_.level_changed();
     return true;
@@ -297,6 +298,7 @@ bool GameEngine::load_game(int slot) {
     if (console_) rt_.call(console_, "NotifyLevelChange", {});
     first_tick_ = true;
     loaded_from_save_ = true;
+    from_save_level_ = true;
     ++level_serial_;
     dev_.level_changed();
     return true;
@@ -1095,7 +1097,7 @@ int GameEngine::play_music(const std::string& song, float fade_in, bool loop, bo
         for (int h : songs) stop_music(h, fade_in);
     }
     const int handle = next_music_handle_++;
-    music_playing_[handle] = Song{stab, sound_.play_music(clip, fade_in, loop)};
+    music_playing_[handle] = Song{stab, sound_.play_music(clip, fade_in, loop), song};
     if (!stab) {
         current_song_ = song;
         current_song_handle_ = handle;

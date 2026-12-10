@@ -1,0 +1,34 @@
+id = "train-01-new-game"
+title = "New Game from the front end reaches the train and Harry walks"
+covers = ["HP3_Adv1Express", "front end", "new game"]
+start = "new-game"
+seconds = 66
+skip_cutscenes = true
+inputs = [
+  "key 13 45 45.2",   # Enter skips the intro cutscene
+  "key 87 58 62",     # W: walk forward along the corridor (into the Alohomora tutorial at ~61 s)
+]
+
+[[check]]
+name = "the train level starts from New Game"
+expr = "level HP3_Adv1Express by 20"
+
+[[check]]
+name = "the player controls Harry after the intro"
+expr = "pawn-class harry at 57"
+
+[[check]]
+name = "the controller is walking"
+expr = "controller PlayerWalking at 57"
+
+[[check]]
+name = "Harry walks when W is held"
+expr = "moved 500 from 58 to 61"
+
+[[check]]
+name = "Harry's animation keeps playing while he moves"
+expr = "animates from 58.5 to 61"
+
+[[check]]
+name = "the front end's music stops when the level starts"
+expr = "no-music hud_music from 18"
