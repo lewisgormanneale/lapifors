@@ -1158,11 +1158,19 @@ void World::walk_or_fall(Object* a, float dt) {
         set_floor_base(a, floor_actor);
         set_vec(prop(a, "Floor"), floor->normal);  // Pawn.Floor: what it stands on (KW's sliding reads it)
         if (physics == kPhysFalling) {
+            // UE2 physFalling moves the actor (MoveActor updates what it
+            // touches) before processLanded calls Landed: HPHeroPawn.Landed
+            // looks in Touching for an enabled SpongifyPad, a thin cylinder
+            // on the floor that a falling pawn reaches only as it lands.
             vel[2] = 0;
             prop(a, "Physics") = Value::byte(kPhysWalking);
+            set_vec(prop(a, "Location"), target);
+            set_vec(prop(a, "Velocity"), vel);
+            touch_now(a);
             Value normal = prop(a, "Location");
             set_vec(normal, floor->normal);
             notify_landed(a, normal);
+            return;
         }
     } else if (floor && floor->time > 0 && physics == kPhysFalling) {
         // Too steep to stand on: a falling actor does not drop through it but

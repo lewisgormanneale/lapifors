@@ -139,6 +139,7 @@ struct ParticleSystem::State {
     float reset_wait = -1;      // AutoReset: seconds until the reset
     float trigger_spawn_left = 0;  // SpawnOnTriggerPPS: particles still to come
     bool seen = false;          // still part of a live Emitter this tick
+    float line_time = 0;        // KW line shape: seconds since the emitter began filling its line
 };
 
 ParticleSystem::ParticleSystem(World& world) : world_(world) {
@@ -314,6 +315,34 @@ void ParticleSystem::beam_pieces(State& s, std::size_t index, const ParticleSpri
     }
 }
 
+// KW PTLS_Line: the Emitter actor's LineExpression delegate gives a point
+// along a line for alpha in 0..1 as coords (Origin, and axes the script
+// fills with its own scatter), in the emitter's space. With bAddOverTime the
+// line grows from alpha 0 to 1 over fTimeToFill seconds. Inferred from
+// Engine.Emitter's comments and RetractumSpell.LineForFX (the native code
+// isn't available): a particle starts at Origin + XAxis + YAxis + ZAxis for a
+// random alpha within the filled part.
+ParticleSystem::V3 ParticleSystem::line_point(State& s) {
+    Object* actor = s.actor;
+    if (!actor) return {};
+    const Value& d = world_.prop(actor, "__LineExpression__Delegate");
+    if (d.type != ValueType::Delegate || d.i == 0) return {};
+    Object* target = d.o ? d.o : actor;
+    Function* fn = world_.rt.find_function(target, d.i);
+    if (!fn) return {};
+    float fill = 1;
+    if (world_.prop(actor, "bAddOverTime").as_bool()) {
+        const float time_to_fill = world_.prop(actor, "fTimeToFill").as_float();
+        fill = time_to_fill > 0 ? std::clamp(s.line_time / time_to_fill, 0.0f, 1.0f) : 1.0f;
+    }
+    const float alpha = std::uniform_real_distribution<float>(0, std::max(fill, 1e-3f))(random_);
+    const Value c = world_.rt.call(target, fn, {Value::flt(alpha)});
+    V3 out{};
+    for (std::size_t m = 0; m < 4 && m < c.elems.size(); ++m)
+        for (std::size_t k = 0; k < 3 && k < c.elems[m].elems.size(); ++k) out[k] += c.elems[m].elems[k].as_float();
+    return out;
+}
+
 void ParticleSystem::spawn_particles(State& s, int count, float spread_dt) {
     if (s.particles.empty() || count <= 0) return;
     Reader r{world_, s.emitter};
@@ -366,9 +395,11 @@ void ParticleSystem::spawn_particles(State& s, int count, float spread_dt) {
         p.alive = true;
         // Where it starts, in the owner's space.
         V3 start = offset;
-        if (shape == 0 || shape == 3)
+        // KW's EParticleStartLocationShape adds PTLS_Line (3) before PTLS_All (4).
+        if (shape == 0 || shape == 4)
             start = add(start, {uni(box[0]), uni(box[1]), uni(box[2])});
-        if (shape == 1 || shape == 3) {
+        if (shape == 3) start = add(start, line_point(s));
+        if (shape == 1 || shape == 4) {
             V3 dir;
             do {
                 std::uniform_real_distribution<float> u(-1, 1);
@@ -412,6 +443,7 @@ void ParticleSystem::spawn_particles(State& s, int count, float spread_dt) {
 
 void ParticleSystem::update(State& s, float dt) {
     Reader r{world_, s.emitter};
+    s.line_time += dt;
     if (!s.initialized) {
         s.initialized = true;
         reset(s);

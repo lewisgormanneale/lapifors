@@ -81,6 +81,8 @@ private:
     void pick_beam_end(State& s, std::size_t index, const void* reader);
     void beam_pieces(State& s, std::size_t index, const ParticleSprite& look, const void* reader, std::vector<ParticleSprite>& out);
     static int beam_max_pieces(const void* reader);
+    using V3 = std::array<float, 3>;
+    V3 line_point(State& s);  // KW PTLS_Line start location
 };
 
 // Quads for one emitter's particles facing a camera with these axes, with
