@@ -2482,6 +2482,7 @@ void register_engine_natives(Runtime& rt) {
     A(SaveGameExists) {
         USE;
         std::error_code ec;
+        save_files_settled();
         r = Value::boolean(!rt.save_dir.empty() && std::filesystem::is_regular_file(rt.save_file(a[0]->as_int()), ec));
     });
     // AddNotify(AnimSet, Sequence, Frame, EventName)

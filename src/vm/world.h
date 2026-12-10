@@ -39,6 +39,15 @@ int fixed_turn(int current, int desired, int delta);
 // CollisionWidth as the box's half size on Y.)
 inline float cylinder_drop(Runtime&, Object*) { return 0.0f; }
 
+// Saves are compressed and written on a background thread, one after
+// another, in the order made. Anything that reads, copies or deletes a save
+// file first calls save_files_settled(), which waits for that work and
+// returns its errors (empty if none). queue_save_file_work adds a job to
+// run after the writes before it (copying one save to another slot); a job
+// returns an error, or nothing.
+std::vector<std::string> save_files_settled();
+void queue_save_file_work(std::function<std::string()> job);
+
 struct World {
     explicit World(Runtime& r);
 
@@ -86,6 +95,8 @@ struct World {
     // written to a file. Objects that belong to the engine rather than the
     // level (the viewport, console, menus) are written as names from
     // `engine_objects` and found again by those names when loading.
+    // The level is read at once; compressing and writing the file happen in
+    // the background (see save_files_settled).
     bool save_game(const std::filesystem::path& file, const std::map<Object*, std::string>& engine_objects, std::string& error);
     // Restores a saved level into this (new, empty) World: the map is read
     // afresh from `maps_dir` and its objects take the saved values; then
