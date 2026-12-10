@@ -6,7 +6,9 @@
 // actors just before the level is queued for drawing and put back straight
 // after, so scripts, physics and saved games only ever see ticked values.
 
+#include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 #include "vm/game_engine.h"
 
@@ -30,6 +32,18 @@ bool far_apart(const std::array<float, 3>& a, const std::array<float, 3>& b) {
 
 }  // namespace
 
+// Where an actor class keeps Location and Rotation (its property slots), so a
+// tick's capture does not look them up by name for every actor.
+GameEngine::PoseSlots GameEngine::pose_slots(Class* cls) {
+    auto [it, fresh] = pose_slots_.try_emplace(cls);
+    if (fresh) {
+        static const NameId location = intern("Location"), rotation = intern("Rotation");
+        if (Property* p = cls->find_property(location)) it->second.location = p->slot;
+        if (Property* p = cls->find_property(rotation)) it->second.rotation = p->slot;
+    }
+    return it->second;
+}
+
 void GameEngine::capture_poses() {
     if (!world_ || level_serial_ != pose_serial_) {
         pose_before_.clear();
@@ -42,10 +56,13 @@ void GameEngine::capture_poses() {
     pose_now_.clear();
     pose_now_.reserve(world_->actors.size());
     for (Object* a : world_->actors) {
-        if (!a) continue;
+        if (!a || !a->cls) continue;
+        const PoseSlots slots = pose_slots(a->cls);
+        if (slots.location < 0 || slots.rotation < 0 || static_cast<std::size_t>(std::max(slots.location, slots.rotation)) >= a->props.size())
+            continue;
         Pose p;
-        const Value& l = rt_.prop(a, "Location");
-        const Value& r = rt_.prop(a, "Rotation");
+        const Value& l = a->props[static_cast<std::size_t>(slots.location)];
+        const Value& r = a->props[static_cast<std::size_t>(slots.rotation)];
         if (l.elems.size() < 3 || r.elems.size() < 3) continue;
         for (std::size_t i = 0; i < 3; ++i) {
             p.location[i] = l.elems[i].as_float();

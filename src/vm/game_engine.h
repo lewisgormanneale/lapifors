@@ -191,6 +191,11 @@ private:
     bool blending_ = false;
     int pose_serial_ = -1;
     void capture_poses();
+    struct PoseSlots {
+        int location = -1, rotation = -1;
+    };
+    std::unordered_map<Class*, PoseSlots> pose_slots_;
+    PoseSlots pose_slots(Class* cls);
     bool login(std::string& error, const std::string& options);
     void travel(const std::string& url);
 
