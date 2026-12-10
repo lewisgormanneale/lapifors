@@ -832,6 +832,7 @@ int run_vm(std::span<char*> args) {
             // LAPIFORS_BLEND_CHECK=1: after every tick, draw-blend the world
             // part way back to the tick before and check it all goes back.
             const bool blend_check = std::getenv("LAPIFORS_BLEND_CHECK") != nullptr;
+            engine.blend_frames = blend_check;
             vm::GameEngine::BlendCheck blend_totals;
             std::size_t next_click = 0;
             std::sort(clicks.begin(), clicks.end(), [](const Click& a, const Click& b) { return a.t < b.t; });

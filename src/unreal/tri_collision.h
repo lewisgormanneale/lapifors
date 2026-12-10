@@ -33,6 +33,7 @@ private:
         Vec3 a, b, c;
         std::uint32_t tag = 0;
         std::uint32_t owner = 0;
+        Vec3 lo, hi;  // its bounding box, to skip it quickly
     };
     std::vector<Tri> tris_;
     float cell_ = 512;

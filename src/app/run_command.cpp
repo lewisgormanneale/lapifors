@@ -1174,6 +1174,7 @@ int run_run(std::span<char*> args_in) {
                 // say how the screen is drawn.
                 int applied_serial = -1;
                 app::Gamepad gamepad;
+                engine.blend_frames = true;
                 Uint64 frame_ns = 0;
                 bool running = true;
                 float cursor_x = static_cast<float>(width) / 2, cursor_y = static_cast<float>(height) / 2;
