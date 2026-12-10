@@ -37,8 +37,7 @@ bool kind_copies(PropKind k) {
 EnhancedOptions::EnhancedOptions(Runtime& rt) : rt_(rt) {
     load();
     // Advanced: World Detail, Character Detail, Object Detail, Shadows and
-    // Dynamic Lighting use labels 0, 1, 4, 5 and 8. (Anti-aliasing will take
-    // label 9.)
+    // Dynamic Lighting use labels 0, 1, 4, 5 and 8.
     rows_ = {
         {"FrameRateLimit", "Frame Rate", "How many frames a second are drawn. The game itself always runs at 60, as the original did.",
          Row::Combo, {{"60 (original)", 60}, {"75", 75}, {"90", 90}, {"120", 120}, {"144", 144}, {"165", 165}, {"240", 240}, {"Unlimited", 0}},
@@ -47,6 +46,8 @@ EnhancedOptions::EnhancedOptions(Runtime& rt) : rt_(rt) {
         {"FieldOfView", "Field of View", "How wide the view is outside cutscenes. 90 is the game's own.", Row::Slider, {}, 80, 120, 6},
         {"Anisotropy", "Texture Filtering", "Sharper textures on floors and walls seen at an angle.", Row::Combo,
          {{"Original", 1}, {"2x Anisotropic", 2}, {"4x Anisotropic", 4}, {"8x Anisotropic", 8}, {"16x Anisotropic", 16}}, 0, 0, 7},
+        {"AntiAliasing", "Anti-aliasing", "Smooths jagged edges. Higher settings cost more GPU time.", Row::Combo,
+         {{"Off (original)", 1}, {"2x MSAA", 2}, {"4x MSAA", 4}, {"8x MSAA", 8}}, 0, 0, 9},
     };
     for (Row& row : rows_) row.tab = "Tab_OptionsAdvanced";
     // Sound & Video: Gamma, Brightness, Contrast, Resolution, Colour Depth,

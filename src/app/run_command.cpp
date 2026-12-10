@@ -1150,6 +1150,8 @@ int run_run(std::span<char*> args_in) {
             if (headless) {
                 const float dt = 1.0f / 30;
                 for (float t = 0; t < seconds && !engine.quit_requested(); t += dt) engine.tick(dt);
+                renderer->set_anisotropy(engine.enhanced().settings.anisotropy);
+                renderer->set_msaa(engine.enhanced().settings.msaa);
                 const render::Mat4 vp = level.queue(engine, width, height);
                 if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
                 engine.draw(width, height, frame);
@@ -1182,6 +1184,8 @@ int run_run(std::span<char*> args_in) {
                         if (!renderer->set_vsync(vsync) && !vsync)
                             std::fprintf(stderr, "lapifors run: this GPU cannot turn off vsync; keeping it on\n");
                         renderer->set_anisotropy(es.anisotropy);
+                        if (const int got = renderer->set_msaa(es.msaa); got != es.msaa && es.msaa > 1)
+                            std::fprintf(stderr, "lapifors run: anti-aliasing at %dx (the most this GPU offers)\n", got);
                     }
                     SDL_Event ev;
                     int ww = 1, wh = 1;
