@@ -1855,6 +1855,51 @@ void World::tick(float dt) {
     tick_ai(dt);
     particles->tick(dt);
     fluids->tick(dt);
+    update_lumos();
+}
+
+// KW Lumos surfaces, as Engine.dll works them out for each static mesh actor
+// it draws (the function before UStaticMeshInstance drawing calls
+// AActor::SetOpacity): LumosType's low bits are Lumos_Appear (1) or
+// Lumos_Disappear (2), and bit 0x10 marks a surface the hero's Lumos has
+// reached (hero bLumosOn, within fLumosRadius). The mark stays: from then on
+// the surface fades by its distance from the hero over 0.8 fLumosRadius,
+// Disappear down to 16/255 close by, Appear up to 200/255 close by. An Appear
+// surface not yet reached is hidden (bHidden), and every Lumos surface is
+// unhidden before that.
+void World::update_lumos() {
+    lumos_opacity.clear();
+    Object* hero = level ? prop(level, "PlayerHeroActor").o : nullptr;
+    if (!hero) return;
+    constexpr int kDrawStaticMesh = 8;
+    const Value& hero_at = prop(hero, "Location");
+    for (Object* a : actors) {
+        Value& type = prop(a, "LumosType");
+        if ((type.as_int() & 0xff) == 0 || prop(a, "DrawType").as_int() != kDrawStaticMesh || prop(a, "bDeleteMe").as_bool())
+            continue;
+        const Value& at = prop(a, "Location");
+        float d2 = 0;
+        for (std::size_t i = 0; i < 3 && i < at.elems.size() && i < hero_at.elems.size(); ++i) {
+            const float k = at.elems[i].as_float() - hero_at.elems[i].as_float();
+            d2 += k * k;
+        }
+        const float d = std::sqrt(d2);
+        const float radius = prop(hero, "fLumosRadius").as_float();
+        int flags = type.as_int();
+        if (prop(hero, "bLumosOn").as_bool() && d < radius) flags |= 0x10;
+        type = Value::byte(static_cast<std::uint8_t>(flags));
+        prop(a, "bHidden") = Value::boolean(false);
+        if (!(flags & 0x10)) {
+            if (flags & 1) prop(a, "bHidden") = Value::boolean(true);
+            continue;
+        }
+        float t = d / (radius * 0.8f);
+        if (!(t <= 1.0f)) t = 1.0f;
+        int alpha = -1;
+        if (flags & 2) alpha = std::max(static_cast<int>(t * 255.0f), 0x10);
+        else if (flags & 1) alpha = std::clamp(static_cast<int>(255.0f - t * 255.0f), 0x10, 0xc8);
+        if (alpha >= 0 && alpha != 0xff) lumos_opacity[a] = static_cast<float>(alpha) * (1.0f / 255.0f);
+    }
 }
 
 // ---- Natives ----

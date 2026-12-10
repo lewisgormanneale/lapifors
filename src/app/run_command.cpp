@@ -544,8 +544,6 @@ private:
                 movers_.push_back({a, it->second});
         }
         constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
-        lumos_light_ = lumos_light(rt, world);
-        const LumosLight& lumos = lumos_light_;
         lumos_now_.clear();
         for (const auto& [a, draws] : movers_) {
             render::Mat4 t;
@@ -564,15 +562,10 @@ private:
                 for (auto& c : scale) c *= rt.prop(a, "DrawScale").as_float();
                 t = render::unreal_transform(location, rotation, scale);
             }
-            // A Lumos surface while Lumos is lit: drawn by queue_lumos instead,
-            // see-through where the light reaches it.
-            if (const int type = rt.prop(a, "LumosType").as_int(); type != 0 && t.m[15] != 0) {
-                if (lumos.on) {
-                    lumos_now_.push_back({a, draws, t, type});
-                    t.m.fill(0);
-                } else if (type == 1) {
-                    t.m.fill(0);  // Lumos_Appear: only seen in the light
-                }
+            // A Lumos surface drawn see-through: by queue_lumos instead.
+            if (const float opacity = lumos_opacity(world, a); opacity < 1 && t.m[15] != 0) {
+                lumos_now_.push_back({a, draws, t, opacity});
+                t.m.fill(0);
             }
             for (std::size_t d : *draws) scene_->draws[d].transform = t;
         }
@@ -581,7 +574,7 @@ private:
         vm::Object* actor;
         const std::vector<std::size_t>* draws;
         render::Mat4 transform;
-        int type;
+        float opacity;
     };
     std::vector<LumosDraw> lumos_now_;
     std::map<std::pair<vm::Object*, std::size_t>, render::MeshId> lumos_meshes_;
@@ -592,8 +585,7 @@ private:
             for (std::size_t d : *l.draws) {
                 const scene::SceneMesh& m = scene_->meshes[scene_->draws[d].mesh];
                 if (m.blend == unreal::BlendMode::Modulated) continue;
-                if (!lumos_vertices(l.type, lumos_light_, l.transform, m.vertices, lumos_vertices_)) continue;
-                // The vertices are in the mesh's own space, the alpha per vertex.
+                faded_vertices(l.opacity, m.vertices, lumos_vertices_);
                 auto it = lumos_meshes_.find({l.actor, d});
                 if (it == lumos_meshes_.end()) it = lumos_meshes_.emplace(std::make_pair(l.actor, d), r_.add_mesh(lumos_vertices_, m.indices)).first;
                 else r_.update_mesh(it->second, lumos_vertices_);
@@ -602,7 +594,6 @@ private:
                         m.blend == unreal::BlendMode::Translucent ? render::Blend::Translucent : render::Blend::Alpha);
             }
     }
-    LumosLight lumos_light_;
     static std::string lower(std::string s) {
         for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return s;
@@ -762,28 +753,23 @@ private:
         for (auto& c : scale) c *= rt.prop(a, "DrawScale").as_float();
         const render::Mat4 t = render::unreal_transform(location, rotation, scale);
         const vm::Value& skins = rt.prop(a, "Skins");
-        const int lumos_type = rt.prop(a, "LumosType").as_int();
+        const float opacity = lumos_opacity(world, a);
         for (std::size_t p = 0; p < it->second.size(); ++p) {
             unreal::ObjectHandle source = it->second[p].material;
             if (p < skins.elems.size() && skins.elems[p].o && skins.elems[p].o->source) source = skins.elems[p].o->source;
             const GpuMaterial& mat = material(rt.packages(), source, 0);
             if (mat.blend == unreal::BlendMode::Modulated) continue;
-            // A Lumos surface (see lumos_light): Lumos_Appear only shows in the
-            // light, and while Lumos is lit each vertex fades by its distance.
-            if (lumos_type != 0) {
-                if (!lumos_light_.on) {
-                    if (lumos_type == 1) continue;
-                } else {
-                    const StaticPart& part = it->second[p];
-                    if (!lumos_vertices(lumos_type, lumos_light_, t, part.vertices, lumos_vertices_)) continue;
-                    auto lm = lumos_actor_meshes_.find({a, p});
-                    if (lm == lumos_actor_meshes_.end())
-                        lm = lumos_actor_meshes_.emplace(std::make_pair(a, p), r_.add_mesh(lumos_vertices_, part.indices)).first;
-                    else r_.update_mesh(lm->second, lumos_vertices_);
-                    r_.draw(lm->second, mat.texture, t,
-                            mat.blend == unreal::BlendMode::Translucent ? render::Blend::Translucent : render::Blend::Alpha);
-                    continue;
-                }
+            // A Lumos surface drawn see-through (see lumos_opacity).
+            if (opacity < 1) {
+                const StaticPart& part = it->second[p];
+                faded_vertices(opacity, part.vertices, lumos_vertices_);
+                auto lm = lumos_actor_meshes_.find({a, p});
+                if (lm == lumos_actor_meshes_.end())
+                    lm = lumos_actor_meshes_.emplace(std::make_pair(a, p), r_.add_mesh(lumos_vertices_, part.indices)).first;
+                else r_.update_mesh(lm->second, lumos_vertices_);
+                r_.draw(lm->second, mat.texture, t,
+                        mat.blend == unreal::BlendMode::Translucent ? render::Blend::Translucent : render::Blend::Alpha);
+                continue;
             }
             r_.draw(it->second[p].mesh, mat.texture, t, style_blend(rt, a).value_or(scene::render_blend(mat.blend)));
         }
