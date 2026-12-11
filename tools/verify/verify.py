@@ -249,6 +249,7 @@ EXPRS = {
     "no-effect": r"no-effect\s+(\S+)" + _OPT,
     "fire-texture": r"fire-texture\s+(\S+)" + _OPT,
     "opacity": r"opacity\s+(\S+)\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
+    "mesh": r"mesh\s+(\S+)\s+(top|bottom)\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
 }
 
 
@@ -494,6 +495,12 @@ def check(c: Check, log: Log) -> None:
         else:
             detail = (f"{len(seen)} samples, lit {min(e['fire_lit'] for _, e in seen):.0%}"
                       f"..{max(e['fire_lit'] for _, e in seen):.0%} of the frame, {len(frames)} different frames")
+    elif verb == "mesh":
+        actor, edge, op, value = g[0], g[1], g[2], float(g[3])
+        seen = [e for e in log.kinds("mesh") if ieq(e["actor"], actor)]
+        e = seen[0] if seen else None
+        ok = e is not None and cmp(e[edge], op, value)
+        detail = (f"drawn from z {e['bottom']:.0f} to {e['top']:.0f}" if e else "never drawn (add it to watch?)")
     elif verb == "opacity":
         actor, op, value = g[0], g[1], float(g[2])
         seen = [e for e in log.kinds("opacity") if ieq(e["actor"], actor)]

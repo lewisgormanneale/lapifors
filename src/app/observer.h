@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "platform/text.h"
+#include "app/actor_draw.h"
 #include "unreal/fire_texture.h"
 #include "unreal/material.h"
 #include "vm/game_engine.h"
@@ -118,6 +119,26 @@ public:
                 std::fprintf(out_, "{\"t\":%.3f,\"k\":\"state\",\"actor\":%s,\"class\":%s,\"state\":%s}\n", t,
                              quote(vm::name_text(a->name)).c_str(), quote(vm::name_text(a->cls->name)).c_str(), quote(st).c_str());
             }
+            // A watched actor drawn as a skeletal mesh: the height its mesh
+            // (reference pose) is drawn over, once, where it is first seen.
+            if (watched(a) && rt.prop(a, "DrawType").as_int() == 2 && !mesh_seen_.count(a->name))
+                if (vm::Object* m = rt.prop(a, "Mesh").o; m && m->source) {
+                    mesh_seen_.insert(a->name);
+                    std::string error;
+                    if (auto am = scene::build_actor_mesh(rt.packages(), m->source, error)) {
+                        const render::Mat4 placed = actor_mesh_transform(rt, a, *am);
+                        float lo = 1e30f, hi = -1e30f;
+                        for (const auto& part : am->meshes)
+                            for (const auto& vx : part.vertices) {
+                                const float z = render::transform_point(placed, {vx.position[0], vx.position[1], vx.position[2]})[2];
+                                lo = std::min(lo, z);
+                                hi = std::max(hi, z);
+                            }
+                        if (lo <= hi)
+                            std::fprintf(out_, "{\"t\":%.3f,\"k\":\"mesh\",\"actor\":%s,\"bottom\":%.1f,\"top\":%.1f}\n", t,
+                                         quote(vm::name_text(a->name)).c_str(), lo, hi);
+                    }
+                }
             // A watched Lumos surface: the opacity it is drawn with, as changes
             // (0 while hidden).
             if (watched(a) && rt.prop(a, "LumosType").as_int() != 0) {
@@ -159,6 +180,7 @@ private:
     std::map<vm::NameId, std::string> states_;
     std::map<vm::NameId, float> opacity_;  // watched Lumos surfaces' drawn opacity  // ... and their state
     std::map<vm::NameId, float> first_seen_;
+    std::set<vm::NameId> mesh_seen_;  // watched mesh actors whose drawn height is logged
     std::set<vm::NameId> level_actors_;         // there when the level started
 
     bool started_this_tick(const std::string& s) const { return tick_started_.count(s) > 0; }

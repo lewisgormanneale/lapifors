@@ -1,0 +1,30 @@
+id = "train-14-dementor-mist"
+title = "In the Dementor fight the frost mist creeps from the door toward Ron"
+covers = ["HP3_Adv1Express", "Dementor encounter", "ParticleEmitter.VelocityScale"]
+reports = ["Lewis 2026-12-10: it also didn't seem like mist was encroaching during the fight"]
+expect = "pass"
+start = "new-game"
+seconds = 135
+skip_cutscenes = true
+fps = 20
+sources = [
+  "script: DementorEncounter.StartFrosting spawns a DementorEmitter at the door; AdvanceDementor raises its frost factor step by step, and DementorEmitter.SetFrostFactor scales FrostEmitter's VelocityScale keys ((-120,0,0) at birth to (120,0,0) at death) by it",
+  "data: FrostEmitter (200 particles, 15 s life) has StartVelocityRange Y (10,-10) and StartLocationRange written backwards (Min > Max)",
+  "binary: Engine.dll UParticleEmitter::UpdateParticles (0x10467628): VelocityMultiplier follows VelocityScale over the particle's life and Location += Velocity * VelocityMultiplier * dt",
+  "ue2: FRange::GetRand is Min + (Max - Min) * appFrand(), so a backwards range still spreads both ways",
+]
+watch = ["DementorEmitter"]
+inputs = [
+  "key 13 45 45.2",
+  "warp 5511 0 -58 56",   # shortcut: the last tutorial trigger, as in train-05
+  "key 13 70 70.2",
+  "key 13 90 90.2",
+]
+
+[[check]]
+name = "the encounter's frost mist is spawned"
+expr = "spawned DementorEmitter by 110"
+
+[[check]]
+name = "the mist reaches from the door to Ron (about 530 units)"
+expr = "effect DementorEmitter 20 reach 530 by 135"

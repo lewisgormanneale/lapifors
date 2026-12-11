@@ -34,3 +34,7 @@ expr = "destroyed AlohomoraPadLock5 by 32"
 [[check]]
 name = "the second cast opens the left-hand padlock"
 expr = "destroyed AlohomoraPadLock0 by 42"
+
+[[check]]
+name = "the casts' spell effects die out within 10 seconds"
+expr = "effects-settle 10 from 22"

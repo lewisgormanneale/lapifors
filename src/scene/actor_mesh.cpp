@@ -31,6 +31,7 @@ std::optional<ActorMesh> build(PackageSet& set, ObjectHandle handle, const Skele
         mesh->scale);
     const render::Mat4 shift = render::unreal_transform({-mesh->origin[0], -mesh->origin[1], -mesh->origin[2]}, {0, 0, 0}, {1, 1, 1});
     out.local = render::multiply(rs, shift);
+    out.local_without_origin = rs;
     if (!points.empty()) {
         out.bottom = 1e30f;
         for (const Vec3& p : points) out.bottom = std::min(out.bottom, render::transform_point(out.local, p)[2]);
