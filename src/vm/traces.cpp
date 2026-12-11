@@ -117,7 +117,9 @@ std::vector<World::ActorHit> World::trace_actors(const Vec3& start, const Vec3& 
     const float stop = level_hit ? level_hit->time : 1.0f;
     const bool zero_extent = extent[0] == 0 && extent[1] == 0 && extent[2] == 0;
     for (Object* a : actors) {
-        if (a == source || a == level || prop(a, "bDeleteMe").as_bool() || !prop(a, "bCollideActors").as_bool()) continue;
+        if (a == source || a == level) continue;
+        const CollisionProps c = collision_props(a);
+        if (c.b(c.DeleteMe) || !c.b(c.CollideActors)) continue;
         // Volumes are met by their brush (KW finds water surfaces this way).
         if (volume_class_ && a->is_a(volume_class_)) {
             ActorHit hit;
@@ -128,9 +130,9 @@ std::vector<World::ActorHit> World::trace_actors(const Vec3& start, const Vec3& 
             continue;
         }
         if (!collides_as_cylinder(a) || is_mover(a)) continue;
-        if (!prop(a, zero_extent ? "bBlockZeroExtentTraces" : "bBlockNonZeroExtentTraces").as_bool()) continue;
-        const float r = prop(a, "CollisionRadius").as_float() + std::max(extent[0], extent[1]);
-        const float h = prop(a, "CollisionHeight").as_float() + extent[2];
+        if (!c.b(zero_extent ? c.BlockZeroExtent : c.BlockExtent)) continue;
+        const float r = c.f(c.Radius) + std::max(extent[0], extent[1]);
+        const float h = c.f(c.Height) + extent[2];
         if (r <= 0 || h <= 0) continue;
         float t = 0;
         Vec3 n{};

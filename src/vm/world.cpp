@@ -41,6 +41,18 @@ Property* World::find_prop(Class* c, NameId name) {
 
 Value& World::prop(Object* o, std::string_view name) { return rt.prop(o, name); }
 
+void World::fill_collision_slots(const Class* cls) {
+    static const char* const kNames[] = {"bDeleteMe", "bCollideActors", "bBlockActors", "Location", "CollisionRadius",
+                                         "CollisionHeight", "bBlockZeroExtentTraces", "bBlockNonZeroExtentTraces",
+                                         "DrawType", "bUseCylinderCollision"};
+    static_assert(std::size(kNames) == std::tuple_size_v<decltype(cls->collision_slots)>);
+    for (std::size_t k = 0; k < std::size(kNames); ++k) {
+        const Property* p = cls->find_property(intern(kNames[k]));
+        cls->collision_slots[k] = static_cast<std::int16_t>(p ? p->slot : -1);
+    }
+    cls->collision_slots_set = true;
+}
+
 void World::begin_play(Object* a) {
     // Kw's game states hide actors that are not part of the current one.
     for (const char* event : {"FilterForCurrentGameState", "PreBeginPlay", "BeginPlay", "PostBeginPlay", "SetInitialState", "PostNetBeginPlay"}) {
@@ -1026,14 +1038,23 @@ void World::walk_or_fall(Object* a, float dt) {
             Object* o;
         };
         std::vector<Blocker> blockers;
+        // Both sweeps below stay within the move's length of `loc`: an actor
+        // further off than that (plus both radii) cannot block it.
+        const float reach = std::sqrt((target[0] - loc[0]) * (target[0] - loc[0]) + (target[1] - loc[1]) * (target[1] - loc[1])) +
+                            radius + 1;
         for (Object* o : actors) {
-            if (o == a || prop(o, "bDeleteMe").as_bool()) continue;
-            if (!prop(o, "bCollideActors").as_bool() || !prop(o, "bBlockActors").as_bool()) continue;
+            if (o == a) continue;
+            const CollisionProps c = collision_props(o);
+            if (c.b(c.DeleteMe) || !c.b(c.CollideActors) || !c.b(c.BlockActors)) continue;
+            const Value* where = c.v(c.Location);
+            const unreal::Vec3 ol = where ? vec_of(*where) : unreal::Vec3{};
+            const float ox = ol[0] - loc[0], oy = ol[1] - loc[1];
+            const float near = reach + c.f(c.Radius);
+            if (ox * ox + oy * oy > near * near) continue;
             if (!collides_as_cylinder(o)) continue;
-            const unreal::Vec3 ol = vec_of(prop(o, "Location"));
-            const float h = height + prop(o, "CollisionHeight").as_float();
+            const float h = height + c.f(c.Height);
             if (std::fabs(target[2] - cylinder_drop(rt, a) - ol[2] + cylinder_drop(rt, o)) >= h) continue;
-            blockers.push_back({ol, radius + prop(o, "CollisionRadius").as_float(), o});
+            blockers.push_back({ol, radius + c.f(c.Radius), o});
         }
         // Where a 2D move from `from` by `d` first enters a blocker (0..1),
         // or 2 when it does not; one already overlapped only blocks moves
@@ -1219,7 +1240,8 @@ bool World::collides_as_cylinder(Object* o) {
     if (!brush) brush = rt.find_class("Engine.Brush");
     if (brush && o->is_a(brush)) return false;
     constexpr int kDrawStaticMesh = 8;
-    if (prop(o, "DrawType").as_int() == kDrawStaticMesh && !prop(o, "bUseCylinderCollision").as_bool()) return false;
+    const CollisionProps c = collision_props(o);
+    if (c.i(c.DrawType) == kDrawStaticMesh && !c.b(c.UseCylinder)) return false;
     return true;
 }
 

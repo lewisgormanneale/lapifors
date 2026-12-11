@@ -18,7 +18,9 @@ float dot(const Vec3& a, const Vec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2
 void TriangleCollision::add(const Vec3& a, const Vec3& b, const Vec3& c, std::uint32_t tag, std::uint32_t owner) {
     const Vec3 n = cross(sub(b, a), sub(c, a));
     if (dot(n, n) < 1e-8f) return;  // degenerate
-    tris_.push_back({a, b, c, tag, owner});
+    const Vec3 lo{std::min({a[0], b[0], c[0]}), std::min({a[1], b[1], c[1]}), std::min({a[2], b[2], c[2]})};
+    const Vec3 hi{std::max({a[0], b[0], c[0]}), std::max({a[1], b[1], c[1]}), std::max({a[2], b[2], c[2]})};
+    tris_.push_back({a, b, c, tag, owner, lo, hi});
 }
 
 void TriangleCollision::build(float cell_size) {
@@ -72,6 +74,13 @@ std::optional<BspHit> TriangleCollision::line_trace(const Vec3& start, const Vec
     if (std::max(start[0], end[0]) < min_x_ || std::min(start[0], end[0]) > min_x_ + cell_ * static_cast<float>(nx_) ||
         std::max(start[1], end[1]) < min_y_ || std::min(start[1], end[1]) > min_y_ + cell_ * static_cast<float>(ny_))
         return std::nullopt;
+    // The segment's box, a little larger: a triangle outside it cannot be met.
+    constexpr float kPad = 0.01f;
+    Vec3 seg_lo, seg_hi;
+    for (int k = 0; k < 3; ++k) {
+        seg_lo[k] = std::min(start[k], end[k]) - kPad;
+        seg_hi[k] = std::max(start[k], end[k]) + kPad;
+    }
     float best = 2;
     Vec3 best_normal{};
     std::uint32_t best_tag = 0, best_owner = 0;
@@ -81,6 +90,9 @@ std::optional<BspHit> TriangleCollision::line_trace(const Vec3& start, const Vec
                 if (seen_[i] == stamp_) continue;
                 seen_[i] = stamp_;
                 const Tri& t = tris_[i];
+                if (t.hi[2] < seg_lo[2] || t.lo[2] > seg_hi[2] || t.hi[0] < seg_lo[0] || t.lo[0] > seg_hi[0] ||
+                    t.hi[1] < seg_lo[1] || t.lo[1] > seg_hi[1])
+                    continue;
                 if (t.owner && ignore_owner && ignore_owner(t.owner)) continue;
                 // Moller-Trumbore, both faces.
                 const Vec3 e1 = sub(t.b, t.a), e2 = sub(t.c, t.a);

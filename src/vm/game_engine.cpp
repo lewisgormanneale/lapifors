@@ -580,7 +580,7 @@ void GameEngine::tick_once(float dt) {
         }
         end_movie(m.object);
     }
-    capture_poses();
+    if (blend_frames) capture_poses();
 }
 
 void GameEngine::end_movie(Object* obj) {

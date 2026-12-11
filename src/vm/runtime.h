@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -112,6 +113,10 @@ struct Class : State {
     std::unordered_map<NameId, State*> states;         // own states
     Object* defaults = nullptr;
     Object* class_object = nullptr;  // the object scripts see for this class
+    // Slots of the properties the world's collision loops read for every
+    // actor (World::collision_props); filled on first use, -1 where absent.
+    mutable std::array<std::int16_t, 10> collision_slots{};
+    mutable bool collision_slots_set = false;
     bool is_a(const Class* other) const;
     // Lookups through the super class chain.
     Function* find_function(NameId n) const;

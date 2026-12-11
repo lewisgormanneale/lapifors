@@ -208,6 +208,26 @@ struct World {
 
     // A property by name (cached per class); a dummy if the class has none.
     Value& prop(Object* o, std::string_view name);
+    // The properties the collision loops read for every actor, by slot (the
+    // loops over all actors ask each one for these many times a tick).
+    struct CollisionProps {
+        enum Which { DeleteMe, CollideActors, BlockActors, Location, Radius, Height, BlockZeroExtent, BlockExtent,
+                     DrawType, UseCylinder };
+        Object* o;
+        const std::int16_t* slots;
+        const Value* v(Which w) const {
+            const int s = slots[w];
+            return s >= 0 && static_cast<std::size_t>(s) < o->props.size() ? &o->props[static_cast<std::size_t>(s)] : nullptr;
+        }
+        bool b(Which w) const { const Value* x = v(w); return x && x->as_bool(); }
+        float f(Which w) const { const Value* x = v(w); return x ? x->as_float() : 0.0f; }
+        int i(Which w) const { const Value* x = v(w); return x ? x->as_int() : 0; }
+    };
+    static CollisionProps collision_props(Object* o) {
+        if (!o->cls->collision_slots_set) fill_collision_slots(o->cls);
+        return {o, o->cls->collision_slots.data()};
+    }
+    static void fill_collision_slots(const Class* cls);
     Property* find_prop(Class* c, NameId name);
 
     // Movers (Engine.Mover and subclasses: doors, lifts, moving crates).

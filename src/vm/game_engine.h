@@ -111,7 +111,9 @@ public:
     // main animation frame) into the actors for drawing, t from 0 (the tick
     // before) to 1 (the last tick); end_blend() puts the ticked values back
     // before anything else (scripts, the HUD) runs. Large jumps (teleports,
-    // camera cuts, a new level) are not blended.
+    // camera cuts, a new level) are not blended. Only with `blend_frames` on
+    // (`lapifors run` turns it on) is each actor's pose kept after a tick.
+    bool blend_frames = false;
     void begin_blend(float t);
     void end_blend();
     View blended_view(float t) const;
