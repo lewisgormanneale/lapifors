@@ -318,7 +318,7 @@ void paint_sword(Px& px, V2 p, float pix, float floor_y, const Theme& t) {
     }
     // The grip: silver worked in bands, round.
     {
-        const float d = sd_round_box(p - V2{0.0f, -0.25f}, {0.042f, 0.19f}, 0.02f);
+        const float d = sd_round_box(p - V2{0.0f, -0.22f}, {0.042f, 0.23f}, 0.01f);  // from the pommel into the guard
         const float cov = coverage(d, pix);
         if (cov > 0) {
             const float s = clamp01(std::abs(p.x) / 0.042f);
