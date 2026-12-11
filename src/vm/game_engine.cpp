@@ -1022,6 +1022,7 @@ std::string GameEngine::exec(std::string_view command) {
                     if (o != cls->defaults && slot < o->props.size()) rt_.import_text(*p, value, o->props[slot]);
                 });
                 rt_.import_text(*p, value, cls->defaults->props[static_cast<std::size_t>(p->slot)]);
+                if (world_) world_->colliders_changed();  // it may have switched collision on
                 // A config variable is saved, as the original engine did
                 // ("set PlayerInput MouseSensitivity 3" from the options).
                 if (p->flags & kConfig) {

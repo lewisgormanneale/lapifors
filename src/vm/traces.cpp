@@ -116,7 +116,12 @@ std::vector<World::ActorHit> World::trace_actors(const Vec3& start, const Vec3& 
     const auto level_hit = trace(start, end, &mover);
     const float stop = level_hit ? level_hit->time : 1.0f;
     const bool zero_extent = extent[0] == 0 && extent[1] == 0 && extent[2] == 0;
-    for (Object* a : actors) {
+    // Colliders whose cylinder, grown by the extent, may reach the segment.
+    const float grow = std::max({0.0f, extent[0], extent[1]});
+    const std::vector<Object*>& all = colliders();
+    for (std::uint32_t i : colliders_near(std::min(start[0], end[0]) - grow, std::min(start[1], end[1]) - grow,
+                                          std::max(start[0], end[0]) + grow, std::max(start[1], end[1]) + grow)) {
+        Object* a = all[i];
         if (a == source || a == level) continue;
         const CollisionProps c = collision_props(a);
         if (c.b(c.DeleteMe) || !c.b(c.CollideActors)) continue;
@@ -173,7 +178,7 @@ void World::move_projectile(Object* a, float dt) {
     if (prop(a, "bCollideActors").as_bool()) {
         const float pr = prop(a, "CollisionRadius").as_float(), ph = prop(a, "CollisionHeight").as_float();
         std::vector<std::pair<float, Object*>> met;
-        for (Object* o : actors) {
+        for (Object* o : colliders()) {
             if (o == a || o == level || prop(o, "bDeleteMe").as_bool() || !prop(o, "bCollideActors").as_bool() || is_mover(o)) continue;
             if (volume_class_ && o->is_a(volume_class_)) continue;  // volumes touch by shape (update_touching)
             const float r = prop(o, "CollisionRadius").as_float() + pr, h = prop(o, "CollisionHeight").as_float() + ph;

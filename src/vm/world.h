@@ -223,7 +223,7 @@ struct World {
     // loops over all actors ask each one for these many times a tick).
     struct CollisionProps {
         enum Which { DeleteMe, CollideActors, BlockActors, Location, Radius, Height, BlockZeroExtent, BlockExtent,
-                     DrawType, UseCylinder };
+                     DrawType, UseCylinder, BlockPlayers, StaticMesh, DrawScale3D, DrawScale, Rotation, Width, CollideType, Physics };
         Object* o;
         const std::int16_t* slots;
         const Value* v(Which w) const {
@@ -233,12 +233,29 @@ struct World {
         bool b(Which w) const { const Value* x = v(w); return x && x->as_bool(); }
         float f(Which w) const { const Value* x = v(w); return x ? x->as_float() : 0.0f; }
         int i(Which w) const { const Value* x = v(w); return x ? x->as_int() : 0; }
+        Object* obj(Which w) const { const Value* x = v(w); return x ? x->o : nullptr; }
     };
     static CollisionProps collision_props(Object* o) {
         if (!o->cls->collision_slots_set) fill_collision_slots(o->cls);
         return {o, o->cls->collision_slots.data()};
     }
     static void fill_collision_slots(const Class* cls);
+    // The actors that collide with actors, in spawn order: the loops that
+    // look for what an actor meets need only these, not every actor (a big
+    // level has thousands, few of which collide). Scripts cannot switch
+    // bCollideActors on (it changes only through SetCollision), so the list
+    // is rebuilt when one is spawned, destroyed or switched on, or a game is
+    // loaded; it may still hold actors that since stopped colliding, so the
+    // loops check each one as before.
+    const std::vector<Object*>& colliders();
+    // Those of them that may reach into a box on X and Y, as indices into
+    // colliders() in its order. Static actors never move (UE2's MoveActor
+    // and FarMoveActor refuse them), so they sit in a grid of cells by where
+    // they are and how far their shape reaches (touch_reach, which bounds
+    // their collision radius too); any other collider is always included.
+    // LAPIFORS_GRID_CHECK=1 checks every answer against all colliders.
+    std::vector<std::uint32_t> colliders_near(float x0, float y0, float x1, float y1);
+    void colliders_changed() { colliders_valid_ = false; }
     Property* find_prop(Class* c, NameId name);
 
     // Movers (Engine.Mover and subclasses: doors, lifts, moving crates).
@@ -292,6 +309,10 @@ private:
     std::map<Object*, std::map<std::string, std::vector<std::string>>> sequence_groups_;
     std::map<Object*, int> finish_anim_waits_;  // actors in FinishAnim, by channel
     const unreal::Package* level_pkg_ = nullptr;
+    std::vector<Object*> colliders_;
+    std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> collider_cells_;
+    std::vector<std::uint32_t> colliders_unplaced_;  // moving ones, volumes, huge ones
+    bool colliders_valid_ = false;
     mutable bool polygon_traces_ = false;      // trace_level ignores solid space it starts in (see walk_or_fall)
     std::vector<Object*> collision_owners_;     // static meshes and volumes by triangle owner - 1
     std::vector<char> collision_owner_gone_;   // per owner: no longer blocks (refreshed each tick)
@@ -322,6 +343,10 @@ private:
     };
     TouchShape touch_shape(Object* o);
     static bool touch_shapes_overlap(const TouchShape& m, const TouchShape& o);
+    // A distance from the actor's location beyond which its touch shape
+    // reaches nothing: two shapes further apart than the sum of theirs
+    // cannot overlap (touch_shapes_overlap), so most pairs need no shape.
+    static float touch_reach(const CollisionProps& c);
     void apply_touching(std::set<std::pair<Object*, Object*>> now);
     struct Guard {
         bool& flag;
@@ -343,7 +368,7 @@ private:
     // movers whose state code waits in FinishInterpolation.
     struct MoverShape;
     struct MoverPose;
-    mutable std::map<const Object*, std::shared_ptr<MoverShape>> mover_shapes_;
+    mutable std::unordered_map<const Object*, std::shared_ptr<MoverShape>> mover_shapes_;
     std::vector<Object*> movers_;
     mutable Class* mover_class_ = nullptr;
     std::set<std::pair<Object*, Object*>> mover_contacts_, mover_contacts_now_;

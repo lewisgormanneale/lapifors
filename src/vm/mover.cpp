@@ -103,13 +103,15 @@ World::MoverPose World::mover_pose(const Object* m) const {
 // The mover's static mesh as collision triangles in its own space (cached;
 // rebuilt if its mesh or scale changes). nullptr when it has none.
 const World::MoverShape* World::mover_shape(const Object* m) const {
-    Object* o = const_cast<Object*>(m);
-    if (rt.prop(o, "DrawType").as_int() != kDrawStaticMesh) return nullptr;
-    const Object* mesh = rt.prop(o, "StaticMesh").o;
+    // Asked for every mover on every trace: properties read by slot.
+    const CollisionProps c = collision_props(const_cast<Object*>(m));
+    if (c.i(c.DrawType) != kDrawStaticMesh) return nullptr;
+    const Object* mesh = c.obj(c.StaticMesh);
     if (!mesh || !mesh->source) return nullptr;
-    Vec3 s = vec_of(rt.prop(o, "DrawScale3D"));
+    const Value* scale3d = c.v(c.DrawScale3D);
+    Vec3 s = scale3d ? vec_of(*scale3d) : Vec3{};
     if (s == Vec3{0, 0, 0}) s = {1, 1, 1};
-    const float draw_scale = rt.prop(o, "DrawScale").as_float();
+    const float draw_scale = c.f(c.DrawScale);
     for (float& c : s) c *= draw_scale;
     auto& slot = mover_shapes_[m];
     if (slot && slot->mesh == mesh && slot->scale == s) return slot->tris.size() ? slot.get() : nullptr;
@@ -150,16 +152,19 @@ std::optional<unreal::BspHit> World::trace(const Vec3& start, const Vec3& end, O
     const Vec3 dir = sub(end, start);
     const float len2 = dot(dir, dir);
     for (Object* m : movers_) {
-        if (rt.prop(m, "bDeleteMe").as_bool() || !rt.prop(m, "bCollideActors").as_bool()) continue;
-        if (!rt.prop(m, "bBlockActors").as_bool() && !rt.prop(m, "bBlockPlayers").as_bool()) continue;
+        const CollisionProps c = collision_props(m);
+        if (c.b(c.DeleteMe) || !c.b(c.CollideActors)) continue;
+        if (!c.b(c.BlockActors) && !c.b(c.BlockPlayers)) continue;
         const MoverShape* shape = mover_shape(m);
         if (!shape) continue;
-        const MoverPose pose = mover_pose(m);
         // Skip movers whose bounding sphere the segment misses.
-        float t = len2 > 0 ? dot(sub(pose.location, start), dir) / len2 : 0;
+        const Value* where = c.v(c.Location);
+        const Vec3 at = where ? vec_of(*where) : Vec3{};
+        float t = len2 > 0 ? dot(sub(at, start), dir) / len2 : 0;
         t = std::clamp(t, 0.0f, 1.0f);
         const Vec3 nearest = add(start, scale(dir, t));
-        if (length(sub(nearest, pose.location)) > shape->radius + 1) continue;
+        if (length(sub(nearest, at)) > shape->radius + 1) continue;
+        const MoverPose pose = mover_pose(m);
         auto h = shape->tris.line_trace(pose.to_local(start), pose.to_local(end));
         if (!h || (hit && h->time >= hit->time)) continue;
         h->location = pose.to_world(h->location);
@@ -206,10 +211,16 @@ bool World::walk_into_mover(Object* walker, const Vec3& from, const Vec3& to) co
     const float r = rt.prop(walker, "CollisionRadius").as_float() - 2.0f;
     const float h = rt.prop(walker, "CollisionHeight").as_float();
     for (Object* m : movers_) {
-        if (rt.prop(m, "bDeleteMe").as_bool() || !rt.prop(m, "bCollideActors").as_bool()) continue;
-        if (!rt.prop(m, "bBlockActors").as_bool() && !rt.prop(m, "bBlockPlayers").as_bool()) continue;
+        const CollisionProps c = collision_props(m);
+        if (c.b(c.DeleteMe) || !c.b(c.CollideActors)) continue;
+        if (!c.b(c.BlockActors) && !c.b(c.BlockPlayers)) continue;
         const MoverShape* shape = mover_shape(m);
         if (!shape) continue;
+        // Too far off to cut into the walker at either place.
+        const Value* where = c.v(c.Location);
+        const Vec3 at = where ? vec_of(*where) : Vec3{};
+        const float reach = shape->radius + std::max(r, 0.0f) + h;
+        if (length(sub(from, at)) > reach && length(sub(to, at)) > reach) continue;
         const MoverPose pose = mover_pose(m);
         if (encroaches_at(*shape, pose, to, r, h) && !encroaches_at(*shape, pose, from, r, h)) return true;
     }

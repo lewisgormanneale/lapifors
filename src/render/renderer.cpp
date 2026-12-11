@@ -85,6 +85,45 @@ struct Renderer::Impl {
         Blend blend;
     };
     std::vector<Batch> ui_batches;
+    // Vertex updates (posed characters, particles) wait here and go up
+    // together at the start of the next frame: one staging buffer and one
+    // copy pass, not a transfer buffer and a submitted command buffer each.
+    struct PendingUpload {
+        SDL_GPUBuffer* buffer;
+        Uint32 offset, size;
+    };
+    std::vector<PendingUpload> pending;
+    std::vector<std::uint8_t> pending_bytes;
+    SDL_GPUTransferBuffer* upload_buffer = nullptr;
+    Uint32 upload_capacity = 0;  // bytes
+
+    void flush_uploads(SDL_GPUCommandBuffer* cmd) {
+        if (pending.empty()) return;
+        const auto total = static_cast<Uint32>(pending_bytes.size());
+        if (total > upload_capacity) {
+            if (upload_buffer) SDL_ReleaseGPUTransferBuffer(device, upload_buffer);
+            upload_capacity = std::max<Uint32>(total + total / 2, 1u << 20);
+            SDL_GPUTransferBufferCreateInfo info{};
+            info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+            info.size = upload_capacity;
+            upload_buffer = SDL_CreateGPUTransferBuffer(device, &info);
+            if (!upload_buffer) upload_capacity = 0;
+        }
+        void* p = upload_buffer ? SDL_MapGPUTransferBuffer(device, upload_buffer, true) : nullptr;
+        if (p) {
+            std::memcpy(p, pending_bytes.data(), total);
+            SDL_UnmapGPUTransferBuffer(device, upload_buffer);
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+            for (const PendingUpload& u : pending) {
+                SDL_GPUTransferBufferLocation src{upload_buffer, u.offset};
+                SDL_GPUBufferRegion dst{u.buffer, 0, u.size};
+                SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+            }
+            SDL_EndGPUCopyPass(copy);
+        }
+        pending.clear();
+        pending_bytes.clear();
+    }
 
     ~Impl() {
         release();
@@ -106,6 +145,7 @@ struct Renderer::Impl {
         release_pipelines();
         if (ui_sampler) SDL_ReleaseGPUSampler(device, ui_sampler);
         if (ui_buffer) SDL_ReleaseGPUBuffer(device, ui_buffer);
+        if (upload_buffer) SDL_ReleaseGPUTransferBuffer(device, upload_buffer);
         if (window) SDL_ReleaseWindowFromGPUDevice(device, window);
         SDL_DestroyGPUDevice(device);
     }
@@ -618,15 +658,11 @@ bool Renderer::update_mesh(MeshId mesh, std::span<const Vertex> vertices) {
     auto& d = *impl_;
     if (mesh >= d.meshes.size()) return false;
     const Uint32 vsize = static_cast<Uint32>(vertices.size_bytes());
-    SDL_GPUTransferBuffer* tb = d.staging(vertices.data(), vsize);
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(d.device);
-    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-    SDL_GPUTransferBufferLocation src{tb, 0};
-    SDL_GPUBufferRegion dst{d.meshes[mesh].vertices, 0, vsize};
-    SDL_UploadToGPUBuffer(copy, &src, &dst, true);
-    SDL_EndGPUCopyPass(copy);
-    SDL_SubmitGPUCommandBuffer(cmd);
-    SDL_ReleaseGPUTransferBuffer(d.device, tb);
+    if (vsize == 0) return true;
+    const auto offset = static_cast<Uint32>(d.pending_bytes.size());
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(vertices.data());
+    d.pending_bytes.insert(d.pending_bytes.end(), bytes, bytes + vsize);
+    d.pending.push_back({d.meshes[mesh].vertices, offset, vsize});
     return true;
 }
 
@@ -670,12 +706,13 @@ void Renderer::draw_2d(std::span<const Vertex2D> triangles, TextureId texture, B
 bool Renderer::render_frame(const Mat4& view_projection, const std::array<float, 4>& clear, std::string& error) {
     auto& d = *impl_;
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(d.device);
+    d.flush_uploads(cmd);
     SDL_GPUTexture* target = d.target;
     if (d.window) {
         Uint32 w = 0, h = 0;
         if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, d.window, &target, &w, &h)) {
             error = SDL_GetError();
-            SDL_CancelGPUCommandBuffer(cmd);
+            SDL_SubmitGPUCommandBuffer(cmd);  // the vertex updates it carries still go up
             return false;
         }
         if (!target) {  // minimised
