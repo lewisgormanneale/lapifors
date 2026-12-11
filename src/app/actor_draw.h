@@ -140,20 +140,24 @@ inline render::Mat4 actor_mesh_transform(vm::Runtime& rt, vm::Object* a, const s
     if (scale == std::array<float, 3>{0, 0, 0}) scale = {1, 1, 1};
     for (auto& c : scale) c *= draw_scale;
     // The mesh is drawn at Location + PrePivot (world space). KW's
-    // Actor.bAlignBottom (with bCollideWorld) and bAlignBottomAlways also
-    // line up the bottom of the mesh's visual bounds with the bottom of the
-    // collision cylinder; without them the mesh origin is the cylinder's
-    // middle. Character meshes have their feet at the mesh origin, so the
-    // player's characters (bAlignBottom off) set PrePivot.Z = -42 instead.
+    // Actor.bAlignBottom (with bCollideWorld) and bAlignBottomAlways move
+    // the mesh's origin to 5 units under the bottom of the collision
+    // cylinder and leave out the mesh's own Origin, whatever the mesh's
+    // bounds (Engine.dll USkeletalMeshInstance::ShouldBottomAlign 0x104e1760
+    // and BottomAlignMeshAdjust 0x104e17a0: (0, 0, -CollisionHeight - 5)).
+    // Without them the mesh origin is at Location. Character meshes have
+    // their feet at the mesh origin, so the player's characters (bAlignBottom
+    // off) set PrePivot.Z = -42 instead.
     std::array<float, 3> location = vec("Location");
     std::array<float, 3> pivot = vec("PrePivot");
+    const render::Mat4* local = &mesh.local;
     if (rt.prop(a, "bAlignBottomAlways").as_bool() ||
         (rt.prop(a, "bAlignBottom").as_bool() && rt.prop(a, "bCollideWorld").as_bool())) {
-        const float bottom = rt.prop(a, "CollisionHeight").as_float() + vm::cylinder_drop(rt, a);
-        pivot[2] -= bottom + mesh.bottom * scale[2];
+        pivot[2] -= rt.prop(a, "CollisionHeight").as_float() + vm::cylinder_drop(rt, a) + 5.0f;
+        local = &mesh.local_without_origin;
     }
     for (std::size_t i = 0; i < 3; ++i) location[i] += pivot[i];
-    return render::multiply(render::unreal_transform(location, rotation, scale), mesh.local);
+    return render::multiply(render::unreal_transform(location, rotation, scale), *local);
 }
 
 // An actor attached to another's bone (AttachToBone): the bone in the

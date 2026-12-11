@@ -29,6 +29,9 @@ struct ActorMesh {
     std::vector<unreal::ObjectHandle> slot_materials;
     // Mesh space to actor space: the mesh's own scale, origin and rotation.
     render::Mat4 local;
+    // The same without the origin: KW's bottom-aligned meshes skip it
+    // (Engine.dll USkeletalMeshInstance, see actor_mesh_transform).
+    render::Mat4 local_without_origin;
     // The lowest point of the reference pose, in actor space (after `local`):
     // the bottom of the mesh's visual bounds.
     float bottom = 0;
