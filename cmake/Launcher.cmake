@@ -6,46 +6,48 @@ set(_fonts_commit 1179807583d55291a13604e30b6affd988d08bb4)  # github.com/google
 set(_fonts_url https://raw.githubusercontent.com/google/fonts/${_fonts_commit}/ofl)
 set(_stb_url https://raw.githubusercontent.com/nothings/stb/6b5799bae8a1fe3792691ef4b72ae26434c3e799)
 
-# Cinzel (titles) and Lato (text), both SIL Open Font License 1.1.
-FetchContent_Declare(font_cinzel
-    URL ${_fonts_url}/cinzel/Cinzel%5Bwght%5D.ttf
-    URL_HASH SHA256=f4d83d34d1f6c741193e4acf4b3dff9531e5a67b6aa65228d00a7db72a4e0f34
-    DOWNLOAD_NAME Cinzel.ttf
+# EB Garamond (titles) and Fira Sans (text), both SIL Open Font License 1.1.
+FetchContent_Declare(font_garamond
+    URL ${_fonts_url}/ebgaramond/EBGaramond%5Bwght%5D.ttf
+    URL_HASH SHA256=ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027
+    DOWNLOAD_NAME EBGaramond.ttf
     DOWNLOAD_NO_EXTRACT ON)
-FetchContent_Declare(font_lato_regular
-    URL ${_fonts_url}/lato/Lato-Regular.ttf
-    URL_HASH SHA256=d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251
+FetchContent_Declare(font_fira_regular
+    URL ${_fonts_url}/firasans/FiraSans-Regular.ttf
+    URL_HASH SHA256=c29556a2719bf613ef3d5e070e40d903a8965d9c081beca1375dc1e6e0f93c23
     DOWNLOAD_NO_EXTRACT ON)
-FetchContent_Declare(font_lato_bold
-    URL ${_fonts_url}/lato/Lato-Bold.ttf
-    URL_HASH SHA256=8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1
+FetchContent_Declare(font_fira_medium
+    URL ${_fonts_url}/firasans/FiraSans-Medium.ttf
+    URL_HASH SHA256=cbc1842cbed8c1d1146ba7c9db97d8f28c9bedfd25f41c5b0e1259ca48622328
     DOWNLOAD_NO_EXTRACT ON)
-FetchContent_Declare(font_cinzel_license
-    URL ${_fonts_url}/cinzel/OFL.txt
+FetchContent_Declare(font_garamond_license
+    URL ${_fonts_url}/ebgaramond/OFL.txt
+    URL_HASH SHA256=0985066662eb755ed3683ae5482a81a9195b49ce3f7e165cc2388b3dbece7dd7
     DOWNLOAD_NO_EXTRACT ON)
-FetchContent_Declare(font_lato_license
-    URL ${_fonts_url}/lato/OFL.txt
+FetchContent_Declare(font_fira_license
+    URL ${_fonts_url}/firasans/OFL.txt
+    URL_HASH SHA256=8f24842e9174beda18a556c2ae7d54f5dc444340c19a3a9ef77e23bca366adbd
     DOWNLOAD_NO_EXTRACT ON)
 # stb_truetype (public domain / MIT): rasterises the fonts.
 FetchContent_Declare(stb_truetype
     URL ${_stb_url}/stb_truetype.h
     URL_HASH SHA256=428cfe93520f2aed5e413a220b0db5bba5b17e2ebe5a64e4a8efa9eeeb67ec5f
     DOWNLOAD_NO_EXTRACT ON)
-FetchContent_MakeAvailable(font_cinzel font_lato_regular font_lato_bold font_cinzel_license font_lato_license stb_truetype)
+FetchContent_MakeAvailable(font_garamond font_fira_regular font_fira_medium font_garamond_license font_fira_license stb_truetype)
 
 set(_fonts_cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_fonts.cpp)
 set(_font_inputs
-    "cinzel=${font_cinzel_SOURCE_DIR}/Cinzel.ttf"
-    "lato_regular=${font_lato_regular_SOURCE_DIR}/Lato-Regular.ttf"
-    "lato_bold=${font_lato_bold_SOURCE_DIR}/Lato-Bold.ttf")
+    "garamond=${font_garamond_SOURCE_DIR}/EBGaramond.ttf"
+    "fira_regular=${font_fira_regular_SOURCE_DIR}/FiraSans-Regular.ttf"
+    "fira_medium=${font_fira_medium_SOURCE_DIR}/FiraSans-Medium.ttf")
 string(REPLACE ";" "|" _font_inputs_arg "${_font_inputs}")
 add_custom_command(OUTPUT ${_fonts_cpp}
     COMMAND ${CMAKE_COMMAND} -DOUT=${_fonts_cpp} -DNAMESPACE=lapifors::launcher::fonts
             "-DINPUTS=${_font_inputs_arg}" -P ${PROJECT_SOURCE_DIR}/cmake/Embed.cmake
     DEPENDS ${PROJECT_SOURCE_DIR}/cmake/Embed.cmake
-            ${font_cinzel_SOURCE_DIR}/Cinzel.ttf
-            ${font_lato_regular_SOURCE_DIR}/Lato-Regular.ttf
-            ${font_lato_bold_SOURCE_DIR}/Lato-Bold.ttf
+            ${font_garamond_SOURCE_DIR}/EBGaramond.ttf
+            ${font_fira_regular_SOURCE_DIR}/FiraSans-Regular.ttf
+            ${font_fira_medium_SOURCE_DIR}/FiraSans-Medium.ttf
     COMMENT "Building the launcher's fonts into the program"
     VERBATIM)
 
@@ -58,6 +60,7 @@ target_sources(lapifors PRIVATE
     src/launcher/launcher.cpp
     src/launcher/font.cpp
     src/launcher/game_data.cpp
+    src/launcher/updater.cpp
     src/launcher/window_icon.cpp
     ${_fonts_cpp})
 set_source_files_properties(${_fonts_cpp} PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/bigobj>")

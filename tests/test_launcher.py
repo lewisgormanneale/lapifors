@@ -71,6 +71,19 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(len(logs), 1)
         self.assertTrue(logs[0].read_text().startswith("lapifors "))
 
+    def test_saved_games_are_listed(self):
+        saves = self.tmp / "data" / "hp3" / "Save"
+        saves.mkdir(parents=True)
+        for name in ["Save0.lapsave", "Save3.lapsave", "Save1.usa", "notes.txt"]:
+            (saves / name).write_bytes(b"LAPSAVE\0")
+        listed = self.launcher("--list-saves").stdout.splitlines()
+        names = sorted(line.split("\t")[0] for line in listed)
+        self.assertEqual(names, ["Autosave", "Slot 3"])
+
+    def test_updater(self):
+        r = self.launcher("--check-updater")
+        self.assertIn("check-updater: ok", r.stdout)
+
     def test_icons(self):
         png = (ICONS / "lapifors.png").read_bytes()
         self.assertEqual(png[:4], b"\x89PNG")

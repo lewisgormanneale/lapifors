@@ -92,9 +92,9 @@ Settings load_settings() {
         if (k == "display") s.display = v;
         else if (k == "resolution") s.resolution = v;
         else if (k == "debug_console") s.debug_console = parse_bool(v);
-        else if (k == "show_collision") s.show_collision = parse_bool(v);
         else if (k == "dev_tools") s.dev_tools = parse_bool(v);
         else if (k == "minimize_on_play") s.minimize_on_play = parse_bool(v);
+        else if (k == "check_updates") s.check_updates = parse_bool(v);
         else if (k == "last_game") s.last_game = v;
         else if (k == "last_played") s.last_played = v;
         else if (k == "last_source") s.last_source = v;
@@ -112,9 +112,9 @@ bool save_settings(const Settings& s) {
     out << "display=" << s.display << "\n";
     out << "resolution=" << s.resolution << "\n";
     out << "debug_console=" << (s.debug_console ? 1 : 0) << "\n";
-    out << "show_collision=" << (s.show_collision ? 1 : 0) << "\n";
     out << "dev_tools=" << (s.dev_tools ? 1 : 0) << "\n";
     out << "minimize_on_play=" << (s.minimize_on_play ? 1 : 0) << "\n";
+    out << "check_updates=" << (s.check_updates ? 1 : 0) << "\n";
     out << "last_game=" << s.last_game << "\n";
     out << "last_played=" << s.last_played << "\n";
     out << "last_source=" << s.last_source << "\n";
@@ -256,9 +256,17 @@ std::vector<SaveInfo> list_saves() {
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(saves_dir(), ec)) {
         const std::string name = path_to_utf8(e.path().filename());
-        if (!ends_with_icase(name, ".usa")) continue;
+        // Lapifors' own saves (the original game's .usa files can't be loaded).
+        if (!ends_with_icase(name, ".lapsave")) continue;
+        const std::string stem = name.substr(0, name.size() - 8);
         const auto t = fs::last_write_time(e.path(), ec);
-        found.push_back({t, {name.substr(0, name.size() - 4), format_time(t)}});
+        std::string label = stem;
+        if (stem.size() > 4 && (stem.compare(0, 4, "Save") == 0 || stem.compare(0, 4, "save") == 0)) {
+            const std::string n = stem.substr(4);
+            if (n == "0") label = "Autosave";
+            else if (n.find_first_not_of("0123456789") == std::string::npos) label = "Slot " + n;
+        }
+        found.push_back({t, {label, format_time(t)}});
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     std::vector<SaveInfo> out;
@@ -275,7 +283,6 @@ std::vector<std::string> run_arguments(const Settings& s) {
         a.push_back(s.resolution);
     }
     if (s.debug_console) a.push_back("--debug-console");
-    if (s.show_collision) a.push_back("--show-collision");
     if (s.dev_tools) a.push_back("--dev-tools");
     return a;
 }

@@ -46,19 +46,23 @@ makes as `build/Lapifors.app`) and the launcher opens:
   launcher imports it (the same as `lapifors import`; EU discs ask for a language)
   and then offers **Play**.
 - **Settings:** window or full screen, resolution (the same sizes as the game's own
-  Video options), the dev tools menu, the developer console, collision shapes, and
-  whether the launcher minimises while you play. They are passed to `lapifors run` (the Settings tab shows the
-  command) and saved in `launcher.ini` in the per-user data folder.
+  Video options), the dev tools menu, the developer console, and whether the
+  launcher minimises while you play. They are passed to `lapifors run` and saved in
+  `launcher.ini` in the per-user data folder.
 - **Game files:** check the imported files against the import's checksums, import
   again (saved games and settings are kept), remove the data, open the data and
-  saves folders.
+  saves folders, and see your saved games.
 - **Logs:** the game's output, live while it runs; each run is kept in `logs/`.
+- **Updates:** the launcher looks for a newer release on GitHub (at start, or with
+  *Check now*) and, for a downloaded package, installs it after checking its SHA-256.
+  `lapifors launcher --update` does the same from a terminal. A copy built from source
+  only says that a release is out. How releases are made: [docs/RELEASING.md](docs/RELEASING.md).
 - Tabs for *Philosopher's Stone* and *Chamber of Secrets*, which are still to come.
 
 Its rabbit icon and backdrops are painted by code (`src/launcher/art.cpp`), so the
-repository holds no images; its fonts (Cinzel and Lato, SIL Open Font License) are
-downloaded when building. `lapifors launcher --screenshot FILE` draws it without a
-window.
+repository holds no images; its fonts (EB Garamond and Fira Sans, SIL Open Font
+License) are downloaded when building. `lapifors launcher --screenshot FILE` draws it
+without a window.
 
 ## Playing
 
