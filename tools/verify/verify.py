@@ -248,6 +248,7 @@ EXPRS = {
     "effects-settle": r"effects-settle\s+([\d.]+)" + _OPT,
     "pawn-class": r"pawn-class\s+(\S+)" + _OPT,
     "effect": r"effect\s+(\S+)\s+(\d+)(?:\s+reach\s+([\d.]+))?" + _OPT,
+    "effect-tip": r"effect-tip\s+(\S+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([\d.]+)" + _OPT,
     "no-effect": r"no-effect\s+(\S+)" + _OPT,
     "fire-texture": r"fire-texture\s+(\S+)" + _OPT,
     "effect-blend": r"effect-blend\s+(\S+)\s+(\S+)" + _OPT,
@@ -483,6 +484,22 @@ def check(c: Check, log: Log) -> None:
         ok = best[2] is not None and best[0] >= need and best[1] >= need_reach
         detail = (f"{best[0]} live particles reaching {best[1]:.0f} units at {best[2]:.1f} s" if best[2] is not None
                   else "never seen with live particles")
+    elif verb == "effect-tip":
+        # The effect's farthest live particle comes within R of a point: it
+        # reaches the right place, not only far enough.
+        want, radius = [float(g[1]), float(g[2]), float(g[3])], float(g[4])
+        best = None
+        for s in log.samples:
+            if not in_span(s["t"], times):
+                continue
+            for e in s.get("effects", []):
+                if (ieq(e["class"], g[0]) or ieq(e["actor"], g[0])) and "far_at" in e:
+                    d = sum((a - b) ** 2 for a, b in zip(e["far_at"], want)) ** 0.5
+                    if best is None or d < best[0]:
+                        best = (d, e["far_at"], s["t"])
+        ok = best is not None and best[0] <= radius
+        detail = (f"farthest particle at ({best[1][0]:.0f},{best[1][1]:.0f},{best[1][2]:.0f}), {best[0]:.0f} units from the point at {best[2]:.1f} s"
+                  if best else "never seen with live particles")
     elif verb == "no-effect":
         seen = [(s["t"], e["particles"]) for s in log.samples if in_span(s["t"], times)
                 for e in s.get("effects", []) if ieq(e["class"], g[0]) or ieq(e["actor"], g[0])]

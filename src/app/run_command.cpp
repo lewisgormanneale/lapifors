@@ -150,7 +150,7 @@ private:
         if (material->source) {
             std::string error;
             if (auto m = unreal::resolve_material(rt_.packages(), *material->source.pkg, material->source.ref, error)) {
-                if (auto img = unreal::load_texture(rt_.packages(), m->texture, error)) {
+                if (auto img = unreal::load_texture(rt_.packages(), *m, error)) {
                     t.id = r_.add_texture(img->rgba, img->width, img->height);
                     fire_.add(*img, t.id);
                     t.masked = img->masked;

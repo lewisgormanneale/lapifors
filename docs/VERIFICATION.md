@@ -154,6 +154,7 @@ Checks (one line each; `by T` / `at T` / `from T` / `to T` bound the time):
 | `health OP N at T`, `fov OP N at T` | the pawn's Health / the view's horizontal FOV |
 | `effects-settle S [from T] [to T]` | no spawned effect kept live particles longer than S s |
 | `pawn-class CLASS at T` | the player's pawn was of CLASS |
+| `effect-tip ACTOR X Y Z R [from T] [to T]` | that effect's farthest live particle came within R units of (X,Y,Z): it reaches the right place, not only far enough (`effect ... reach` only measures distance) |
 | `no-effect ACTOR [from T] [to T]` | that effect (actor name or class) had no particles drawn in any sample of the span |
 | `fire-texture ACTOR [from T] [to T]` | that effect drew with a fire texture whose frame was partly lit (neither blank nor solid) and changed frame within the span |
 | `opacity ACTOR OP N [from T] [to T]` | a watched Lumos surface was drawn at an opacity (0 hidden, 1 solid) that compares, at some moment of the span |

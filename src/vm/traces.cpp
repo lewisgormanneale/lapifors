@@ -5,6 +5,7 @@
 // their shape (World::trace).
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -346,15 +347,38 @@ void World::fly_or_swim(Object* a, float dt) {
     for (std::size_t k = 0; k < 3 && k < vv.elems.size(); ++k) vv.elems[k] = Value::flt(vel[k]);
 }
 
-// PHYS_Trailer: stay on the owner (a spell charging on the wand tip follows
-// Harry; effects follow what spawned them).
+// PHYS_Trailer, as KW's AActor::physTrailer (Engine.dll 0x1047eba0): nothing
+// happens while the actor has a Base (a charged spell held on the wand-tip
+// bone keeps the rotation its own script gives it). A sprite only moves onto
+// its owner (plus PrePivot with bTrailerPrePivot) and keeps its rotation.
+// Anything else moves onto its owner and, unless bTrailerAllowRotation, turns:
+// to the owner's Rotation with bTrailerSameRotation, otherwise straight up
+// while the owner moves and away from its Velocity when it stands still.
 void World::trail_owner(Object* a) {
     Object* owner = prop(a, "Owner").o;
-    if (!owner || prop(owner, "bDeleteMe").as_bool()) return;
+    if (!owner || prop(a, "Base").o) return;
     Value& loc = prop(a, "Location");
     const Value& to = prop(owner, "Location");
-    for (std::size_t k = 0; k < 3 && k < loc.elems.size() && k < to.elems.size(); ++k) loc.elems[k] = to.elems[k];
-    if (prop(a, "bTrailerSameRotation").as_bool()) prop(a, "Rotation") = prop(owner, "Rotation");
+    constexpr int kDrawSprite = 1;
+    const bool sprite = prop(a, "DrawType").as_int() == kDrawSprite;
+    std::array<float, 3> pre{};
+    if (sprite && prop(a, "bTrailerPrePivot").as_bool()) pre = vec_of(prop(a, "PrePivot"));
+    for (std::size_t k = 0; k < 3 && k < loc.elems.size() && k < to.elems.size(); ++k)
+        loc.elems[k] = Value::flt(to.elems[k].as_float() + pre[k]);
+    if (sprite || prop(a, "bTrailerAllowRotation").as_bool()) return;
+    if (prop(a, "bTrailerSameRotation").as_bool()) {
+        prop(a, "Rotation") = prop(owner, "Rotation");
+        return;
+    }
+    const unreal::Vec3 v = vec_of(prop(owner, "Velocity"));
+    std::array<int, 3> r{16384, 0, 0};
+    if (v[0] != 0 || v[1] != 0 || v[2] != 0) {
+        const float to_rot = 32768.0f / 3.14159265358979f;
+        r = {static_cast<int>(std::atan2(-v[2], std::sqrt(v[0] * v[0] + v[1] * v[1])) * to_rot) & 0xffff,
+             static_cast<int>(std::atan2(-v[1], -v[0]) * to_rot) & 0xffff, 0};
+    }
+    Value& rot = prop(a, "Rotation");
+    for (std::size_t k = 0; k < 3 && k < rot.elems.size(); ++k) rot.elems[k] = Value::integer(r[k]);
 }
 
 // KW's spline paths (PHYS_Interpolating with an InterpolationManager): the

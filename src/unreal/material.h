@@ -30,6 +30,10 @@ struct ResolvedMaterial {
     // switches between: scripts step its Current (Glacius turns fire to ice).
     ObjectHandle material_switch;
     int switch_count = 0;
+    // A Shader's Opacity material, when it is another texture than the
+    // diffuse: its alpha is the drawn alpha (the Rictusempra crates' target
+    // sign is a solid yellow picture with the chevron cut out by RictuAlpha).
+    ObjectHandle opacity;
 };
 
 // Follows the material graph from `ref` in `pkg` to its diffuse texture,
@@ -53,5 +57,9 @@ struct RgbaImage {
 // Decodes a texture's largest available mip, finding its palette in another
 // package if it lives there.
 std::optional<RgbaImage> load_texture(PackageSet& set, ObjectHandle texture, std::string& error);
+
+// The texture a resolved material draws: its diffuse texture, with the alpha
+// of its Shader's Opacity texture when it has one of its own.
+std::optional<RgbaImage> load_texture(PackageSet& set, const ResolvedMaterial& material, std::string& error);
 
 }  // namespace lapifors::unreal

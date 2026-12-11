@@ -9,7 +9,9 @@ skip_cutscenes = true
 watch = ["RetractumSpell", "CarpeFlyEmitter", "RetractumTarget3"]
 sources = ["HGame.RetractumSpell.StatePreHit.BeginState: spawns its fxFlyParticleEffectClass (CarpeFlyEmitter for Ron), sets its LineExpression delegate to LineForFX and fTimeToFill to fTimeToHit",
            "Engine.Emitter (KW source in Engine.u): fTimeToFill, bAddOverTime, delegate coords LineExpression(float alpha) 'describes this line'; ParticleEmitter EParticleStartLocationShape has KW's PTLS_Line before PTLS_All",
-           "inferred: particles start at LineExpression(alpha) for alpha within the part filled so far"]
+           "inferred: particles start at LineExpression(alpha) for alpha within the part filled so far",
+           "HGame.RetractumSpell.StatePreHit.Tick turns the spell so its -Y points at the target; LineForFX lays the strand along -Y; the CarpeFlyEmitter (PHYS_Trailer, bTrailerSameRotation, DT_Particle) copies the spell's turn",
+           "Engine.dll AActor::physTrailer 0x1047eba0: does nothing while Base is set (the spell sits on the wand-tip bone), so the spell keeps its script turn"]
 inputs = [
   "key 13 20 20.2",
   "key 13 30 30.2",
@@ -25,3 +27,7 @@ expr = "spawned RetractumSpell by 48"
 [[check]]
 name = "the strand's particles reach out toward the target"
 expr = "effect CarpeFlyEmitter 3 reach 300 by 48"
+
+[[check]]
+name = "the strand ends at the target, not above Ron (Lewis 2026-12-11: it always pointed upwards)"
+expr = "effect-tip CarpeFlyEmitter -254 5753 1674 80 from 45 to 47"

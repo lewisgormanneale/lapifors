@@ -141,10 +141,13 @@ inline render::Mat4 actor_mesh_transform(vm::Runtime& rt, vm::Object* a, const s
     for (auto& c : scale) c *= draw_scale;
     // The mesh is drawn at Location + PrePivot (world space). KW's
     // Actor.bAlignBottom (with bCollideWorld) and bAlignBottomAlways move
-    // the mesh's origin to 5 units under the bottom of the collision
-    // cylinder and leave out the mesh's own Origin, whatever the mesh's
-    // bounds (Engine.dll USkeletalMeshInstance::ShouldBottomAlign 0x104e1760
-    // and BottomAlignMeshAdjust 0x104e17a0: (0, 0, -CollisionHeight - 5)).
+    // the mesh's origin to the bottom of the collision cylinder, 5 units
+    // lower still when the actor has physics, and leave out the height of
+    // the mesh's own Origin, whatever the mesh's bounds (Engine.dll
+    // USkeletalMeshInstance::ShouldBottomAlign 0x104e1760; MeshToWorld
+    // 0x104e8942..0x104e89a3: Z -= CollisionHeight, then -= 5 if Physics is
+    // not PHYS_None). Chests (PHYS_None) sat 5 units into the floor when the
+    // 5 was taken for every actor.
     // Without them the mesh origin is at Location. Character meshes have
     // their feet at the mesh origin, so the player's characters (bAlignBottom
     // off) set PrePivot.Z = -42 instead.
@@ -153,7 +156,7 @@ inline render::Mat4 actor_mesh_transform(vm::Runtime& rt, vm::Object* a, const s
     const render::Mat4* local = &mesh.local;
     if (rt.prop(a, "bAlignBottomAlways").as_bool() ||
         (rt.prop(a, "bAlignBottom").as_bool() && rt.prop(a, "bCollideWorld").as_bool())) {
-        pivot[2] -= rt.prop(a, "CollisionHeight").as_float() + vm::cylinder_drop(rt, a) + 5.0f;
+        pivot[2] -= rt.prop(a, "CollisionHeight").as_float() + vm::cylinder_drop(rt, a) + (rt.prop(a, "Physics").as_int() != 0 ? 5.0f : 0.0f);
         local = &mesh.local_without_origin;
     }
     for (std::size_t i = 0; i < 3; ++i) location[i] += pivot[i];
