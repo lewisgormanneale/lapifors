@@ -65,6 +65,28 @@ public:
                      quote(actor).c_str(), quote(name).c_str(), quote(value).c_str(), found ? "true" : "false");
     }
 
+    // A sound a script started: how loud it starts for the listener (its
+    // volume, scaled by distance fall-off unless it plays flat).
+    void sound(float t, vm::Runtime& rt, const vm::SoundRequest& r, const vm::SoundSystem::Listener& l) {
+        if (!out_ || !r.sound) return;
+        float gain = r.volume, dist = -1;
+        if (r.actor && !r.no3d) {
+            const vm::Value& loc = rt.prop(r.actor, "Location");
+            if (loc.elems.size() >= 3 && l.valid) {
+                const std::array<float, 3> at{loc.elems[0].as_float(), loc.elems[1].as_float(), loc.elems[2].as_float()};
+                dist = std::sqrt((at[0] - l.location[0]) * (at[0] - l.location[0]) +
+                                 (at[1] - l.location[1]) * (at[1] - l.location[1]) +
+                                 (at[2] - l.location[2]) * (at[2] - l.location[2]));
+                if (r.attenuate) gain *= vm::SoundSystem::spatialize(l, at, r.radius > 0 ? r.radius : 80).gain;
+            } else if (loc.elems.size() >= 3) {
+                gain = 0;  // no listener yet: held silent until there is one, then placed
+            }
+        }
+        std::fprintf(out_, "{\"t\":%.3f,\"k\":\"sound\",\"sound\":%s,\"actor\":%s,\"flat\":%s,\"dist\":%.0f,\"radius\":%.0f,\"gain\":%.4f}\n", t,
+                     quote(vm::name_text(r.sound->name)).c_str(), quote(r.actor ? vm::name_text(r.actor->name) : std::string()).c_str(),
+                     r.no3d ? "true" : "false", dist, r.radius, gain);
+    }
+
     // The text lines the run's last frame drew, each marked when a later
     // picture covers it (what a player would not see).
     void texts(float t, const vm::DrawList& frame) {

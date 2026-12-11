@@ -94,6 +94,7 @@ public:
         float gain = 1, pan = 0;  // pan: -1 left .. 1 right
     };
     static Mix spatialize(const Listener& l, const std::array<float, 3>& location, float radius);
+    const Listener& listener() const { return listener_; }
 
 private:
     struct Voice {
@@ -110,6 +111,9 @@ private:
         float occlusion = 1, occlusion_target = 1;  // radius scale
         float next_occlusion_check = 0;
         float distance = 0;
+        // Started before there was a listener (a level's first tick): silent
+        // until the first one, then placed (or dropped if out of earshot).
+        bool awaiting_listener = false;
         std::array<float, 3> velocity{};  // its actor's
         media::Mixer::Gains gains;
     };

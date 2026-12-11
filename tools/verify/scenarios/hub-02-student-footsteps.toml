@@ -1,0 +1,23 @@
+id = "hub-02-student-footsteps"
+title = "Students' footsteps fade with distance; Harry's own play flat"
+covers = ["HP3_InsideHub", "Actor.PlayOwnedSound", "PlayerController.ClientHearSound", "KWPawn.PlayFootStepsSound"]
+reports = ["Lewis 2026-12-11: for every load of interior I can hear the footsteps of all students"]
+expect = "pass"
+start = "map:HP3_InsideHub"
+seconds = 14
+skip_cutscenes = true
+sources = [
+  "script: KWPawn.PlayFootStepsSound plays PlayOwnedSound(snd, SLOT_None, FootstepVolume, true, FootstepRadius, pitch) with Attenuate left out (false); HPGenericStudent FootstepVolume 0.6, FootstepRadius 100",
+  "binary: Engine.dll APlayerController::ClientHearSound (0x104d3800): without Attenuate the sound gets SF_No3D only when No3D is set or its actor IsOwnedBy the local player's GetViewTarget (Harry); otherwise it is a 3D sound",
+  "binary: ALAudio.dll PlaySound (0x100098c0): only SF_No3D skips 3D placement; 3D sources fall off as AL_INVERSE_DISTANCE_CLAMPED with the reference distance at the sound's radius",
+]
+watch = []
+inputs = []
+
+[[check]]
+name = "a student's footsteps more than 1000 units away are faint"
+expr = "sound-gain footstep HPGenericStudent <= 0.05 beyond 1000 radius 100"
+
+[[check]]
+name = "Harry's own footsteps play flat at full volume"
+expr = "sound-gain footstep harry >= 0.9"

@@ -491,16 +491,18 @@ void World::fire_anim_notify(Object* actor, const AnimNotifyEntry& e) {
     if (!n || !n->cls) return;
     const std::string& cls = name_text(n->cls->name);
     if (iequals(cls, "AnimNotify_Sound")) {
-        // Engine's native sound notify: Sound, Volume, Radius.
+        // UAnimNotify_Sound::Notify (KW Engine.dll 0x104e9440) hands the
+        // sound straight to the audio device at the owner's location: its
+        // Volume as it is, its Radius (0: GAudioDefaultRadius), pitch 1 and
+        // no flags, so always a 3D sound.
         if (!rt.play_sound || !prop(n, "Sound").o) return;
         SoundRequest q;
         q.actor = actor;
         q.sound = prop(n, "Sound").o;
         q.slot = 0;
-        const float volume = prop(n, "Volume").as_float();
-        q.volume = volume > 0 ? volume : prop(actor, "TransientSoundVolume").as_float();
-        const float radius = prop(n, "Radius").as_float();
-        q.radius = radius > 0 ? radius : prop(actor, "TransientSoundRadius").as_float();
+        q.volume = prop(n, "Volume").as_float();
+        q.radius = static_cast<float>(prop(n, "Radius").as_int());
+        q.pitch = 1;
         rt.play_sound(q);
     } else if (iequals(cls, "AnimNotify_Script")) {
         if (const NameId fn = prop(n, "NotifyName").i) rt.call(actor, name_text(fn), {});
@@ -2117,8 +2119,17 @@ SoundRequest sound_request(Runtime& rt, Frame& f, Object* self, Args& a, bool ow
     q.no_override = given(3) && a[3]->as_bool();
     q.radius = given(4) ? a[4]->as_float() : rt.prop(self, "TransientSoundRadius").as_float();
     q.pitch = given(5) ? a[5]->as_float() : rt.prop(self, "TransientSoundPitch").as_float();
-    q.attenuate = given(6) ? a[6]->as_bool() : !owned;
+    const bool attenuate = given(6) && a[6]->as_bool();
     q.no3d = given(7) && a[7]->as_bool();
+    // APlayerController::ClientHearSound (KW Engine.dll 0x104d3800): a sound
+    // played without Attenuate is heard flat (SF_No3D) only when No3D is set
+    // or its actor is owned by the local player's view target (Harry's own
+    // footsteps); anyone else's is a normal 3D sound, and ALAudio fades
+    // every 3D sound with distance. Attenuate itself never turns fall-off off.
+    if (!attenuate && !q.no3d && self && rt.world && W(rt).owned_by(self, W(rt).local_view_target()))
+        q.no3d = true;
+    q.attenuate = !q.no3d;
+    (void)owned;
     return q;
 }
 
@@ -2531,7 +2542,7 @@ void register_engine_natives(Runtime& rt) {
     });
     // PlaySound(Sound, Slot, Volume, bNoOverride, Radius, Pitch, Attenuate,
     // No3D): arguments left out take the actor's TransientSound* defaults
-    // (SLOT_Misc for the slot); PlayOwnedSound does not attenuate unless asked.
+    // (SLOT_Misc for the slot).
     A(PlaySound) {
         USE;
         if (rt.world && a[0]->o) W(rt).start_speech(self, a[0]->o);

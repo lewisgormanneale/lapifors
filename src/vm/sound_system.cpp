@@ -197,6 +197,12 @@ void SoundSystem::play(const SoundRequest& r, media::Mixer::Clip clip) {
     v.occlusion = v.occlusion_target = occluded(v) ? kOccludedRadius : 1.0f;
     v.next_occlusion_check = time_ + kOcclusionInterval;
     v.gains = gains_for(v);
+    // A level's first tick runs before the camera has a place, and a sound
+    // heard from nowhere would play at full volume however far away it is.
+    if (located && !listener_.valid && !r.no3d) {
+        v.awaiting_listener = true;
+        v.gains.left = v.gains.right = 0;
+    }
     v.id = mixer_.play(std::move(clip), v.gains);
     if (!v.id) return;
     if (r.actor && r.slot != 0) slots_[{r.actor, r.slot}] = v.id;
@@ -336,6 +342,26 @@ void SoundSystem::update(World* world, const Listener& listener, float dt,
         }
         if (actor_location(v.actor, v.location)) vec3(rt_.prop(v.actor, "Velocity"), v.velocity);
         else v.velocity = {};
+        if (v.awaiting_listener) {
+            if (!listener_.valid) {
+                ++it;
+                continue;
+            }
+            v.awaiting_listener = false;
+            const float dx = v.location[0] - listener_.location[0], dy = v.location[1] - listener_.location[1],
+                        dz = v.location[2] - listener_.location[2];
+            const float max = v.radius * kMaxRadiusMultiplier;
+            if (dx * dx + dy * dy + dz * dz > max * max) {
+                mixer_.stop(v.id);
+                if (v.slot) {
+                    auto s = slots_.find({v.actor, v.slot});
+                    if (s != slots_.end() && s->second == v.id) slots_.erase(s);
+                }
+                it = voices_.erase(it);
+                continue;
+            }
+            v.occlusion = v.occlusion_target = occluded(v) ? kOccludedRadius : 1.0f;
+        }
         if (time_ >= v.next_occlusion_check) {
             v.occlusion_target = occluded(v) ? kOccludedRadius : 1.0f;
             v.next_occlusion_check = time_ + kOcclusionInterval;
@@ -369,6 +395,7 @@ void SoundSystem::clear_level() {
     paused_ = false;
     world_ = nullptr;
     have_last_listener_ = false;
+    listener_.valid = false;  // the old level's camera says nothing about the new one
 }
 
 int SoundSystem::play_music(media::Mixer::Clip clip, float fade_in, bool loop) {

@@ -45,6 +45,7 @@ GameEngine::GameEngine(Runtime& rt) : rt_(rt), sound_(rt, mixer_), canvas_(rt), 
     rt.player_command = [this](std::string_view c) { exec_player_command(c); };
     rt.play_sound = [this](const SoundRequest& r) {
         if (fast_forwarding_) return;  // a skipped cutscene runs silently
+        if (on_sound) on_sound(r);
         if (media::Mixer::Clip clip = sound_clip(r.sound)) sound_.play(r, std::move(clip));
     };
     rt.stop_sound = [this](Object* actor, Object* sound) { sound_.stop(actor, sound); };
