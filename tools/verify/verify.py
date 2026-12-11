@@ -237,6 +237,7 @@ EXPRS = {
     "prop": r"prop\s+(\S+)\.(\S+)\s+(==|!=|<=|>=|<|>|~|contains)\s+(.+?)" + _OPT,
     "near": r"near\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([\d.]+)" + _OPT,
     "moved": r"moved\s+([\d.]+)" + _OPT,
+    "view-moved": r"view-moved\s+([\d.]+)" + _OPT,
     "turned": r"turned\s+([\d.]+)" + _OPT,
     "menu": r"menu\s+(\S+)" + _OPT,
     "animates": r"animates" + _OPT,
@@ -399,6 +400,13 @@ def check(c: Check, log: Log) -> None:
             ok, detail = d >= float(g[0]), f"moved {d:.0f} units from {a['t']:.1f} to {b['t']:.1f} s"
         else:
             detail = "no pawn samples there"
+    elif verb == "view-moved":
+        # The camera travelled at least D units in total over the span.
+        lo, hi = times.get("from", 0), times.get("to", log.end)
+        views = [x["view"] for x in log.samples if lo <= x["t"] <= hi and x.get("view")]
+        d = sum(math.dist(p, q) for p, q in zip(views, views[1:]))
+        ok = d >= float(g[0])
+        detail = f"the view travelled {d:.0f} units over {len(views)} samples"
     elif verb == "menu":
         s = log.sample_at(times.get("at", times.get("by", log.end)))
         shown = (s or {}).get("menu", "none")
