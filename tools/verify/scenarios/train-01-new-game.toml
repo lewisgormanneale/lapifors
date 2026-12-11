@@ -4,6 +4,7 @@ covers = ["HP3_Adv1Express", "front end", "new game"]
 start = "new-game"
 seconds = 66
 skip_cutscenes = true
+watch = ["KWCutTextController"]
 inputs = [
   "key 13 45 45.2",   # Enter skips the intro cutscene
   "key 87 58 62",     # W: walk forward along the corridor (into the Alohomora tutorial at ~61 s)
@@ -12,6 +13,14 @@ inputs = [
 [[check]]
 name = "the train level starts from New Game"
 expr = "level HP3_Adv1Express by 20"
+
+[[check]]
+name = "skipping the intro shows the game's bypass hourglass"
+expr = "state KWCutTextController Hourglass from 45 to 57"
+
+[[check]]
+name = "the hourglass goes when the intro is over"
+expr = "state KWCutTextController None from 45.5 to 57"
 
 [[check]]
 name = "the player controls Harry after the intro"

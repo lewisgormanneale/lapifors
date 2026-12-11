@@ -923,6 +923,13 @@ void GameEngine::exec_player_command(std::string_view command) {
             for (Object* a : world_->actors)
                 if (a && a->is_a(cut) && rt_.prop(a, "bInCutScene").as_bool() && rt_.prop(a, "bNoBypass").as_bool()) {
                     fast_forwarding_ = true;
+                    // As the game's own bypass (KWCutScene.ForceFinish): the
+                    // HUD's cutscene text shows its hourglass (on a black
+                    // screen) while the cutscene is run through.
+                    Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
+                    Object* hud = controller ? rt_.prop(controller, "myHUD").o : nullptr;
+                    if (Object* text = hud && hud->cls->find_property(intern("CutTextController")) ? rt_.prop(hud, "CutTextController").o : nullptr)
+                        rt_.call(text, "ShowBypass", {});
                     return;
                 }
     Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
