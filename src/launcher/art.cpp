@@ -14,7 +14,7 @@ namespace {
 struct V2 {
     float x, y;
 };
-V2 operator+(V2 a, V2 b) { return {a.x + b.x, a.y + b.y}; }
+[[maybe_unused]] V2 operator+(V2 a, V2 b) { return {a.x + b.x, a.y + b.y}; }
 V2 operator-(V2 a, V2 b) { return {a.x - b.x, a.y - b.y}; }
 V2 operator*(V2 a, float s) { return {a.x * s, a.y * s}; }
 float dot(V2 a, V2 b) { return a.x * b.x + a.y * b.y; }
@@ -212,9 +212,9 @@ Image rabbit_icon(int size, bool app_tile) {
 }
 
 // ---------------------------------------------------------------------------
-// Backdrops: a night sky and a moon behind each game's subject. Prisoner of
-// Azkaban has a great black dog on a crag, Chamber of Secrets a serpent on a pillar,
-// Philosopher's Stone the stone itself.
+// Backdrops. Prisoner of Azkaban: a full moon over the moors. Chamber of
+// Secrets: the sword of Gryffindor standing in a flooded stone chamber.
+// Philosopher's Stone: the stone, glowing, at dusk.
 
 namespace {
 
@@ -222,8 +222,7 @@ struct Theme {
     C3 sky_top, sky_mid, horizon;
     C3 moon, glow;
     V2 moon_pos;      // x as a fraction of width, y of height
-    float moon_r;     // fraction of height
-    float crescent;   // 0 = full moon; >0 shadows one side
+    float moon_r;     // fraction of height; 0 for no moon
     C3 land, far, mist, cloud;
     float stars;      // 0..1
     std::uint32_t seed;
@@ -232,173 +231,140 @@ struct Theme {
 Theme theme_for(Scene s) {
     switch (s) {
         case Scene::Azkaban:
-            return {hex(0x04060F), hex(0x10182E), hex(0x2C3654), hex(0xF1EEDF), hex(0x8C9CC8), {0.665f, 0.30f}, 0.175f, 0,
+            return {hex(0x04060F), hex(0x10182E), hex(0x2C3654), hex(0xF1EEDF), hex(0x8C9CC8), {0.68f, 0.34f}, 0.165f,
                     hex(0x05060B), hex(0x0E1322), hex(0x5A6585), hex(0x707C9E), 0.9f, 3};
         case Scene::Stone:
-            return {hex(0x0A0612), hex(0x2A1426), hex(0x7A3A2E), hex(0xFFF0D8), hex(0xC08060), {0.82f, 0.17f}, 0.0f, 0,
+            return {hex(0x0A0612), hex(0x2A1426), hex(0x7A3A2E), hex(0xFFF0D8), hex(0xC08060), {0, 0}, 0,
                     hex(0x0B0608), hex(0x1E0F16), hex(0x8A5048), hex(0x9A6058), 0.6f, 11};
         case Scene::Chamber:
-            return {hex(0x020806), hex(0x0A1D19), hex(0x22443A), hex(0xE4F2E2), hex(0x6FD0A0), {0.655f, 0.27f}, 0.16f, 0.55f,
-                    hex(0x030806), hex(0x0A1914), hex(0x3E6A5A), hex(0x4A7A6A), 0.7f, 29};
+            return {hex(0x020806), hex(0x0A1D19), hex(0x22443A), hex(0xE4F2E2), hex(0x6FD0A0), {0, 0}, 0,
+                    hex(0x030806), hex(0x0A1914), hex(0x3E6A5A), hex(0x4A7A6A), 0, 29};
     }
     return theme_for(Scene::Azkaban);
 }
 
-// ---- the black dog ----
-
-// A great shaggy dog standing side on, facing left, head up. About 1.2 wide
-// and 1 tall; its feet are at y = 0.45.
-float dog_shape(V2 p, std::uint32_t seed) {
-    float d = sd_capsule(p, {-0.22f, -0.01f}, {0.28f, -0.02f}, 0.17f, 0.15f);             // body
-    d = smin(d, sd_circle(p, {-0.24f, 0.03f}, 0.18f), 0.06f);                              // deep chest
-    d = smin(d, sd_circle(p, {0.28f, 0.0f}, 0.16f), 0.06f);                                // haunch
-    d = smin(d, sd_capsule(p, {-0.28f, -0.05f}, {-0.42f, -0.27f}, 0.13f, 0.10f), 0.05f);   // neck
-    d = smin(d, sd_ellipse(p, {-0.48f, -0.31f}, {0.12f, 0.10f}, 6), 0.04f);                // head
-    d = smin(d, sd_capsule(p, {-0.55f, -0.29f}, {-0.69f, -0.245f}, 0.062f, 0.038f), 0.04f);  // muzzle
-    d = smin(d, sd_capsule(p, {-0.43f, -0.38f}, {-0.40f, -0.49f}, 0.042f, 0.008f), 0.02f);   // ears
-    d = smin(d, sd_capsule(p, {-0.48f, -0.39f}, {-0.48f, -0.50f}, 0.038f, 0.008f), 0.02f);
-    d = smin(d, sd_capsule(p, {-0.28f, 0.12f}, {-0.30f, 0.42f}, 0.058f, 0.038f), 0.04f);   // forelegs
-    d = smin(d, sd_capsule(p, {-0.16f, 0.12f}, {-0.15f, 0.42f}, 0.052f, 0.036f), 0.04f);
-    d = smin(d, sd_capsule(p, {0.30f, 0.03f}, {0.36f, 0.22f}, 0.12f, 0.06f), 0.04f);      // hind legs
-    d = smin(d, sd_capsule(p, {0.36f, 0.22f}, {0.32f, 0.42f}, 0.045f, 0.036f), 0.02f);
-    d = smin(d, sd_capsule(p, {0.17f, 0.05f}, {0.22f, 0.24f}, 0.09f, 0.05f), 0.04f);
-    d = smin(d, sd_capsule(p, {0.22f, 0.24f}, {0.20f, 0.42f}, 0.045f, 0.036f), 0.02f);
-    for (float fx : {-0.30f, -0.15f, 0.32f, 0.20f})                                       // paws
-        d = smin(d, sd_capsule(p, {fx, 0.425f}, {fx - 0.05f, 0.432f}, 0.036f, 0.03f), 0.02f);
-    d = smin(d, sd_capsule(p, {0.42f, -0.08f}, {0.55f, 0.05f}, 0.055f, 0.045f), 0.03f);   // tail, hanging
-    d = smin(d, sd_capsule(p, {0.55f, 0.05f}, {0.57f, 0.22f}, 0.045f, 0.018f), 0.03f);
-    // Shaggy fur: fine hanging strands, longest under the belly, on the neck and the tail.
-    const float strands = fbm(p.x * 70, p.y * 10, 3, seed + 200) - 0.5f;
-    const float belly = smoothstep(0.08f, 0.16f, p.y) * (1 - smoothstep(0.24f, 0.30f, p.y)) * (p.x > -0.35f && p.x < 0.3f ? 1.0f : 0.0f);
-    const float ruff = (p.x > -0.46f && p.x < -0.18f && p.y > -0.3f && p.y < 0.12f) ? 1.0f : 0.0f;
-    const float tail = p.x > 0.42f ? 1.0f : 0.0f;
-    const float shag = 0.008f + 0.03f * belly + 0.016f * ruff + 0.016f * tail;
-    return d + strands * shag * 2.5f;
-}
-
-// ---- the basilisk ----
-
-// A great serpent rearing up from its coils, head turned left, jaws open on
-// its fangs. Local units: its coils lie on the floor at y = 0.55.
-struct Serpent {
-    std::vector<V2> pts;      // the spine, tail first
-    std::vector<float> rad;   // its radius along the spine
-};
-
-V2 catmull(V2 a, V2 b, V2 c, V2 d, float t) {
-    const float t2 = t * t, t3 = t2 * t;
-    return (b * 2 + (c - a) * t + (a * 2 - b * 5 + c * 4 - d) * t2 + (b * 3 - a - c * 3 + d) * t3) * 0.5f;
-}
-
-Serpent make_serpent() {
-    const V2 ctl[] = {{0.62f, 0.52f}, {0.40f, 0.58f}, {0.10f, 0.61f}, {-0.22f, 0.57f}, {-0.34f, 0.49f},
-                      {-0.16f, 0.43f}, {0.14f, 0.44f}, {0.28f, 0.34f}, {0.24f, 0.14f}, {0.10f, -0.02f},
-                      {0.06f, -0.18f}, {0.02f, -0.31f}, {-0.07f, -0.41f}, {-0.16f, -0.45f}};
-    const int n = static_cast<int>(std::size(ctl));
-    Serpent s;
-    for (int i = 0; i + 1 < n; ++i) {
-        const V2 a = ctl[std::max(i - 1, 0)], b = ctl[i], c = ctl[i + 1], d = ctl[std::min(i + 2, n - 1)];
-        for (int k = 0; k < 10; ++k) s.pts.push_back(catmull(a, b, c, d, static_cast<float>(k) / 10));
+// Signed distance to a polygon (negative inside), any shape.
+float sd_polygon(V2 p, const V2* v, int n) {
+    float d = dot(p - v[0], p - v[0]);
+    float s = 1;
+    for (int i = 0, j = n - 1; i < n; j = i, i++) {
+        const V2 e = v[j] - v[i], w = p - v[i];
+        const V2 b = w - e * clamp01(dot(w, e) / dot(e, e));
+        d = std::min(d, dot(b, b));
+        const bool c1 = p.y >= v[i].y, c2 = p.y < v[j].y, c3 = e.x * w.y > e.y * w.x;
+        if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s;
     }
-    s.pts.push_back(ctl[n - 1]);
-    const std::size_t m = s.pts.size();
-    for (std::size_t i = 0; i < m; ++i) {
-        const float t = static_cast<float>(i) / static_cast<float>(m - 1);
-        s.rad.push_back(0.012f + 0.068f * smoothstep(0.0f, 0.3f, t) - 0.014f * smoothstep(0.8f, 1.0f, t));
-    }
-    return s;
+    return s * std::sqrt(d);
 }
 
-// The head, facing left: a long wedge of a skull with a heavy brow, the lower
-// jaw dropped, two long fangs. About 0.3 long; the skull sits at (-0.20, -0.46).
-float basilisk_head(V2 p) {
-    float d = sd_ellipse(p, {-0.21f, -0.465f}, {0.10f, 0.068f}, 6);                         // skull
-    d = smin(d, sd_capsule(p, {-0.24f, -0.475f}, {-0.45f, -0.445f}, 0.055f, 0.022f), 0.04f);  // upper jaw
-    d = smin(d, sd_capsule(p, {-0.22f, -0.53f}, {-0.36f, -0.50f}, 0.026f, 0.012f), 0.025f);    // brow
-    d = smin(d, sd_capsule(p, {-0.20f, -0.42f}, {-0.40f, -0.30f}, 0.036f, 0.014f), 0.03f);     // lower jaw
-    // Fangs: two long ones from the upper jaw, short ones below.
-    d = std::min(d, sd_capsule(p, {-0.405f, -0.425f}, {-0.40f, -0.35f}, 0.012f, 0.0015f));
-    d = std::min(d, sd_capsule(p, {-0.345f, -0.43f}, {-0.338f, -0.37f}, 0.010f, 0.0015f));
-    d = std::min(d, sd_capsule(p, {-0.36f, -0.34f}, {-0.365f, -0.385f}, 0.007f, 0.0015f));
-    d = std::min(d, sd_capsule(p, {-0.30f, -0.37f}, {-0.302f, -0.405f}, 0.006f, 0.0015f));
-    return d;
+// ---- the sword ----
+
+// Polished silver: dark to bright with how much a surface faces the light.
+C3 silver(float lit) {
+    lit = clamp01(lit);
+    C3 c = mix(hex(0x1C2024), hex(0x8C949A), smoothstep(0.0f, 0.6f, lit));
+    return mix(c, hex(0xF4F7F8), smoothstep(0.6f, 1.0f, lit));
 }
 
-// Green light from the upper left, a little in front; the rest in shadow.
-C3 serpent_lit(C3 base, V2 n, float nz, const Theme& t) {
-    const float key = clamp01(-0.55f * n.x - 0.45f * n.y + 0.55f * nz);
-    const float rim = std::pow(clamp01(1 - nz), 3.0f) * clamp01(0.3f - n.x);
-    return base * (0.12f + 1.0f * key) + t.glow * (0.08f * key + 0.25f * rim);
+// A cabochon ruby of radius r at c.
+bool ruby(Px& px, V2 p, V2 c, V2 r, float pix) {
+    const float d = sd_ellipse(p, c, r);
+    const float cov = coverage(d, pix);
+    if (cov <= 0) return false;
+    px.over(hex(0x2A2E33), coverage(d - 0.012f, pix));  // the silver setting
+    const V2 q{(p.x - c.x) / r.x, (p.y - c.y) / r.y};
+    C3 col = mix(hex(0xE0303A), hex(0x400810), smoothstep(0.0f, 1.0f, len(q - V2{0.2f, 0.25f})));
+    col = col + hex(0xFF8080) * (0.5f * std::exp(-len(q - V2{0.25f, 0.35f}) / 0.25f));          // light inside
+    col = col + hex(0xFFFFFF) * (0.9f * coverage(sd_ellipse(q, {-0.35f, -0.4f}, {0.22f, 0.13f}, 30), pix / r.x));  // gleam
+    px.over(col, cov);
+    return true;
 }
 
-void paint_serpent(Px& px, const Serpent& s, V2 p, float pix, const Theme& t, std::uint32_t seed) {
-    const std::size_t m = s.pts.size();
-    float best = 0;
-    V2 normal{0, 0};
-    float along = 0, across = 0;
-    float under = 0;  // shade where a later coil lies over an earlier one
-    for (std::size_t i = 0; i + 1 < m; ++i) {
-        const V2 a = s.pts[i], b = s.pts[i + 1];
-        const V2 pa = p - a, ba = b - a;
-        const float h = clamp01(dot(pa, ba) / dot(ba, ba));
-        const V2 c = a + ba * h;
-        const float r = mixf(s.rad[i], s.rad[i + 1], h);
-        const float dist = len(p - c) - r;
-        const float cov = coverage(dist, pix);
+// The sword, point down. Local units: the pommel's top at y = -0.60, the
+// guard at y = 0, the blade running down past y = 1.2.
+void paint_sword(Px& px, V2 p, float pix, float floor_y, const Theme& t) {
+    if (p.y > floor_y) return;  // the point is in the water
+    // The blade, with a ridge down the middle: the left face catches the light.
+    {
+        const float y = p.y;
+        const float hw = y < 1.05f ? mixf(0.058f, 0.044f, clamp01((y - 0.06f) / 1.0f)) : 0.044f * clamp01((1.25f - y) / 0.2f);
+        const float d = std::max(std::abs(p.x) - hw, 0.04f - y);
+        const float cov = coverage(d, pix);
         if (cov > 0) {
-            best = std::max(best, cov);
-            normal = (p - c) * (1 / std::max(r, 1e-4f));
-            along = static_cast<float>(i) + h;
-            const V2 side{-ba.y, ba.x};
-            across = dot(p - c, side) / std::max(len(side) * r, 1e-6f);
-            under = 0;
-        } else if (best > 0 && static_cast<float>(i) > along + 12) {
-            under = std::max(under, std::exp(-dist / 0.02f));
+            const float s = p.x / std::max(hw, 1e-4f);  // -1..1 across
+            const float along = 0.55f + 0.35f * std::sin(y * 3.2f + 0.8f) + 0.15f * std::sin(y * 11.0f);
+            float lit = s < 0 ? 0.55f + 0.35f * along : 0.18f + 0.3f * along;
+            lit += 0.5f * std::exp(-std::abs(s) / 0.06f);                      // the ridge
+            lit += 0.35f * smoothstep(0.85f, 1.0f, std::abs(s)) * (s < 0 ? 1.0f : 0.4f);  // the edges
+            C3 c = silver(lit) + t.glow * 0.04f;
+            // An engraving down the left face: short cuts like lettering.
+            if (s > -0.62f && s < -0.28f && y > 0.18f && y < 0.60f) {
+                // Letters: each a few thin strokes in a cell, with gaps between words.
+                const int cell = static_cast<int>((y - 0.18f) / 0.03f);
+                const float fy = std::fmod(y - 0.18f, 0.03f) / 0.03f;
+                if (cell % 7 != 6) {
+                    const float fx = (s + 0.62f) / 0.34f;
+                    float stroke = 1e9f;
+                    for (int k = 0; k < 3; ++k) {
+                        const V2 a{hash2(cell, 10 + k, 900), 0.15f + 0.7f * hash2(cell, 20 + k, 900)};
+                        const V2 b{hash2(cell, 30 + k, 900), 0.15f + 0.7f * hash2(cell, 40 + k, 900)};
+                        stroke = std::min(stroke, sd_capsule({fx, fy}, a, b, 0.05f, 0.05f));
+                    }
+                    c = c * (1 - 0.35f * coverage(stroke, pix * 12));
+                }
+            }
+            px.over(c, cov);
         }
     }
-    const C3 skin = mix(hex(0x2E3A24), hex(0x4C5A34), fbm(p.x * 20, p.y * 20, 3, seed + 300));
-    if (best > 0) {
-        const float nz = std::sqrt(clamp01(1 - dot(normal, normal)));
-        // Scales: a fine diamond lattice, and a paler belly along the inside.
-        const float u = along * 1.6f, w = across * 4.0f;
-        const float lattice = smoothstep(0.75f, 0.95f, std::max(std::abs(std::sin(u + w)), std::abs(std::sin(u - w))));
-        C3 c = skin * (1 - 0.22f * lattice);
-        c = mix(c, hex(0x6E6A44), 0.45f * smoothstep(0.55f, 0.95f, across));
-        c = serpent_lit(c, normal, nz, t) * (1 - 0.55f * under);
-        px.over(c, best);
+    // The grip: silver worked in bands, round.
+    {
+        const float d = sd_round_box(p - V2{0.0f, -0.25f}, {0.042f, 0.19f}, 0.02f);
+        const float cov = coverage(d, pix);
+        if (cov > 0) {
+            const float s = clamp01(std::abs(p.x) / 0.042f);
+            const float round = std::sqrt(clamp01(1 - s * s));
+            const float bands = 0.5f + 0.5f * std::sin(p.y * 90 + std::sin(p.x * 60) * 2);
+            const float lit = (0.25f + 0.6f * round) * (0.7f + 0.4f * bands) * (p.x < 0 ? 1.0f : 0.75f);
+            px.over(silver(lit), cov);
+        }
     }
-    // The head, scaled up round its skull so it is wider than the neck.
-    const V2 hc{-0.20f, -0.46f};
-    const float hs = 1.35f;
-    const auto head = [&](V2 q) { return basilisk_head(hc + (q - hc) * (1 / hs)) * hs; };
-    const float d = head(p);
-    const float cov = coverage(d, pix);
-    if (cov > 0) {
-        const float e = 0.003f;
-        const V2 g{head(p + V2{e, 0}) - d, head(p + V2{0, e}) - d};
-        const float gl = std::max(len(g), 1e-6f);
-        const float edge = smoothstep(-0.03f, 0.0f, d);
-        const V2 n = V2{g.x / gl, g.y / gl} * edge;
-        // Fangs are pale.
-        const V2 hq = hc + (p - hc) * (1 / hs);
-        const bool fang = hq.y > -0.43f && hq.y < -0.34f && hq.x < -0.29f && sd_capsule(hq, {-0.20f, -0.42f}, {-0.40f, -0.30f}, 0.036f, 0.014f) > 0;
-        const C3 base = fang ? hex(0xD8D2B8) : skin;
-        px.over(serpent_lit(base, n, 1 - edge, t), cov);
-        // Inside the open mouth: dark.
+    // The pommel, with a ruby set in it.
+    {
+        const float d = smin(sd_ellipse(p, {0.0f, -0.50f}, {0.075f, 0.085f}), sd_capsule(p, {0.0f, -0.46f}, {0.0f, -0.40f}, 0.035f, 0.05f), 0.02f);
+        const float cov = coverage(d, pix);
+        if (cov > 0) {
+            const V2 q{p.x / 0.075f, (p.y + 0.50f) / 0.085f};
+            const float lit = 0.35f + 0.55f * clamp01(-0.6f * q.x - 0.5f * q.y + 0.4f);
+            px.over(silver(lit), cov);
+        }
+        ruby(px, p, {0.0f, -0.505f}, {0.045f, 0.055f}, pix);
     }
-    // The eye: a narrow yellow slit under the brow.
-    const V2 eye_c = hc + (V2{-0.27f, -0.49f} - hc) * hs;
-    px.over(hex(0xE8D24A), coverage(sd_ellipse(p, eye_c, {0.022f, 0.007f}, 10), pix));
-    px.add(hex(0xE8D24A), 0.25f * std::exp(-len(p - eye_c) / 0.02f));
+    // The guard: a bar with knobs at its ends, a block in the middle, rubies.
+    {
+        float d = sd_round_box(p - V2{0.0f, 0.02f}, {0.28f, 0.026f}, 0.018f);
+        d = smin(d, sd_round_box(p - V2{0.0f, 0.03f}, {0.07f, 0.06f}, 0.02f), 0.02f);
+        d = smin(d, sd_circle(p, {-0.30f, 0.02f}, 0.045f), 0.03f);
+        d = smin(d, sd_circle(p, {0.30f, 0.02f}, 0.045f), 0.03f);
+        const float cov = coverage(d, pix);
+        if (cov > 0) {
+            const float top = clamp01(0.5f - (p.y - 0.02f) / 0.06f);
+            const float scroll = 0.5f + 0.5f * std::sin(p.x * 70) * std::sin(p.y * 70);
+            const float lit = (0.3f + 0.55f * top) * (0.75f + 0.3f * scroll) * (p.x < 0 ? 1.0f : 0.8f);
+            px.over(silver(lit), cov);
+        }
+        ruby(px, p, {-0.30f, 0.02f}, {0.026f, 0.026f}, pix);
+        ruby(px, p, {0.30f, 0.02f}, {0.026f, 0.026f}, pix);
+        ruby(px, p, {0.0f, 0.035f}, {0.024f, 0.03f}, pix);
+    }
 }
 
 // ---- the chamber ----
 
-// The chamber: stone walls, serpent-carved pillars, a flooded floor, green light.
+// Stone walls, serpent-carved pillars, a flooded floor, green light.
 struct Chamber {
     const Theme& t;
     float aspect, floor_v;
-    V2 light;  // the green glow's centre
+    V2 light;  // the light's centre
 
     float pillar(float X, float& local) const {
         const float xs[] = {0.22f, 0.50f, 0.93f};
@@ -429,16 +395,13 @@ struct Chamber {
             // A round pillar, a carved serpent winding up it.
             const float nz = std::sqrt(clamp01(1 - local * local));
             C3 p = t.far * (1.3f + 0.8f * fbm(X * 25, v * 25, 4, t.seed + 620));
-            // The carving: a serpent's body winding round, raised from the stone.
             const float coil = std::sin(v * 18 + std::asin(std::clamp(local, -1.0f, 1.0f)) * 1.6f);
             const float band = smoothstep(0.35f, 0.75f, coil);
             const float groove = 1 - 0.6f * (smoothstep(0.15f, 0.35f, coil) - smoothstep(0.35f, 0.55f, coil));
             p = p * (0.55f + 0.6f * band) * groove;
-            // Round: lit from the left, dark on the right.
             p = p * (0.25f + 0.75f * nz) * (0.6f + 0.6f * clamp01(-local * 0.8f + 0.4f));
             c = p;
         }
-        // The green light, and darkness above.
         const float dl = len(V2{X, v} - light);
         c = c + t.glow * (0.30f * std::exp(-dl / 0.32f));
         c = c * (0.2f + 0.8f * std::exp(-dl / 0.6f));
@@ -446,82 +409,94 @@ struct Chamber {
         return c;
     }
 
-    C3 paint(float X, float v, float pix) const {
-        if (v < floor_v) return wall(X, v, pix);
-        // Flooded floor: the room mirrored in dark water.
+    C3 floor(float X, float v, float pix) const {
         const float depth = v - floor_v;
         const float ripple = (fbm(X * 8, depth * 90 / (0.2f + depth * 4), 3, t.seed + 640) - 0.5f) * 0.025f * (0.3f + depth * 3);
         C3 refl = wall(X + ripple, floor_v - depth * 1.1f, pix * 2);
         C3 c = mix(t.land, refl, 0.55f - depth * 1.2f);
         const float dl = len(V2{X, v} - V2{light.x, floor_v + 0.03f});
-        c = c + t.glow * (0.12f * std::exp(-dl / 0.2f));
-        return c;
+        return c + t.glow * (0.12f * std::exp(-dl / 0.2f));
     }
 };
 
 // ---- the stone ----
 
-// The stone: a rough-cut red stone about 1 across, its facets meeting at a
-// point above the middle, glowing from inside.
-void paint_gem(Px& px, V2 p, float pix) {
-    constexpr int n = 9;
-    V2 rim[n];
-    for (int i = 0; i < n; ++i) {
-        const float a = (static_cast<float>(i) + 0.35f * (hash2(i, 1, 77) - 0.5f)) * 2 * 3.14159265f / n - 1.5708f;
-        const float r = 0.40f * (0.82f + 0.3f * hash2(i, 2, 77));
-        rim[i] = {r * std::cos(a) * 0.9f, r * std::sin(a) * 1.12f};
-    }
-    const V2 table{-0.06f, -0.12f};
-    // Distance to the outline (negative inside); the outline is star-shaped round `table`.
-    float d = -1e9f;
-    int facet = -1;
-    for (int i = 0; i < n; ++i) {
-        const V2 a = rim[i], b = rim[(i + 1) % n];
-        const V2 e = b - a;
-        const V2 nrm{e.y, -e.x};
-        const float side = dot(p - a, nrm) / len(nrm);  // > 0 outside this edge
-        // Inside the wedge table-a-b?
-        const auto cross = [](V2 u, V2 v) { return u.x * v.y - u.y * v.x; };
-        if (cross(a - table, p - table) >= 0 && cross(p - table, b - table) >= 0) {
-            facet = i;
-            d = side;
+// The stone: a rough lump of red crystal, broken into facets, lit from the
+// upper left and glowing inside. About 1.1 wide.
+struct Stone {
+    static constexpr int kSides = 18, kCuts = 6;
+    std::array<V2, kSides> outline{};
+    std::array<V2, kCuts> cut_at{}, cut_n{};  // the breaks: a point on each and its normal
+
+    Stone() {
+        const float rot = -0.30f;
+        for (int i = 0; i < kSides; ++i) {
+            const float a = (static_cast<float>(i) + 0.45f * (hash2(i, 1, 83) - 0.5f)) * 2 * 3.14159265f / kSides;
+            // Blunter at one end, a pointed break at the other, chips along the edge.
+            const float r = (0.86f + 0.16f * hash2(i, 2, 83)) * (1 + 0.18f * std::cos(a)) * (i % 5 == 2 ? 0.9f : 1.0f);
+            const V2 e{0.50f * r * std::cos(a), 0.30f * r * std::sin(a) * (1 - 0.15f * std::cos(a))};
+            outline[static_cast<std::size_t>(i)] = {e.x * std::cos(rot) - e.y * std::sin(rot), e.x * std::sin(rot) + e.y * std::cos(rot)};
+        }
+        for (int i = 0; i < kCuts; ++i) {
+            cut_at[static_cast<std::size_t>(i)] = {(hash2(i, 3, 85) - 0.5f) * 0.6f, (hash2(i, 4, 85) - 0.5f) * 0.3f};
+            const float a = (static_cast<float>(i) + 0.6f * hash2(i, 5, 85)) * 3.14159265f / kCuts;
+            cut_n[static_cast<std::size_t>(i)] = {std::cos(a), std::sin(a)};
         }
     }
-    if (facet < 0) d = 1;
-    px.add(hex(0xFF2A18), 0.6f * std::exp(-std::max(d, 0.0f) / 0.22f));
-    px.add(hex(0xFFA050), 0.3f * std::exp(-std::max(d, 0.0f) / 0.05f));
-    const float cov = coverage(d, pix);
-    if (cov <= 0 || facet < 0) return;
-    const V2 mid = (rim[facet] + rim[(facet + 1) % n]) * 0.5f - table;
-    const float facing = dot(mid * (1 / std::max(len(mid), 1e-4f)), V2{-0.6f, -0.8f});
-    const float shade = clamp01(0.5f + 0.4f * facing + 0.25f * (hash2(facet, 3, 77) - 0.5f));
-    C3 c = mix(hex(0x4A0410), hex(0xF03A2A), shade);
-    c = c + hex(0xFFB070) * (0.55f * std::exp(-len(p - V2{0.04f, 0.10f}) / 0.15f));
-    c = c + hex(0xFFE0D0) * (0.7f * coverage(sd_ellipse(p, {-0.15f, -0.24f}, {0.06f, 0.022f}, 35), pix));
-    float edge = 1e9f;
-    for (int i = 0; i < n; ++i) edge = std::min(edge, sd_capsule(p, table, rim[i], 0.003f, 0.003f));
-    c = mix(c, hex(0xFFB8A0), 0.3f * coverage(edge, pix));
-    // A darker rim gives it weight.
-    c = c * (1 - 0.35f * smoothstep(-0.04f, 0.0f, d));
-    px.over(c, cov);
-}
+
+    void paint(Px& px, V2 p, float pix) const {
+        const float d = sd_polygon(p, outline.data(), kSides);
+        // Glow round it.
+        px.add(hex(0xFF2A18), 0.40f * std::exp(-std::max(d, 0.0f) / 0.18f));
+        px.add(hex(0xFF7038), 0.18f * std::exp(-std::max(d, 0.0f) / 0.035f));
+        const float cov = coverage(d, pix);
+        if (cov <= 0) return;
+        // Which facet: the stone is cut by straight breaks; a facet is the
+        // region on one side or the other of each.
+        int f = 0;
+        float edge_d = 1e9f;
+        for (int i = 0; i < kCuts; ++i) {
+            const float side = dot(p - cut_at[static_cast<std::size_t>(i)], cut_n[static_cast<std::size_t>(i)]);
+            if (side > 0) f |= 1 << i;
+            edge_d = std::min(edge_d, std::abs(side));
+        }
+        const V2 tl{std::cos(hash2(f, 5, 84) * 6.2831f), std::sin(hash2(f, 5, 84) * 6.2831f)};
+        // Facets up and to the left face the light; each brightens across itself.
+        float light = 0.45f - 0.5f * p.x - 0.8f * p.y + 0.9f * (hash2(f, 6, 84) - 0.5f) + 0.5f * dot(p, tl);
+        light = clamp01(light);
+        const float inside = clamp01(-d / 0.2f);
+        C3 c = mix(hex(0x30010A), hex(0xB8101C), smoothstep(0.0f, 0.8f, light));
+        // Light passing through: an orange fire deep inside, strongest at the far side from the light.
+        c = c + hex(0xFF4A1E) * (0.55f * inside * std::exp(-len(p - V2{0.10f, 0.05f}) / 0.22f));
+        // Glassy fracture ripples on each face.
+        c = c * (0.96f + 0.04f * std::sin(dot(p, tl) * 70 + static_cast<float>(f)));
+        // Facet edges: thin bright lines where the light catches, dark where it doesn't.
+        const float edge = smoothstep(0.006f, 0.0f, edge_d);
+        c = mix(c, hex(0xFF9C90), 0.35f * edge * (0.4f + 0.6f * clamp01(-p.x - p.y + 0.5f)));
+        // Specular glints on the facets turned to the light.
+        c = c + hex(0xFFF0EC) * (0.85f * smoothstep(0.82f, 0.98f, light));
+        // A darker rim, and a bright lip on the lit edge.
+        c = c * (0.65f + 0.35f * smoothstep(0.0f, 0.04f, -d));
+        c = c + hex(0xFFB0A0) * (0.35f * coverage(std::abs(d + 0.006f) - 0.003f, pix) * clamp01(-p.x * 2.5f - p.y * 2.5f + 0.2f));
+        px.over(c, cov);
+    }
+};
 
 struct Painter {
     const Theme& t;
     Scene scene;
     float aspect;
-    float hz = 0.7f;      // where the land meets the sky
+    float hz = 0.7f;      // where the land (or the chamber's floor) begins
     V2 at{0, 0};          // the subject's origin
     float scale = 0.3f;   // the subject's size in heights
-    Serpent serpent;
+    Stone stone;
 
     Painter(const Theme& th, Scene s, float a) : t(th), scene(s), aspect(a) {
         switch (s) {
-            case Scene::Azkaban: hz = 0.70f, at = {a * 0.70f, 0.425f}, scale = 0.30f; break;
-            case Scene::Chamber: hz = 0.74f, at = {a * 0.70f, 0.44f}, scale = 0.50f; break;
-            case Scene::Stone: hz = 0.72f, at = {a * 0.70f, 0.42f}, scale = 0.22f; break;
+            case Scene::Azkaban: hz = 0.72f, at = {a * th.moon_pos.x, th.moon_pos.y}, scale = 1; break;
+            case Scene::Chamber: hz = 0.78f, at = {a * 0.70f, 0.34f}, scale = 0.42f; break;
+            case Scene::Stone: hz = 0.72f, at = {a * 0.70f, 0.40f}, scale = 0.33f; break;
         }
-        if (s == Scene::Chamber) serpent = make_serpent();
     }
 
     C3 sky(float X, float v, float pix) const {
@@ -529,8 +504,8 @@ struct Painter {
         C3 c = mix(t.sky_top, t.sky_mid, smoothstep(0.0f, 0.6f, s));
         c = mix(c, t.horizon, smoothstep(0.45f, 1.0f, s) * smoothstep(0.45f, 1.0f, s));
         const V2 m{t.moon_pos.x * aspect, t.moon_pos.y};
-        const float dm = len(V2{X, v} - m);
-        if (t.moon_r > 0) c = c + t.glow * (0.28f * std::exp(-std::max(dm - t.moon_r, 0.0f) / 0.08f) + 0.16f * std::exp(-dm / 0.45f));
+        const float dm = t.moon_r > 0 ? len(V2{X, v} - m) : 10.0f;
+        if (t.moon_r > 0) c = c + t.glow * (0.30f * std::exp(-std::max(dm - t.moon_r, 0.0f) / 0.09f) + 0.18f * std::exp(-dm / 0.5f));
         // Stars, fading towards the horizon and near the moon.
         {
             const float cell = 0.008f;
@@ -545,45 +520,61 @@ struct Painter {
                 c = c + hex(0xF0F0FF) * star;
             }
         }
-        // Thin clouds lit by the moon.
+        // Thin clouds.
         const float n = fbm(X * 2.2f + 3.0f, v * 7.0f, 5, t.seed + 40);
         const float band = smoothstep(0.55f, 0.8f, n) * smoothstep(0.05f, 0.25f, s) * (1 - smoothstep(0.85f, 1.0f, s));
         const C3 cloud = mix(t.sky_mid * 1.3f, t.cloud, 0.4f + 0.6f * std::exp(-dm / 0.3f));
         c = mix(c, cloud, band * 0.5f);
-        // The moon.
+        // The moon: its seas, a few craters, darker towards the limb.
         const float disc = t.moon_r > 0 ? coverage(dm - t.moon_r, pix) : 0.0f;
         if (disc > 0) {
-            float lit = 1;
-            if (t.crescent > 0)
-                lit = coverage(-(len(V2{X, v} - (m + V2{-t.moon_r * t.crescent, -t.moon_r * 0.25f})) - t.moon_r * 0.95f), pix);
-            const float mare = fbm(X / t.moon_r * 3, v / t.moon_r * 3, 4, t.seed + 60);
-            const C3 mc = t.moon * (0.86f + 0.14f * smoothstep(0.35f, 0.7f, mare));
-            c = mix(c, mix(c * 1.03f, mc, lit), disc);
-            // Cloud wisps cross the moon.
-            c = mix(c, t.cloud * 0.8f, band * disc * 0.35f);
+            const V2 q = (V2{X, v} - m) * (1 / t.moon_r);
+            const float limb = std::sqrt(clamp01(1 - dot(q, q)));
+            const float seas = smoothstep(0.50f, 0.66f, fbm(q.x * 1.8f + 4, q.y * 1.8f + 1, 5, t.seed + 60)) *
+                               (0.75f + 0.25f * fbm(q.x * 6, q.y * 6, 3, t.seed + 63));
+            float crater = 0;
+            for (int i = 0; i < 9; ++i) {
+                const V2 cc{(hash2(i, 1, 61) - 0.5f) * 1.5f, (hash2(i, 2, 61) - 0.5f) * 1.5f};
+                const float cr = 0.04f + 0.08f * hash2(i, 3, 61);
+                const float dc = len(q - cc) - cr;
+                crater += 0.10f * (smoothstep(0.02f, -0.02f, dc) - 0.6f * smoothstep(0.03f, 0.0f, std::abs(dc + 0.015f)));
+            }
+            C3 mc = t.moon * (1.0f - 0.20f * seas - 0.6f * crater + 0.05f * (fbm(q.x * 12, q.y * 12, 3, t.seed + 62) - 0.5f));
+            mc = mc * (0.82f + 0.18f * limb);
+            c = mix(c, mc, disc);
+            c = mix(c, t.cloud * 0.8f, band * disc * 0.15f);  // wisps across it
         }
         return c;
     }
 
-    // The ground's top edge at X.
-    float ground(float X) const {
-        const float far = hz - 0.02f - 0.05f * fbm(X * 2.4f, 4.1f, 4, t.seed + 5);
-        (void)far;
-        float g = hz + 0.01f * (fbm(X * 7, 1.3f, 3, t.seed) - 0.5f);
-        if (scene == Scene::Azkaban) {
-            // A crag under the dog.
-            const float dx = (X - at.x) / scale;
-            const float flat = std::max(std::abs(dx + 0.02f) - 0.45f, 0.0f);
-            const float crag = 0.555f + 0.12f * std::pow(flat, 1.6f) + 0.03f * (fbm(X * 22, 7.0f, 4, t.seed + 9) - 0.5f) * std::min(1.0f, 0.3f + flat);
-            g = std::min(g, crag);
-        }
-        return g;
-    }
-
     C3 paint(float X, float v, float pix) const {
         C3 c;
+        Px px;
+        px.a = 1;
         if (scene == Scene::Chamber) {
-            c = Chamber{t, aspect, hz, {at.x - 0.10f, 0.42f}}.paint(X, v, pix);
+            const Chamber room{t, aspect, hz, {at.x - 0.06f, 0.30f}};
+            const V2 q = (V2{X, v} - at) * (1 / scale);
+            const float qpix = pix / scale;
+            const float floor_y = (hz - at.y) / scale;
+            if (v < hz) {
+                px.c = room.wall(X, v, pix);
+                // A shaft of light from above onto the sword.
+                const float shaft = std::exp(-std::pow((X - at.x) / (0.06f + 0.18f * v), 2.0f)) * (1 - smoothstep(0.2f, hz, v) * 0.5f);
+                px.c = px.c + hex(0xC8E8D8) * (0.07f * shaft);
+                if (std::abs(q.x) < 0.4f && q.y > -0.7f) paint_sword(px, q, qpix, floor_y, t);
+            } else {
+                px.c = room.floor(X, v, pix);
+                // The sword's reflection, rippled and dim.
+                const float ripple = (fbm(X * 8, (v - hz) * 90, 3, t.seed + 640) - 0.5f) * 0.02f;
+                const V2 rq{(X + ripple - at.x) / scale, floor_y - (v - hz) / scale};
+                if (std::abs(rq.x) < 0.4f && rq.y > -0.7f) {
+                    Px r;
+                    r.c = px.c;
+                    paint_sword(r, rq, qpix * 2, floor_y, t);
+                    px.c = mix(px.c, r.c, 0.4f);
+                }
+            }
+            c = px.c;
         } else {
             c = sky(X, v, pix);
             // Far hills, hazy, and mist over them.
@@ -592,42 +583,19 @@ struct Painter {
             const float mist_n = fbm(X * 3 + 9, v * 10, 4, t.seed + 100);
             c = mix(c, t.mist, clamp01(smoothstep(0.4f, 0.8f, mist_n) * std::exp(-std::abs(v - hz + 0.02f) / 0.05f) * 0.55f));
             // Near ground, lit along its top edge.
-            const float g = ground(X);
+            const float g = hz + 0.01f * (fbm(X * 7, 1.3f, 3, t.seed) - 0.5f);
             C3 land = t.land * (1.0f + 0.6f * fbm(X * 40, v * 40, 3, t.seed + 70));
             land = land + t.glow * (0.10f * std::exp(-std::max(v - g, 0.0f) / 0.006f));
             c = mix(c, land, coverage(g - v, pix));
-        }
-
-        // The subject.
-        const V2 q = (V2{X, v} - at) * (1 / scale);
-        const float qpix = pix / scale;
-        Px px;
-        px.c = c;
-        px.a = 1;
-        if (scene == Scene::Stone) paint_gem(px, q, qpix);
-        if (scene == Scene::Chamber && q.x > -0.8f && q.x < 0.8f && q.y > -0.85f && q.y < 0.75f) paint_serpent(px, serpent, q, qpix, t, t.seed);
-        c = px.c;
-        if (scene == Scene::Azkaban && q.x > -0.9f && q.x < 0.8f && q.y > -0.7f && q.y < 0.6f) {
-            const V2 moon{t.moon_pos.x * aspect, t.moon_pos.y};
-            const float d = dog_shape(q, t.seed);
-            const float cov = coverage(d, qpix);
-            if (cov > 0) {
-                // Near black, with a cold rim where the moon is behind.
-                const float e = 0.004f;
-                const V2 grad{dog_shape(q + V2{e, 0}, t.seed) - d, dog_shape(q + V2{0, e}, t.seed) - d};
-                const float gl = std::max(len(grad), 1e-6f);
-                const V2 n{grad.x / gl, grad.y / gl};
-                const V2 to_moon = (moon - V2{X, v}) * (1 / std::max(len(moon - V2{X, v}), 1e-4f));
-                const float rim = smoothstep(-0.035f, 0.0f, d) * clamp01(dot(n, to_moon));
-                c = mix(c, hex(0x040509) + t.moon * (0.32f * rim), cov);
+            if (scene == Scene::Stone) {
+                px.c = c;
+                stone.paint(px, (V2{X, v} - at) * (1 / scale), pix / scale);
+                c = px.c;
             }
-            // Eyes: a faint pale glint.
-            c = c + hex(0xD8E4FF) * (0.85f * coverage(sd_circle(q, {-0.545f, -0.325f}, 0.013f), qpix));
+            // Low mist in front.
+            const float near_mist = smoothstep(0.45f, 0.85f, fbm(X * 2 + 4, v * 6, 4, t.seed + 130)) * smoothstep(hz - 0.02f, hz + 0.1f, v);
+            c = mix(c, t.mist * 0.55f, clamp01(near_mist * 0.35f));
         }
-
-        // Low mist in front.
-        const float near_mist = smoothstep(0.45f, 0.85f, fbm(X * 2 + 4, v * 6, 4, t.seed + 130)) * smoothstep(hz - 0.02f, hz + 0.1f, v);
-        c = mix(c, t.mist * 0.55f, clamp01(near_mist * 0.35f));
 
         // Shade the bottom and the left for the launcher's text.
         const float u = X / aspect;
@@ -664,9 +632,10 @@ Image game_icon(Scene scene, int size) {
     const Theme th = theme_for(scene);
     const float aspect = 16.0f / 9.0f;
     Painter painter(th, scene, aspect);
-    const float span = scene == Scene::Stone ? 0.42f : 0.58f;
-    const float cx = scene == Scene::Stone ? painter.at.x : painter.at.x - 0.04f;
-    const float cy = scene == Scene::Stone ? painter.at.y : 0.36f;
+    // The square round the subject: the moon, the sword's hilt and blade, the stone.
+    const float span = scene == Scene::Azkaban ? 0.56f : scene == Scene::Chamber ? 0.62f : 0.48f;
+    const float cx = painter.at.x;
+    const float cy = scene == Scene::Chamber ? 0.42f : painter.at.y;
     const float x0 = cx - span / 2, y0 = cy - span / 2;
     Canvas cv(size, size);
     const float pix = 2.0f / static_cast<float>(size);
