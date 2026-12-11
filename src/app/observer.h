@@ -63,6 +63,15 @@ public:
                      quote(actor).c_str(), quote(name).c_str(), quote(value).c_str(), found ? "true" : "false");
     }
 
+    // The text lines the run's last frame drew, each marked when a later
+    // picture covers it (what a player would not see).
+    void texts(float t, const vm::DrawList& frame) {
+        if (!out_) return;
+        for (const auto& x : frame.texts)
+            std::fprintf(out_, "{\"t\":%.3f,\"k\":\"text\",\"text\":%s,\"x\":%.0f,\"y\":%.0f,\"covered\":%s}\n", t,
+                         quote(x.text).c_str(), x.x, x.y, frame.covered(x) ? "true" : "false");
+    }
+
     // After each engine tick.
     void tick(float t, vm::GameEngine& engine, vm::Runtime& rt) {
         if (!out_) return;
@@ -245,8 +254,10 @@ private:
             std::map<vm::Object*, std::size_t> live;
             std::map<vm::Object*, float> reach;  // farthest live particle from the actor
             std::map<vm::Object*, unreal::FireTexture*> fires;  // effects drawn with a fire texture
+            std::map<vm::Object*, std::set<std::string>> blends;  // how its emitters blend
             for (const auto& d : world.particles->draws()) {
                 if (!d.actor) continue;
+                if (!d.particles.empty()) blends[d.actor].insert(blend_name(d.blend));
                 if (auto* f = fire_texture(world.rt, d.texture)) fires[d.actor] = f;
                 live[d.actor] += d.particles.size();
                 const vm::Value& at = world.prop(d.actor, "Location");
@@ -271,6 +282,11 @@ private:
                               first ? "" : ",", quote(vm::name_text(a->name)).c_str(), quote(vm::name_text(a->cls->name)).c_str(),
                               n, reach[a], age, level_actors_.count(a->name) ? "true" : "false");
                 line += b;
+                line.pop_back();
+                line += ",\"blends\":[";
+                bool first_blend = true;
+                for (const auto& bl : blends[a]) line += (first_blend ? "" : ",") + quote(bl), first_blend = false;
+                line += "]}";
                 if (auto f = fires.find(a); f != fires.end()) {
                     // How much of its frame is lit, and which frame it is.
                     const auto& px = f->second->rgba();
@@ -289,6 +305,19 @@ private:
         line += "}\n";
         std::fputs(line.c_str(), out_);
         std::fflush(out_);
+    }
+
+    static std::string blend_name(render::Blend b) {
+        switch (b) {
+            case render::Blend::Opaque: return "Opaque";
+            case render::Blend::Masked: return "Masked";
+            case render::Blend::Translucent: return "Translucent";
+            case render::Blend::Modulated: return "Modulated";
+            case render::Blend::Alpha: return "Alpha";
+            case render::Blend::Additive: return "Additive";
+            case render::Blend::Darken: return "Darken";
+        }
+        return "?";
     }
 
     static std::string quote(const std::string& s) {

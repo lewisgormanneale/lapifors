@@ -210,6 +210,9 @@ Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* locatio
     prop(a, "Owner") = Value::object(owner);
     if (tag) prop(a, "Tag") = Value::name(tag);
     default_label(a);
+    // Unreal's SpawnActor tags every new actor with its class name; Spawn's
+    // SpawnTag replaces it (KW cutscenes find a spawned AviforPawn by it).
+    if (!tag) prop(a, "Tag") = Value::name(cls->name);
     if (location) assign_location(a, *location);
     else if (spawner) prop(a, "Location") = prop(spawner, "Location");
     // Unreal's SpawnActor fits an actor that collides with the world where it

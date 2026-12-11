@@ -1,0 +1,24 @@
+id = "shop-01-vendor-price"
+title = "The card shop shows the item's price on its scroll"
+covers = ["HP3_InsideHub", "vendor", "menus (GUIPage OnDraw order)"]
+reports = ["Lewis 2026-12-10: when buying cards from npc no bean amount is shown"]
+expect = "pass"
+start = "map:HP3_InsideHub"
+seconds = 48
+skip_cutscenes = true
+sources = ["HGame.HPPageVendor.Vendor_OnDraw draws string(VendorMgr.item.cost) at (272, 508) of 800x600, over the imgScroll control",
+           "binary: GUI.dll UGUIPage::Draw draws the Background, then UGUIMultiComponent::Draw (the controls), then calls the OnDraw delegate and ignores its answer"]
+inputs = [
+  "key 13 20 20.2",
+  "key 13 30 30.2",
+  "warp -32 -2560 2200 40",      # shortcut: in front of Fred and George's card (VI_WizardCard0)
+  "key 87 40.5 41.5",            # walk into it: the vendor offers it
+]
+
+[[check]]
+name = "the vendor menu is open"
+expr = "menu HPPageVendor at 47"
+
+[[check]]
+name = "the price is drawn where it can be seen"
+expr = "text /^[0-9]+$/"

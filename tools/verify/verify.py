@@ -219,6 +219,8 @@ def to_args(line: str, where: str = "") -> list[str]:
 #                                    partly lit (not blank, not solid) and moved on in that span
 #   effects-settle S [from T] [to T] no spawned effect kept particles alive longer than S seconds
 #   pawn-class CLASS at T            the player's pawn was of CLASS
+#   effect-blend ACTOR BLEND [from T] [to T]  ACTOR's particles drew with BLEND (Darken, Additive, ...)
+#   text /REGEX/                     the last frame drew a matching line of text that nothing covers
 
 _OPT = r"(?:\s+(?:by|at|from|to)\s+[-\d.]+)*"
 EXPRS = {
@@ -248,6 +250,8 @@ EXPRS = {
     "effect": r"effect\s+(\S+)\s+(\d+)(?:\s+reach\s+([\d.]+))?" + _OPT,
     "no-effect": r"no-effect\s+(\S+)" + _OPT,
     "fire-texture": r"fire-texture\s+(\S+)" + _OPT,
+    "effect-blend": r"effect-blend\s+(\S+)\s+(\S+)" + _OPT,
+    "text": r"text\s+/(.+)/",
     "opacity": r"opacity\s+(\S+)\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
 }
 
@@ -508,6 +512,22 @@ def check(c: Check, log: Log) -> None:
         ok = e is not None
         detail = (f"{e['value']} at {e['t']:.1f} s" if e else
                   "opacities: " + (", ".join(f"{x['value']}@{x['t']:.1f}" for x in span[:12]) or f"none (watch {actor})"))
+    elif verb == "effect-blend":
+        seen = [(s["t"], e.get("blends", [])) for s in log.samples if in_span(s["t"], times)
+                for e in s.get("effects", []) if ieq(e["class"], g[0]) or ieq(e["actor"], g[0])]
+        hit = next(((t, b) for t, b in seen if any(ieq(x, g[1]) for x in b)), None)
+        ok = hit is not None
+        blends = sorted({x for _, b in seen for x in b})
+        detail = (f"drawn with {g[1]} at {hit[0]:.1f} s" if hit else
+                  f"blends seen: {', '.join(blends) or 'none'}" if seen else "never drawn")
+    elif verb == "text":
+        rx = re.compile(g[0])
+        hits = [e for e in log.kinds("text") if rx.search(e["text"])]
+        shown = [e for e in hits if not e["covered"]]
+        ok = bool(shown)
+        detail = (f"'{shown[0]['text']}' at ({shown[0]['x']:.0f}, {shown[0]['y']:.0f})" if shown else
+                  f"'{hits[0]['text']}' drawn but covered by a later picture" if hits else
+                  "no such text in the last frame (" + ", ".join(repr(e["text"]) for e in log.kinds("text")[:8]) + ")")
     elif verb == "pawn-class":
         t = times.get("at", log.end)
         s = log.sample_at(t)
