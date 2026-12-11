@@ -1,0 +1,27 @@
+id = "hub-03-load-interior-save"
+title = "Loading a save in the Hogwarts interior keeps the camera inside the castle and spells working"
+covers = ["HP3_InsideHub", "load game", "BaseCam", "spell casting"]
+reports = ["Lewis 2026-12-11: when I first loaded up the game the camera could escape the confines of the level; I also couldn't cast any spells on this first load"]
+expect = "pass"
+start = "load:hub-02-student-footsteps"
+skip_cutscenes = true
+seconds = 75
+sources = [
+  "script: KWGame.KWHeroController.OnEnginePreFirstTick saves the level start to the PlayerStart's bookmark slot",
+  "script: kwGame.BaseCam declares its own bDoWorldCollisionCheck, shadowing KWPawn's; StateStandardCam.Tick skips CheckCollisionWithWorld when it is false",
+]
+watch = ["SpellCursor", "HPCam5338"]
+samples = ["70 HPCam5338.bDoWorldCollisionCheck"]
+inputs = []
+
+[[check]]
+name = "the saved interior loads"
+expr = "loaded HP3_InsideHub by 20"
+
+[[check]]
+name = "the cutscene the save was made in plays on and hands the camera back"
+expr = "state HPCam5338 StateStandardCam by 70"
+
+[[check]]
+name = "the camera still checks for walls after the load"
+expr = "prop HPCam5338.bDoWorldCollisionCheck == True"

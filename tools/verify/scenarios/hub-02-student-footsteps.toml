@@ -12,7 +12,7 @@ sources = [
   "binary: ALAudio.dll PlaySound (0x100098c0): only SF_No3D skips 3D placement; 3D sources fall off as AL_INVERSE_DISTANCE_CLAMPED with the reference distance at the sound's radius",
 ]
 watch = []
-inputs = []
+inputs = ["exec 12 savegame 0"]   # a mid-level save that hub-03 loads
 
 [[check]]
 name = "a student's footsteps more than 1000 units away are faint"
