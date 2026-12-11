@@ -1111,7 +1111,7 @@ int run_run(std::span<char*> args_in) {
     int rc = 0;
     {
         vm::GameEngine engine(rt);
-        engine.set_fast_forward_budget(40);  // a skipped unskippable cutscene runs on while the window draws
+        engine.set_fast_forward_budget(100);  // a skipped unskippable cutscene runs on, unseen, while the window stays responsive
         if (debug_console) engine.enable_debug_console();
         engine.dev_tools().enabled = dev_tools;
         engine.dev_tools().show_collision = show_collision;
@@ -1279,12 +1279,18 @@ int run_run(std::span<char*> args_in) {
                     SDL_GetWindowSizeInPixels(window, &pw, &ph);
                     // The world part way from the last tick to the next one
                     // (drawn a tick behind, so always between two real ticks).
-                    engine.begin_blend(static_cast<float>(pending / kTick));
-                    const render::Mat4 vp = level.queue(engine, pw, ph);
-                    if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
-                    engine.end_blend();
-                    engine.draw(width, height, frame);
-                    draw2d.draw(frame);
+                    // A skipped cutscene that the game makes unskippable runs
+                    // on unseen (GameEngine::tick): the screen stays black
+                    // until it is over, so a skip is a plain cut.
+                    render::Mat4 vp{};
+                    if (!engine.fast_forwarding()) {
+                        engine.begin_blend(static_cast<float>(pending / kTick));
+                        vp = level.queue(engine, pw, ph);
+                        if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
+                        engine.end_blend();
+                        engine.draw(width, height, frame);
+                        draw2d.draw(frame);
+                    }
                     if (!renderer->render_frame(vp, black, error)) {
                         std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
                         rc = 1;

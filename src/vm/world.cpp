@@ -1876,7 +1876,12 @@ void World::tick(float dt) {
         // in stasis: no Tick event, timers, state code or latent actions. A
         // cutscene puts the pawn's own controller there (KWCutController
         // sets PendingController.bStasis) until it hands the pawn back.
-        if (controller_class_ && prop(a, "bStasis").as_bool() && a->is_a(controller_class_)) continue;
+        // APlayerController::Tick is its own function and has no such check:
+        // the player's controller keeps ticking, and with it the view
+        // (PlayerCalcView follows the cutscene camera).
+        if (controller_class_ && prop(a, "bStasis").as_bool() && a->is_a(controller_class_) &&
+            !(player_controller_class_ && a->is_a(player_controller_class_)))
+            continue;
         // The engine flips every actor's bTicked each frame (scripts compare it
         // to see whether something already happened this frame).
         prop(a, "bTicked") = Value::boolean(ticked_);

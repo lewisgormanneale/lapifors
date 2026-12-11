@@ -1,0 +1,20 @@
+id = "train-13-intro-cutscene-camera"
+title = "The train's opening cutscene moves its camera, as the original does"
+covers = ["HP3_Adv1Express", "cutscenes", "cutscene camera"]
+reports = ["Lewis 2026-12-10: cutscene cameras stay fixed on the angle the cutscene started with (the opening shows a wall above the characters, a later scene only a train door)"]
+sources = [
+  "binary: Engine.dll APlayerController::Tick (0x10437d30) has no bStasis check; only AController::Tick returns early for a controller in stasis",
+  "script: the cutscene camera is followed through the player controller's PlayerCalcView",
+]
+expect = "pass"
+start = "new-game"
+seconds = 45
+skip_cutscenes = false
+
+[[check]]
+name = "the train level starts"
+expr = "level HP3_Adv1Express by 20"
+
+[[check]]
+name = "the opening cutscene's camera travels"
+expr = "view-moved 1000 from 17 to 38"
