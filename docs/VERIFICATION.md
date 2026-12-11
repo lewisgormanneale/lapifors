@@ -147,6 +147,7 @@ Checks (one line each; `by T` / `at T` / `from T` / `to T` bound the time):
 | `prop ACTOR.PROP OP VALUE` | the last `samples` read compares (`== != < <= > >= ~ contains`) |
 | `near X Y Z R [by T]` | the player's pawn came within R units |
 | `moved D from T0 to T1` | the pawn moved at least D units |
+| `view-moved D [from T0] [to T1]` | the view (camera) travelled at least D units in all over the span |
 | `turned DEG from T0 to T1` | the pawn's yaw changed by at least DEG degrees |
 | `menu PAGE at T` | a menu page whose class contains PAGE was open (`any`: any menu, `none`: no menu) |
 | `animates from T0 to T1` | the pawn's animation never stood still more than 1 s |
