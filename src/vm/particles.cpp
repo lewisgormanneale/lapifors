@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <numbers>
+#include <string>
 #include <string_view>
 
 #include "vm/names.h"
@@ -144,6 +145,7 @@ struct ParticleSystem::State {
     float trigger_spawn_left = 0;  // SpawnOnTriggerPPS: particles still to come
     bool seen = false;          // still part of a live Emitter this tick
     bool killed = false;        // Emitter.Kill: never spawns again
+    float log_wait = 0;         // LAPIFORS_PARTICLE_LOG
     float line_time = 0;        // KW line shape: seconds since the emitter began filling its line
 };
 
@@ -542,12 +544,19 @@ void ParticleSystem::update(State& s, float dt) {
         float pps = r.f("ParticlesPerSecond");
         const float initial = r.f("InitialParticlesPerSecond");
         const float steady = static_cast<float>(max) / std::max(0.01f, r.range("LifetimeRange").second);
-        if (initial > 0 && !s.all_spawned_once) pps = initial;
-        // With no ParticlesPerSecond, UE2 keeps the emitter full: the first
-        // MaxParticles come at InitialParticlesPerSecond (worked out when
-        // AutomaticInitialSpawning), then dead ones are respawned as they
-        // die (the spell cursor's sparkles go on however long you aim).
-        if (pps <= 0 && (r.b("AutomaticInitialSpawning") || (s.all_spawned_once && r.b("RespawnDeadParticles")))) pps = steady;
+        // The first MaxParticles come at InitialParticlesPerSecond, which
+        // AutomaticInitialSpawning works out itself (MaxParticles over the
+        // longest lifetime, filling the emitter) and ignores when it is set:
+        // "InitialParticlesPerSecond will only be used if
+        // AutomaticInitialSpawning is set to false" (KW's Emitter.SetActive).
+        // The Retractum strand (200 particles living 0.15 s, Initial 50 with
+        // Automatic on) was a few dots at 50 a second.
+        const bool automatic = r.b("AutomaticInitialSpawning");
+        if (!s.all_spawned_once && (automatic || initial > 0)) pps = automatic ? std::max(pps, steady) : initial;
+        // With no ParticlesPerSecond, UE2 keeps the emitter full: dead ones
+        // are respawned as they die (the spell cursor's sparkles go on
+        // however long you aim).
+        if (pps <= 0 && s.all_spawned_once && r.b("RespawnDeadParticles")) pps = steady;
         if (s.trigger_spawn_left > 0) {
             const float extra = std::min(s.trigger_spawn_left, r.f("SpawnOnTriggerPPS") * dt);
             s.trigger_spawn_left -= extra;
@@ -562,6 +571,21 @@ void ParticleSystem::update(State& s, float dt) {
         // used up its MaxParticles without RespawnDeadParticles goes inactive
         // once they die, and an AutoDestroy emitter is then destroyed.
         if (s.spawned != spawned_before) alive = 1;
+    }
+    // LAPIFORS_PARTICLE_LOG=CLASS: an Emitter actor's ParticleEmitters, about once a second.
+    static const char* plog = std::getenv("LAPIFORS_PARTICLE_LOG");
+    if (plog && s.actor && s.actor->cls && std::string(name_text(s.actor->cls->name)) == plog) {
+        s.log_wait -= dt;
+        if (s.log_wait <= 0) {
+            s.log_wait = 1;
+            const auto life = r.range("LifetimeRange");
+            const auto size = r.range_vector("StartSizeRange");
+            std::fprintf(stderr, "particles: %s %s max %d alive %d spawned %d pps %.1f initial %.1f auto %d respawn %d life %.2f-%.2f size %.1f-%.1f shape %d coords %d disabled %d style %d tex %s\n",
+                         std::string(name_text(s.actor->name)).c_str(), std::string(name_text(s.emitter->name)).c_str(), r.i("MaxParticles"), alive, s.spawned,
+                         r.f("ParticlesPerSecond"), r.f("InitialParticlesPerSecond"), r.b("AutomaticInitialSpawning"), r.b("RespawnDeadParticles"),
+                         life.first, life.second, size[0].first, size[0].second, r.i("StartLocationShape"), r.i("CoordinateSystem"), r.b("Disabled"), r.i("DrawStyle"),
+                         r.v("Texture").o ? std::string(name_text(r.v("Texture").o->name)).c_str() : "None");
+        }
     }
     // Done for good: no particles left and none to come.
     const bool can_spawn = !disabled && (r.b("RespawnDeadParticles") || s.spawned < static_cast<int>(s.particles.size()));
@@ -691,7 +715,8 @@ std::vector<ParticleDraw> ParticleSystem::draws() {
         switch (r.i("DrawStyle")) {
             case 0: d.blend = render::Blend::Masked; break;
             case 1: d.blend = render::Blend::Alpha; break;
-            case 2: case 5: d.blend = render::Blend::Modulated; break;
+            case 2: d.blend = render::Blend::Modulated; break;
+            case 5: d.blend = render::Blend::Darken; break;  // dst * (1 - src)
             case 3: case 6: d.blend = render::Blend::Additive; break;
             default: d.blend = render::Blend::Alpha; break;
         }
@@ -769,7 +794,7 @@ std::vector<ParticleDraw> ParticleSystem::draws() {
             // Additive and modulated styles ignore the colours' alpha: fading
             // darkens them (towards grey for modulated, which doubles).
             const float strength = fade * opacity;
-            if (d.blend == render::Blend::Additive) {
+            if (d.blend == render::Blend::Additive || d.blend == render::Blend::Darken) {
                 for (std::size_t k = 0; k < 3; ++k) c.c[k] *= strength;
                 c.c[3] = 1;
             } else if (d.blend == render::Blend::Modulated) {

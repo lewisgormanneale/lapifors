@@ -23,7 +23,8 @@ inline std::optional<scene::ActorMaterial> particle_texture(unreal::PackageSet& 
         return std::nullopt;
     }
     auto m = scene::load_actor_material(set, d.texture->source, 0, error);
-    if (m && (d.blend == render::Blend::Additive || d.blend == render::Blend::Modulated))
+    if (m && (d.blend == render::Blend::Additive || d.blend == render::Blend::Modulated ||
+              d.blend == render::Blend::Darken))
         for (std::size_t i = 3; i < m->image.rgba.size(); i += 4) m->image.rgba[i] = 255;
     return m;
 }

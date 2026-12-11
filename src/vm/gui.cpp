@@ -303,7 +303,12 @@ void GuiSystem::draw_component(Object* c) {
         if (Object* bg = P(c, "Background").o)
             canvas_.draw_tile(bg, l, t, w, h, 0, 0, canvas_.texture_size(bg)[0], canvas_.texture_size(bg)[1],
                               canvas_.color_of(P(c, "BackgroundColor")), static_cast<std::uint8_t>(P(c, "BackgroundRStyle").i));
-    const bool skip_native = has_delegate(c, "OnDraw") && call_bool_delegate(c, "OnDraw", {Value::object(canvas)});
+    // KW's UGUIPage::Draw (GUI.dll) draws the background, then the controls,
+    // then calls OnDraw with its answer ignored: a page's OnDraw draws over its
+    // controls (the vendor's price sits on its scroll image). Other components
+    // ask OnDraw first and skip their own drawing when it answers true.
+    const bool page = page_class_ && c->is_a(page_class_);
+    const bool skip_native = !page && has_delegate(c, "OnDraw") && call_bool_delegate(c, "OnDraw", {Value::object(canvas)});
     if (!skip_native) {
         Object* style = P(c, "Style").o;
         if (page_class_ && c->is_a(page_class_)) {
@@ -382,6 +387,7 @@ void GuiSystem::draw_component(Object* c) {
             draw_component(child);
         }
     }
+    if (page && has_delegate(c, "OnDraw")) call_bool_delegate(c, "OnDraw", {Value::object(canvas)});
     if (has_delegate(c, "OnRender")) call_delegate(c, "OnRender", {Value::object(canvas)});
 }
 

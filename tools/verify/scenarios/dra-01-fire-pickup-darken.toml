@@ -1,0 +1,20 @@
+id = "dra-01-fire-pickup-darken"
+title = "The Draconifors fire pickup draws its darken sparks as darkening, not black squares"
+covers = ["HP3_Ch2Draconifors", "particles", "PTDS_Darken draw style"]
+reports = ["Lewis 2026-12-10: when using draconifors there's a fire pickup with abugged texture"]
+expect = "pass"
+start = "map:HP3_Ch2Draconifors"
+seconds = 35
+skip_cutscenes = true
+watch = ["DragonFirePickupFX"]
+sources = ["data: DragonFirePickupFX's SpriteEmitter28 draws fire_spot2 (a bright spot on black) with DrawStyle 5",
+           "KW Engine.u source text: EParticleDrawStyle PTDS_Regular, AlphaBlend, Modulated, Translucent, AlphaModulate_MightNotFogCorrectly, Darken, Brighten",
+           "inferred (UE2 FB_Darken, not seen in a binary): darken blends dst * (1 - src), so the spot's black surround leaves the picture alone; drawn as modulated (src * dst * 2) the black square showed"]
+inputs = [
+  "key 13 20 20.2",
+  "key 13 30 30.2",
+]
+
+[[check]]
+name = "the pickup's sparks draw with the darken blend"
+expr = "effect-blend DragonFirePickupFX Darken from 25"

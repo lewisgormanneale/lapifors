@@ -43,6 +43,7 @@ void CanvasSystem::begin(Object* canvas, int width, int height, DrawList& out) {
     out.width = width;
     out.height = height;
     out.items.clear();
+    out.texts.clear();
     if (!canvas) return;
     rt_.prop(canvas, "SizeX") = Value::integer(width);
     rt_.prop(canvas, "SizeY") = Value::integer(height);
@@ -156,6 +157,8 @@ float CanvasSystem::draw_text(Object* font_object, std::string_view text, float 
     float pen = x;
     std::size_t i = 0;
     bool first = true;
+    const std::size_t first_item = target_->items.size();
+    float line_h = 0;
     while (i < text.size()) {
         const char32_t c = next_char(text, i);
         const unreal::FontCharacter* g = f->font.find(c);
@@ -170,7 +173,10 @@ float CanvasSystem::draw_text(Object* font_object, std::string_view text, float 
                       color, s);
         }
         pen += gw;
+        line_h = std::max(line_h, gh);
     }
+    if (target_->items.size() > first_item)
+        target_->texts.push_back({std::string(text), x, y, pen - x, line_h, first_item, target_->items.size()});
     return pen - x;
 }
 

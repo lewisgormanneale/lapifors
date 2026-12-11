@@ -1,0 +1,32 @@
+id = "dra-02-dragon-cutscene-camera"
+title = "After Draconifors turns the statue into a dragon, the directions cutscene uses the dragon and hands the camera back"
+covers = ["HP3_Ch2Draconifors", "Draconifors", "cutscenes", "Spawn tags actors with their class name"]
+reports = ["Lewis 2026-12-10: after landing/casting fire the dragon also disappeared"]
+expect = "pass"
+start = "map:HP3_Ch2Draconifors"
+seconds = 75
+skip_cutscenes = true
+watch = ["HPCam", "AviforPawn"]
+sources = ["HGame.DraconisForsStatue.OnHandleSpell spawns an AviforPawn; the spell hit fires 6504SP2DracDirectionsQC, whose AVIFORPAWN sequence finds its pawn by Tag (kwGame KWCutController Start: string(myPawn.Tag) ~= pawntag)",
+           "UE2 ULevel::SpawnActor sets Actor->Tag = Class->GetFName() before Spawn's SpawnTag (UE1/UE2 UnLevAct.cpp); 3003 of 3322 actors placed in this map carry their class name as Tag",
+           "when the cutscene cannot find the dragon, its camera is never given back: HPCam stays in StateCutSceneCam, fixed where the cutscene left it, while the dragon flies on out of view"]
+inputs = [
+  "key 13 20 20.2",
+  "key 13 30 30.2",
+  "warp -121 -700 -60 40",       # shortcut: in front of DraconisforsStatue1
+  "aim 43 DraconisforsStatue1",
+  "key 1 45 48",                 # cast Draconifors
+  "key 2 55 60",                 # flap
+]
+
+[[check]]
+name = "the statue becomes the player's dragon"
+expr = "spawned AviforPawn by 50"
+
+[[check]]
+name = "the directions cutscene finds the dragon"
+expr = "no-log /Cant find pawn with tag:AVIFORPAWN/"
+
+[[check]]
+name = "the camera follows the dragon again after the cutscene"
+expr = "state HPCam StateStandardCam from 60"

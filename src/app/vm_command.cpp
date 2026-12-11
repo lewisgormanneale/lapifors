@@ -1082,6 +1082,7 @@ int run_vm(std::span<char*> args) {
                 engine.draw(w, h, warmup);
             }
             engine.draw(w, h, frame);
+            observer.texts(observe_t, frame);
             if (!dump.empty())
                 for (vm::Object* a : engine.world().actors)
                     if (a->cls && (dump == "*" || iequals(vm::name_text(a->cls->name), dump))) dump_object(rt, a, 0);

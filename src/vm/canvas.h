@@ -36,9 +36,31 @@ struct DrawItem {
     std::uint8_t style = kStyleNormal;
 };
 
+// A line of text a frame drew: its glyphs are items [first, end) of the list.
+struct DrawnText {
+    std::string text;
+    float x = 0, y = 0, w = 0, h = 0;
+    std::size_t first = 0, end = 0;
+};
+
 struct DrawList {
     int width = 0, height = 0;
     std::vector<DrawItem> items;
+    std::vector<DrawnText> texts;
+    // Whether a later opaque or alpha tile (not text) covers the middle of a
+    // text: what a player would not see. For tests.
+    bool covered(const DrawnText& t) const {
+        const float cx = t.x + t.w / 2, cy = t.y + t.h / 2;
+        for (std::size_t i = t.end; i < items.size(); ++i) {
+            const DrawItem& d = items[i];
+            bool glyph = false;
+            for (const DrawnText& o : texts) glyph = glyph || (i >= o.first && i < o.end);
+            if (glyph || d.color[3] < 128) continue;
+            if (d.style != kStyleNormal && d.style != kStyleMasked && d.style != kStyleAlpha) continue;
+            if (cx >= d.x && cx < d.x + d.w && cy >= d.y && cy < d.y + d.h) return true;
+        }
+        return false;
+    }
 };
 
 struct Rgba {

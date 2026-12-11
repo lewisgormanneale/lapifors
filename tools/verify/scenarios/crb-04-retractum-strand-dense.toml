@@ -1,0 +1,27 @@
+id = "crb-04-retractum-strand-dense"
+title = "Ron's Carpe Retractum strand is a dense line of sparks, not a few dots"
+covers = ["HP3_Ch1CarpeRetractumB", "Carpe Retractum", "particle spawning (AutomaticInitialSpawning)"]
+reports = ["Lewis 2026-12-10: when casting carpe retractum the connecting effect between wand and point only consists of one of two dots but i believe it should be a lot more visible so you know what's going on"]
+expect = "pass"
+start = "map:HP3_Ch1CarpeRetractumB"
+seconds = 52
+skip_cutscenes = true
+watch = ["RetractumSpell", "CarpeFlyEmitter", "RetractumTarget3"]
+sources = ["data: CarpeFlyEmitter's SpriteEmitter10 has MaxParticles 200, LifetimeRange 0.05-0.15, ParticlesPerSecond 0, InitialParticlesPerSecond 50, AutomaticInitialSpawning True, RespawnDeadParticles True",
+           "KW Engine.u source text, Emitter.SetActive: 'InitialParticlesPerSecond will only be used if AutomaticInitialSpawning is set to false'",
+           "inferred (UE2 UParticleEmitter::UpdateParticles, not seen): automatic spawning fills the emitter at MaxParticles / LifetimeRange.Max a second, so 200 particles living 0.15 s keep about 200 alive"]
+inputs = [
+  "key 13 20 20.2",
+  "key 13 30 30.2",
+  "warp -700 5760 1250 34",    # shortcut: past the practice fight, in front of the first target
+  "aim 38 RetractumTarget3",
+  "key 1 41 45",               # hold fire: lock on, release casts
+]
+
+[[check]]
+name = "Ron casts Carpe Retractum"
+expr = "spawned RetractumSpell by 48"
+
+[[check]]
+name = "the strand has dozens of live sparks reaching toward the target"
+expr = "effect CarpeFlyEmitter 50 reach 300 by 48"

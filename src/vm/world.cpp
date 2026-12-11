@@ -214,6 +214,9 @@ Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* locatio
     prop(a, "Owner") = Value::object(owner);
     if (tag) prop(a, "Tag") = Value::name(tag);
     default_label(a);
+    // Unreal's SpawnActor tags every new actor with its class name; Spawn's
+    // SpawnTag replaces it (KW cutscenes find a spawned AviforPawn by it).
+    if (!tag) prop(a, "Tag") = Value::name(cls->name);
     if (location) assign_location(a, *location);
     else if (spawner) prop(a, "Location") = prop(spawner, "Location");
     // Unreal's SpawnActor fits an actor that collides with the world where it
@@ -1171,6 +1174,20 @@ void World::walk_or_fall(Object* a, float dt) {
     // its bottom under the floor (a bean popped from inside a chest) rises
     // out of it, as Unreal's move sweeps only the way it goes.
     auto floor = physics == kPhysFalling && vel[2] > 0 ? std::nullopt : trace(top, bottom, &floor_actor);
+    // UE2 collides an actor with the world by its box (CollisionRadius on X
+    // and Y), not its centre line: a pawn stands on a ledge or a platform's
+    // edge until its whole footprint is off it, and lands on one it only
+    // partly meets (Ron letting go above a platform that is moving away).
+    // The centre line answers most ticks; the footprint is asked only when it
+    // finds no floor to stand on.
+    if (!(physics == kPhysFalling && vel[2] > 0) && (!floor || floor->time <= 0 || floor->normal[2] < kMinFloorZ)) {
+        Object* edge_actor = nullptr;
+        if (auto edge = trace_extent(top, bottom, {radius, radius, 0}, &edge_actor);
+            edge && edge->time > 0 && edge->normal[2] >= kMinFloorZ) {
+            floor = edge;
+            floor_actor = edge_actor;
+        }
+    }
     if (floor && floor->time > 0 && floor->normal[2] >= kMinFloorZ && physics == kPhysFalling && prop(a, "bBounce").as_bool()) {
         // Unreal's physFalling: a bouncing actor (bBounce) that meets the
         // floor gets HitWall, not Landed, and keeps falling; its HitWall
@@ -2177,7 +2194,26 @@ void register_engine_natives(Runtime& rt) {
         if (now && !W(rt).prop(now, "bDeleteMe").as_bool()) rt.call(now, "Attach", {Value::object(self)});
         rt.call(self, "BaseChange", {});
     });
-    A(SetPhysics) { USE; if (rt.world) W(rt).prop(self, "Physics") = Value::byte(static_cast<std::uint8_t>(a[0]->i)); });
+    // UE2 AActor::setPhysics: walking (and None, spider, trailer, ladder)
+    // keeps or finds a floor base; other physics leave their base. A pawn a
+    // script sets falling (Ron starting a Retractum pull from a moving
+    // platform) is no longer carried by the platform. Here only the moving
+    // kinds (falling, swimming, flying, projectile, karma) let go, and never
+    // an actor on a bone.
+    A(SetPhysics) {
+        USE;
+        if (!rt.world) return;
+        World& w = W(rt);
+        const int now = a[0]->i;
+        w.prop(self, "Physics") = Value::byte(static_cast<std::uint8_t>(now));
+        const bool lets_go = now == 2 || now == 3 || now == 4 || now == 6 || now == 13 || now == 14;
+        Value& base = w.prop(self, "Base");
+        if (!lets_go || !base.o || w.prop(self, "AttachmentBone").i != 0) return;
+        Object* old = base.o;
+        if (!w.prop(old, "bDeleteMe").as_bool()) rt.call(old, "Detach", {Value::object(self)});
+        w.prop(self, "Base") = Value::object(nullptr);
+        rt.call(self, "BaseChange", {});
+    });
     A(SetCollision) {
         USE;
         if (!rt.world) return;

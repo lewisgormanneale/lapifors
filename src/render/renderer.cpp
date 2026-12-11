@@ -30,7 +30,7 @@ struct Renderer::Impl {
     SDL_GPUDevice* device = nullptr;
     SDL_Window* window = nullptr;
     // The world's pipelines, one per blend (blended ones test depth but do not write it).
-    static constexpr int kBlends = 6;
+    static constexpr int kBlends = 7;
     SDL_GPUGraphicsPipeline* pipelines[kBlends] = {};
     SDL_GPUSampler* sampler = nullptr;
     SDL_GPUSamplerCreateInfo sampler_info{};  // how `sampler` was made
@@ -225,7 +225,8 @@ struct Renderer::Impl {
                 if (b != bound) {
                     SDL_BindGPUGraphicsPipeline(pass, pipelines[b]);
                     // Additive and translucent styles fade to nothing in fog, the rest to its colour.
-                    const bool fade_out = draw.blend == Blend::Additive || draw.blend == Blend::Translucent;
+                    const bool fade_out = draw.blend == Blend::Additive || draw.blend == Blend::Translucent ||
+                                          draw.blend == Blend::Darken;
                     const float cutoff = draw.blend == Blend::Opaque || draw.blend == Blend::Masked ? 0.5f : 0.004f;
                     const float fog[8] = {f.colour[0], f.colour[1], f.colour[2], fade_out ? 0.0f : 1.0f,
                                           f.start,     f.end,       f.enabled ? 1.0f : 0.0f, cutoff};
@@ -263,6 +264,11 @@ struct Renderer::Impl {
             case Blend::Translucent:
                 bs.enable_blend = true;
                 bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
+                break;
+            case Blend::Darken:
+                bs.enable_blend = true;
+                bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
                 bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
                 break;
             case Blend::Modulated:
