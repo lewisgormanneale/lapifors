@@ -35,7 +35,7 @@ one of these:
 
 | Word | Meaning |
 |---|---|
-| **Verified (A)** | A scenario played it from the front end with player inputs only (keys, mouse, menu clicks; `aim` and `route` count, since they only move the mouse and press keys), every cutscene playing, and every check passed. |
+| **Verified (A)** | A scenario played it from the front end with player inputs only (keys, mouse, menu clicks; `aim`, `route` and `react` count, since they only move the mouse and press keys), every cutscene playing, and every check passed. |
 | **Verified (B)** | As A, but cutscenes were skipped with `--skip-cutscenes` (which also lets Enter skip the ones the game marks unskippable). |
 | **Verified (C)** | A scenario passed but used shortcuts: `warp`, `trigger`, `goto`, `exec` (other than savegame/loadgame), or started at a map instead of the front end. It shows the mechanism works; it does **not** show the level can be played. |
 | **Inferred** | Reasoned from code, scripts or sources, but no run checked it. |
@@ -126,9 +126,15 @@ Inputs (times in game seconds from the start of the run):
 `key CODE FROM TO`, `look DX DY FROM TO` (mouse pixels per tick, about 56 a
 degree), `aim T ACTOR` (turns the view onto an actor over 1.5 s),
 `route T A+B+C` (holds W and steers to each actor in turn), `click X Y T`,
-`mouse X Y`, `pad BUTTON FROM TO` (a virtual game controller: a, b, x, y,
-start, back, lb, rb, lt, rt, up, down, left, right, rs), `stick left|right X Y
-FROM TO` (-1 to 1; up is negative Y); shortcuts: `warp X Y Z T`, `trigger T EVENT`,
+`mouse X Y`, `react T0 T1 ACTOR STATE TARGET [KEY [DEGREES [HOLD]]]` (from
+T0 to T1, whenever ACTOR is in STATE, turn onto TARGET and press KEY, fire
+by default, once within DEGREES, 1.5 unless given, holding it HOLD seconds,
+0.8 unless given: a player reacting to something they can see, such as a
+crate opening; key it only on states the player can see. A spell is cast
+when fire is let go, so a short HOLD is a quick click), `pad BUTTON FROM TO`
+(a virtual game controller: a, b, x, y, start, back, lb, rb, lt, rt, up,
+down, left, right, rs), `stick left|right X Y FROM TO` (-1 to 1; up is
+negative Y); shortcuts: `warp X Y Z T`, `trigger T EVENT`,
 `goto T ACTOR STATE`, `exec T COMMAND`. Samples can name `PlayerInput`
 (the player's input object) as well as `Player` and `Controller`.
 

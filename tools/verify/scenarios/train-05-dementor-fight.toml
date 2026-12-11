@@ -1,21 +1,29 @@
 id = "train-05-dementor-fight"
-title = "The Dementor encounter at the end of the train can be won by playing it"
+title = "The Dementor encounter at the end of the train is won by casting at each lock as it opens"
 covers = ["HP3_Adv1Express", "Dementor encounter", "level travel"]
 reports = ["Lewis 2026-12-09: the Dementor fight is broken (physics objects misplaced, Depulso targets blocked or missing, Harry frozen), so the train level cannot be finished",
            "Earlier 'verified' runs reached HP3_GroundsDADA only by warping Ron onto the exit trigger"]
-expect = "known-failure"
 start = "new-game"
 seconds = 420
 skip_cutscenes = true
 fps = 20
-watch = ["Dementor", "DementorCrate"]
+watch = ["Dementor", "DementorCrate", "DementorEncounter"]
 inputs = [
   "key 13 45 45.2",
   "warp 5511 0 -58 56",   # last tutorial trigger: the encounter starts after it
   "key 13 70 70.2",
   "key 13 90 90.2",
-  # TODO (train thread): the inputs that win the encounter, with no warp or trigger.
+  # Cast Depulso at each lock as it opens (the door lock first, then each crate's).
+  "react 92 190 DementorEncounter0 StateFirstPuzzle SpellTrigger0",
+  "react 92 415 DementorCrate0 Exposed SpellTrigger2 1 6 0.25",
+  "react 92 415 DementorCrate1 Exposed SpellTrigger4 1 6 0.25",
+  "react 92 415 DementorCrate2 Exposed SpellTrigger3 1 6 0.25",
+  # TODO (train thread): replace the warp above with walking there.
 ]
+
+[[check]]
+name = "the door lock opens (first puzzle)"
+expr = "state DementorEncounter0 StateBetweenPuzzles by 110"
 
 [[check]]
 name = "the encounter's controlled pawn animates"
