@@ -9,12 +9,17 @@
 // File: "LAPSAVE\0", u32 version, u64 size of the data, then the data
 // compressed with deflate (miniz).
 
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <utility>
 
 #include <miniz.h>
 
@@ -50,6 +55,62 @@ constexpr int kLatentMoveTo = 500, kLatentMoveToward = 502;
 constexpr double kForever = 1e299;  // sleep_until at or past this waits on something else
 
 enum class Kind : std::uint8_t { Export = 0, Made = 1, Class = 2, Defaults = 3, Engine = 4 };
+
+// The background writer: one thread, jobs in order.
+class SaveFileQueue {
+public:
+    ~SaveFileQueue() {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        wake_.notify_all();
+        if (worker_.joinable()) worker_.join();  // a save under way at exit still reaches the disk
+    }
+    void push(std::function<void()> job) {
+        std::lock_guard lock(mutex_);
+        if (!worker_.joinable()) worker_ = std::thread([this] { run(); });
+        jobs_.push_back(std::move(job));
+        ++outstanding_;
+        wake_.notify_all();
+    }
+    std::vector<std::string> settle() {
+        std::unique_lock lock(mutex_);
+        done_.wait(lock, [this] { return outstanding_ == 0; });
+        return std::exchange(errors_, {});
+    }
+    void error(std::string e) {
+        std::lock_guard lock(mutex_);
+        errors_.push_back(std::move(e));
+    }
+
+private:
+    void run() {
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            wake_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
+            if (jobs_.empty()) return;  // stopping, nothing left
+            auto job = std::move(jobs_.front());
+            jobs_.pop_front();
+            lock.unlock();
+            job();
+            lock.lock();
+            if (--outstanding_ == 0) done_.notify_all();
+        }
+    }
+    std::mutex mutex_;
+    std::condition_variable wake_, done_;
+    std::deque<std::function<void()>> jobs_;
+    std::size_t outstanding_ = 0;
+    std::vector<std::string> errors_;
+    bool stopping_ = false;
+    std::thread worker_;
+};
+
+SaveFileQueue& save_queue() {
+    static SaveFileQueue queue;
+    return queue;
+}
 
 struct Writer {
     std::string out;
@@ -241,7 +302,8 @@ Struct* find_code(Runtime& rt, const std::string& path) {
 
 }  // namespace
 
-bool World::save_game(const std::filesystem::path& file, const std::map<Object*, std::string>& engine_objects, std::string& error) {
+bool World::save_game(const std::filesystem::path& file, const std::map<Object*, std::string>& engine_objects,
+                      [[maybe_unused]] std::string& error) {  // write errors come from save_files_settled()
     const unreal::Package* pkg = rt.packages().get(map_name);
     ObjectTable t{rt, pkg, engine_objects, {}, {}, {}};
     for (Object* a : actors) t.ref(a);
@@ -364,44 +426,45 @@ bool World::save_game(const std::filesystem::path& file, const std::map<Object*,
         for (Object* a : asked) body.i32(t.index[a]);
     }
 
-    // Compress and write (to a temporary file first, so a failed write never
-    // leaves half a save in the slot).
-    mz_ulong packed_size = mz_compressBound(static_cast<mz_ulong>(body.out.size()));
-    std::string packed(packed_size, '\0');
-    if (mz_compress2(reinterpret_cast<unsigned char*>(packed.data()), &packed_size,
-                     reinterpret_cast<const unsigned char*>(body.out.data()), static_cast<mz_ulong>(body.out.size()), 6) != MZ_OK) {
-        error = "could not compress the save";
-        return false;
-    }
-    packed.resize(packed_size);
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    const std::filesystem::path temp = file.string() + ".tmp";
-    {
-        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            error = "cannot write " + path_to_utf8(temp);
-            return false;
-        }
-        Writer head;
-        head.out.append(kMagic, sizeof kMagic);
-        head.u32(kVersion);
-        head.u64(body.out.size());
-        out.write(head.out.data(), static_cast<std::streamsize>(head.out.size()));
-        out.write(packed.data(), static_cast<std::streamsize>(packed.size()));
-        if (!out) {
-            error = "cannot write " + path_to_utf8(temp);
-            return false;
-        }
-    }
-    std::filesystem::rename(temp, file, ec);
-    if (ec) {
-        error = "cannot write " + path_to_utf8(file) + ": " + ec.message();
-        return false;
-    }
+    // Compress and write in the background (to a temporary file first, so a
+    // failed write never leaves half a save in the slot). Reading the level
+    // above is all that has to happen now; compressing took about as long
+    // again, at every level's start.
     if (rt.log)
         rt.log("saved " + path_to_utf8(file.filename()) + ": " + map_name + ", " + std::to_string(t.objects.size()) + " objects (" +
-               std::to_string(full.size()) + " with values), " + std::to_string(packed.size() / 1024) + " KB");
+               std::to_string(full.size()) + " with values), " + std::to_string(body.out.size() / 1024) + " KB before compression");
+    save_queue().push([file, raw = std::move(body.out)] {
+        mz_ulong packed_size = mz_compressBound(static_cast<mz_ulong>(raw.size()));
+        std::string packed(packed_size, '\0');
+        if (mz_compress2(reinterpret_cast<unsigned char*>(packed.data()), &packed_size,
+                         reinterpret_cast<const unsigned char*>(raw.data()), static_cast<mz_ulong>(raw.size()), 6) != MZ_OK) {
+            save_queue().error("could not compress the save " + path_to_utf8(file.filename()));
+            return;
+        }
+        packed.resize(packed_size);
+        std::error_code ec;
+        std::filesystem::create_directories(file.parent_path(), ec);
+        const std::filesystem::path temp = file.string() + ".tmp";
+        {
+            std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+            if (!out) {
+                save_queue().error("cannot write " + path_to_utf8(temp));
+                return;
+            }
+            Writer head;
+            head.out.append(kMagic, sizeof kMagic);
+            head.u32(kVersion);
+            head.u64(raw.size());
+            out.write(head.out.data(), static_cast<std::streamsize>(head.out.size()));
+            out.write(packed.data(), static_cast<std::streamsize>(packed.size()));
+            if (!out) {
+                save_queue().error("cannot write " + path_to_utf8(temp));
+                return;
+            }
+        }
+        std::filesystem::rename(temp, file, ec);
+        if (ec) save_queue().error("cannot write " + path_to_utf8(file) + ": " + ec.message());
+    });
     return true;
 }
 
@@ -564,6 +627,7 @@ bool World::load_game(const std::filesystem::path& file, const std::filesystem::
 
     // The level.
     actors.clear();
+    colliders_changed();
     const std::uint32_t n_actors = r.count(4);
     for (std::uint32_t k = 0; k < n_actors && !r.bad; ++k) {
         const std::int32_t i = r.i32();
@@ -671,6 +735,14 @@ bool World::load_game(const std::filesystem::path& file, const std::filesystem::
         rt.log("loaded " + path_to_utf8(file.filename()) + ": " + map_name + ", " + std::to_string(actors.size()) + " actors, time " +
                std::to_string(static_cast<int>(rt.time)) + " s");
     return true;
+}
+
+std::vector<std::string> save_files_settled() { return save_queue().settle(); }
+
+void queue_save_file_work(std::function<std::string()> job) {
+    save_queue().push([job = std::move(job)] {
+        if (std::string e = job(); !e.empty()) save_queue().error(std::move(e));
+    });
 }
 
 }  // namespace lapifors::vm

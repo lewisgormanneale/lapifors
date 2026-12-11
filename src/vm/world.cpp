@@ -44,7 +44,8 @@ Value& World::prop(Object* o, std::string_view name) { return rt.prop(o, name); 
 void World::fill_collision_slots(const Class* cls) {
     static const char* const kNames[] = {"bDeleteMe", "bCollideActors", "bBlockActors", "Location", "CollisionRadius",
                                          "CollisionHeight", "bBlockZeroExtentTraces", "bBlockNonZeroExtentTraces",
-                                         "DrawType", "bUseCylinderCollision"};
+                                         "DrawType", "bUseCylinderCollision", "bBlockPlayers",
+                                         "StaticMesh", "DrawScale3D", "DrawScale", "Rotation", "CollisionWidth", "CollideType", "Physics"};
     static_assert(std::size(kNames) == std::tuple_size_v<decltype(cls->collision_slots)>);
     for (std::size_t k = 0; k < std::size(kNames); ++k) {
         const Property* p = cls->find_property(intern(kNames[k]));
@@ -101,6 +102,7 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
         std::erase_if(actors, [&](Object* a) { return std::find(editor_only.begin(), editor_only.end(), a) != editor_only.end(); });
         for (Object* a : editor_only) prop(a, "bDeleteMe") = Value::boolean(true);
     }
+    colliders_changed();
     // KW's engine leaves the map's file name in LevelEnterText: the player
     // controller's PreClientTravel keeps it (up to the dot) as the pawn's
     // PreviousLevelName, and the next level picks the SmartStart whose
@@ -184,6 +186,7 @@ Object* World::default_physics_volume() {
         if (a->is_a(dpv) && !prop(a, "bDeleteMe").as_bool()) return default_volume_ = a;
     Object* v = default_volume_ = rt.new_object(dpv, level, intern("DefaultPhysicsVolume0"));
     actors.push_back(v);
+    colliders_changed();
     prop(v, "Level") = Value::object(level);
     if (begun_play) begin_play(v);
     return v;
@@ -206,6 +209,7 @@ Object* World::spawn(Class* cls, Object* owner, NameId tag, const Value* locatio
     next_actor_number_ = std::max(next_actor_number_, actors.size());
     Object* a = rt.new_object(cls, level, intern(name_text(cls->name) + std::to_string(next_actor_number_++)));
     actors.push_back(a);
+    colliders_changed();
     prop(a, "Level") = Value::object(level);
     prop(a, "Owner") = Value::object(owner);
     if (tag) prop(a, "Tag") = Value::name(tag);
@@ -280,6 +284,7 @@ bool World::destroy(Object* a) {
     if (Object* owner = prop(a, "Owner").o) rt.call(owner, "LostChild", {Value::object(a)});
     a->state_frame.reset();
     actors.erase(std::remove(actors.begin(), actors.end(), a), actors.end());
+    colliders_changed();
     return true;
 }
 
@@ -1045,7 +1050,9 @@ void World::walk_or_fall(Object* a, float dt) {
         // further off than that (plus both radii) cannot block it.
         const float reach = std::sqrt((target[0] - loc[0]) * (target[0] - loc[0]) + (target[1] - loc[1]) * (target[1] - loc[1])) +
                             radius + 1;
-        for (Object* o : actors) {
+        const std::vector<Object*>& all = colliders();
+        for (std::uint32_t i : colliders_near(loc[0] - reach, loc[1] - reach, loc[0] + reach, loc[1] + reach)) {
+            Object* o = all[i];
             if (o == a) continue;
             const CollisionProps c = collision_props(o);
             if (c.b(c.DeleteMe) || !c.b(c.CollideActors) || !c.b(c.BlockActors)) continue;
@@ -1548,8 +1555,11 @@ void World::touch_now(Object* a) {
     const auto pair_of = [](Object* x, Object* y) { return x < y ? std::make_pair(x, y) : std::make_pair(y, x); };
     if (!prop(a, "bDeleteMe").as_bool() && prop(a, "bCollideActors").as_bool()) {
         const TouchShape m = touch_shape(a);
+        const float a_reach = touch_reach(collision_props(a));
         bool a_blocks = false, a_player = false, asked = false;
-        for (Object* o : actors) {
+        const std::vector<Object*>& all = colliders();
+        for (std::uint32_t i : colliders_near(m.l[0] - a_reach, m.l[1] - a_reach, m.l[0] + a_reach, m.l[1] + a_reach)) {
+            Object* o = all[i];
             if (o == a || prop(o, "bDeleteMe").as_bool() || !prop(o, "bCollideActors").as_bool() || is_mover(o)) continue;
             if (volume_class_ && o->is_a(volume_class_)) {
                 if (!volume_shape(o)) continue;
@@ -1566,6 +1576,14 @@ void World::touch_now(Object* a) {
                 if (a_player ? prop(o, "bBlockPlayers").as_bool() : a_blocks && prop(o, "bBlockActors").as_bool()) continue;
                 if (volume_overlaps(o, a)) now.insert(pair_of(o, a));
                 continue;
+            }
+            const CollisionProps oc = collision_props(o);
+            const Value* where = oc.v(oc.Location);
+            if (where && where->elems.size() >= 3) {
+                const float dx = where->elems[0].as_float() - m.l[0], dy = where->elems[1].as_float() - m.l[1],
+                            dz = where->elems[2].as_float() - m.l[2];
+                const float reach = a_reach + touch_reach(oc);
+                if (dx * dx + dy * dy + dz * dz > reach * reach) continue;
             }
             if (touch_shapes_overlap(m, touch_shape(o))) now.insert(pair_of(a, o));
         }
@@ -1606,6 +1624,15 @@ World::TouchShape World::touch_shape(Object* o) {
     return c;
 }
 
+float World::touch_reach(const CollisionProps& c) {
+    float r = std::fabs(c.f(c.Radius));
+    if (c.i(c.CollideType) == 1) r = std::sqrt(r * r + c.f(c.Width) * c.f(c.Width));  // a box: its corner
+    // Twice the radius and the height bound every test of overlap: the
+    // cylinders' (radii and heights added) and a box's (its half sizes on
+    // three axes, each grown by the other's radius or height).
+    return 2 * r + std::fabs(c.f(c.Height));
+}
+
 bool World::touch_shapes_overlap(const TouchShape& m, const TouchShape& o) {
     // Whether a box and another shape (taken as an upright cylinder, or a
     // box's bounding cylinder) overlap: the other's centre, in the box's
@@ -1621,6 +1648,84 @@ bool World::touch_shapes_overlap(const TouchShape& m, const TouchShape& o) {
     return dx * dx + dy * dy <= r * r && std::fabs(m.l[2] - o.l[2]) <= h;
 }
 
+namespace {
+constexpr float kColliderCell = 512.0f;
+constexpr int kColliderMaxSpan = 16;  // cells across; anything wider is unplaced
+std::uint64_t collider_cell_key(int x, int y) {
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(y);
+}
+int collider_cell(float v) { return static_cast<int>(std::floor(v / kColliderCell)); }
+}  // namespace
+
+const std::vector<Object*>& World::colliders() {
+    if (!colliders_valid_) {
+        colliders_.clear();
+        collider_cells_.clear();
+        colliders_unplaced_.clear();
+        if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");
+        for (Object* a : actors) {
+            const CollisionProps c = collision_props(a);
+            if (c.b(c.DeleteMe) || !c.b(c.CollideActors)) continue;
+            const auto index = static_cast<std::uint32_t>(colliders_.size());
+            colliders_.push_back(a);
+            const Value* where = c.v(c.Location);
+            const bool placeable = where && where->elems.size() >= 3 && prop(a, "bStatic").as_bool() && !is_mover(a) &&
+                                   !(volume_class_ && a->is_a(volume_class_));
+            const float reach = touch_reach(c);
+            if (!placeable || !(reach < kColliderCell * kColliderMaxSpan)) {
+                colliders_unplaced_.push_back(index);
+                continue;
+            }
+            const float x = where->elems[0].as_float(), y = where->elems[1].as_float();
+            for (int cx = collider_cell(x - reach); cx <= collider_cell(x + reach); ++cx)
+                for (int cy = collider_cell(y - reach); cy <= collider_cell(y + reach); ++cy)
+                    collider_cells_[collider_cell_key(cx, cy)].push_back(index);
+        }
+        colliders_valid_ = true;
+    }
+    return colliders_;
+}
+
+std::vector<std::uint32_t> World::colliders_near(float x0, float y0, float x1, float y1) {
+    colliders();
+    std::vector<std::uint32_t> out;
+    const int cx0 = collider_cell(std::min(x0, x1)), cx1 = collider_cell(std::max(x0, x1));
+    const int cy0 = collider_cell(std::min(y0, y1)), cy1 = collider_cell(std::max(y0, y1));
+    const bool all = !(std::isfinite(x0) && std::isfinite(x1) && std::isfinite(y0) && std::isfinite(y1)) ||
+                     static_cast<long long>(cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 64;
+    if (all) {
+        out.resize(colliders_.size());
+        for (std::size_t i = 0; i < out.size(); ++i) out[i] = static_cast<std::uint32_t>(i);
+        return out;
+    }
+    out = colliders_unplaced_;
+    for (int cx = cx0; cx <= cx1; ++cx)
+        for (int cy = cy0; cy <= cy1; ++cy)
+            if (auto it = collider_cells_.find(collider_cell_key(cx, cy)); it != collider_cells_.end())
+                out.insert(out.end(), it->second.begin(), it->second.end());
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    static const bool check = std::getenv("LAPIFORS_GRID_CHECK") != nullptr;
+    if (check) {
+        // Every collider left out must be static and as far off as it was placed.
+        std::vector<char> in(colliders_.size(), 0);
+        for (std::uint32_t i : out) in[i] = 1;
+        for (std::size_t i = 0; i < colliders_.size(); ++i) {
+            if (in[i]) continue;
+            Object* a = colliders_[i];
+            const CollisionProps c = collision_props(a);
+            const Value* where = c.v(c.Location);
+            const float reach = touch_reach(c);
+            const float x = where->elems[0].as_float(), y = where->elems[1].as_float();
+            if (x + reach >= std::min(x0, x1) && x - reach <= std::max(x0, x1) && y + reach >= std::min(y0, y1) &&
+                y - reach <= std::max(y0, y1))
+                std::fprintf(stderr, "grid check: %s at (%.0f %.0f) reach %.0f left out of (%.0f %.0f)-(%.0f %.0f)\n",
+                             rt.describe(Value::object(a)).c_str(), x, y, reach, x0, y0, x1, y1);
+        }
+    }
+    return out;
+}
+
 void World::update_touching() {
     if (in_touching_) return;
     Guard guard(in_touching_);
@@ -1630,7 +1735,7 @@ void World::update_touching() {
     // Volumes touch by their brush's shape (below), not a cylinder.
     if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");
     std::vector<Object*> volumes;
-    for (Object* a : actors) {
+    for (Object* a : World::colliders()) {
         if (prop(a, "bDeleteMe").as_bool() || !prop(a, "bCollideActors").as_bool() || is_mover(a)) continue;
         if (volume_class_ && a->is_a(volume_class_)) {
             if (volume_shape(a)) volumes.push_back(a);
@@ -1818,9 +1923,11 @@ void World::tick_physics(float dt) {
     tick_movers(dt);
     mover_contacts_now_.clear();
     for (Object* a : std::vector<Object*>(actors)) {
-        if (prop(a, "bDeleteMe").as_bool()) continue;
-        const int physics = prop(a, "Physics").as_int();
-        const float old_z = vec_of(prop(a, "Location"))[2];
+        const CollisionProps c = collision_props(a);
+        if (c.b(c.DeleteMe)) continue;
+        const int physics = c.i(c.Physics);
+        // Most actors have no physics: where they were matters only to one that has.
+        const float old_z = physics != 0 ? vec_of(prop(a, "Location"))[2] : 0.0f;
         if (physics == kPhysProjectile) move_projectile(a, dt);
         else if (physics == kPhysTrailer) trail_owner(a);
         else if ((physics == kPhysWalking || physics == kPhysFalling) && prop(a, "bCollideWorld").as_bool()) {
@@ -2111,6 +2218,7 @@ void register_engine_natives(Runtime& rt) {
         USE;
         if (!rt.world) return;
         if (!(f.omitted & 1)) W(rt).prop(self, "bCollideActors") = Value::boolean(a[0]->as_bool());
+        W(rt).colliders_changed();
         if (!(f.omitted & 2)) W(rt).prop(self, "bBlockActors") = Value::boolean(a[1]->as_bool());
         if (!(f.omitted & 4)) W(rt).prop(self, "bBlockPlayers") = Value::boolean(a[2]->as_bool());
         // Unreal touches and untouches inside the call, not a tick later.
@@ -2121,6 +2229,7 @@ void register_engine_natives(Runtime& rt) {
         if (!rt.world) return;
         W(rt).prop(self, "CollisionRadius") = Value::flt(a[0]->f);
         W(rt).prop(self, "CollisionHeight") = Value::flt(a[1]->f);
+        W(rt).colliders_changed();
         W(rt).touch_now(self);
         r = Value::boolean(true);
     });
@@ -2523,6 +2632,7 @@ void register_engine_natives(Runtime& rt) {
     A(SaveGameExists) {
         USE;
         std::error_code ec;
+        save_files_settled();
         r = Value::boolean(!rt.save_dir.empty() && std::filesystem::is_regular_file(rt.save_file(a[0]->as_int()), ec));
     });
     // AddNotify(AnimSet, Sequence, Frame, EventName)
@@ -2656,8 +2766,8 @@ void register_engine_natives(Runtime& rt) {
         if (!rt.world) return out;
         Class* base = class_arg(a[0]);
         for (Object* x : W(rt).actors) {
+            if (base && !x->is_a(base)) continue;  // the cheaper test first
             if (W(rt).prop(x, "bDeleteMe").as_bool()) continue;
-            if (base && !x->is_a(base)) continue;
             if (!keep(x)) continue;
             std::vector<Value> step(a.size());
             step[1] = Value::object(x);

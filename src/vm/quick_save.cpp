@@ -47,6 +47,7 @@ bool GameEngine::quick_save_key(int key, int action) {
         else show_notice("Quick saved");
     } else {
         std::error_code ec;
+        save_files_settled();
         if (!std::filesystem::exists(rt_.save_file(id), ec)) {
             show_notice("No quick save yet");
             return true;

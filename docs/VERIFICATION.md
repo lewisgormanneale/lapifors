@@ -159,6 +159,7 @@ Checks (one line each; `by T` / `at T` / `from T` / `to T` bound the time):
 | `opacity ACTOR OP N [from T] [to T]` | a watched Lumos surface was drawn at an opacity (0 hidden, 1 solid) that compares, at some moment of the span |
 | `effect-blend ACTOR BLEND [from T] [to T]` | that effect (actor name or class) drew live particles with BLEND (`Darken`, `Additive`, `Modulated`, `Translucent`, `Alpha`, `Masked`) |
 | `text /REGEX/` | the run's last frame drew a matching line of text (HUD or menu) that no later picture covers |
+| `mesh ACTOR top\|bottom OP Z` | a watched actor drawn as a skeletal mesh had the top (or bottom) of its reference pose drawn at a height that compares, where it was first seen |
 | `effect CLASS N [reach R] [from T] [by T]` | an effect of that class (or actor name) had at least N live particles in a sample, the farthest at least R units from the effect's actor |
 
 Write checks for what a player would notice, and for the engine behaviour

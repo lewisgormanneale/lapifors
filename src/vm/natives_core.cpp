@@ -12,6 +12,7 @@
 #include "platform/paths.h"
 #include "platform/text.h"
 #include "vm/natives.h"
+#include "vm/world.h"
 
 namespace lapifors::vm {
 
@@ -448,8 +449,12 @@ void register_core_natives(Runtime& rt) {
     // Saved games are Lapifors' own files (see save_game.cpp), one per slot.
     N(KWDeleteSaveGame) {
         UNUSED;
-        std::error_code ec;
-        if (!rt.save_dir.empty() && !is_inside_lapifors_repo(rt.save_dir)) std::filesystem::remove(rt.save_file(a[0]->as_int()), ec);
+        if (!rt.save_dir.empty() && !is_inside_lapifors_repo(rt.save_dir))
+            queue_save_file_work([file = rt.save_file(a[0]->as_int())] {
+                std::error_code ec;
+                std::filesystem::remove(file, ec);
+                return std::string();
+            });
     });
     // Saving settings comes with Lapifors' own settings file; until then changes
     // last for the session.

@@ -282,6 +282,8 @@ void GameEngine::save_queued_game() {
 }
 
 bool GameEngine::load_game(int slot) {
+    for (const std::string& e : save_files_settled())
+        if (rt_.log) rt_.log("save: " + e);
     std::map<std::string, Object*> by_name;
     for (const auto& [o, n] : engine_objects()) by_name[n] = o;
     movies_.clear();
@@ -1020,6 +1022,7 @@ std::string GameEngine::exec(std::string_view command) {
                     if (o != cls->defaults && slot < o->props.size()) rt_.import_text(*p, value, o->props[slot]);
                 });
                 rt_.import_text(*p, value, cls->defaults->props[static_cast<std::size_t>(p->slot)]);
+                if (world_) world_->colliders_changed();  // it may have switched collision on
                 // A config variable is saved, as the original engine did
                 // ("set PlayerInput MouseSensitivity 3" from the options).
                 if (p->flags & kConfig) {
@@ -1102,11 +1105,13 @@ std::string GameEngine::exec(std::string_view command) {
     }
     if (iequals(verb, "copysavedgame")) {
         auto [from, to] = split_word(rest);
-        std::error_code ec;
+        // After any save still being written (the one just made, usually).
         if (!from.empty() && !to.empty() && !is_inside_lapifors_repo(rt_.save_dir))
-            std::filesystem::copy_file(rt_.save_file(std::atoi(from.c_str())), rt_.save_file(std::atoi(to.c_str())),
-                                       std::filesystem::copy_options::overwrite_existing, ec);
-        if (ec && rt_.log) rt_.log("CopySavedGame: " + ec.message());
+            queue_save_file_work([a = rt_.save_file(std::atoi(from.c_str())), b = rt_.save_file(std::atoi(to.c_str()))] {
+                std::error_code ec;
+                std::filesystem::copy_file(a, b, std::filesystem::copy_options::overwrite_existing, ec);
+                return ec ? "CopySavedGame: " + ec.message() : std::string();
+            });
         return "";
     }
     if (iequals(verb, "loadgame")) {
