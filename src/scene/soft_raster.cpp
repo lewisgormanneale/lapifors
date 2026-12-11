@@ -88,6 +88,7 @@ void SoftRaster::draw(std::span<const render::Vertex> vertices, std::span<const 
                         case render::Blend::Modulated: v = 2.0f * src * dst / 255.0f; break;
                         case render::Blend::Alpha: v = src * alpha + dst * (1.0f - alpha); break;
                         case render::Blend::Additive: v = src * alpha + dst; break;
+                        case render::Blend::Darken: v = dst * (1.0f - src / 255.0f); break;
                         default: break;
                     }
                     out[k] = static_cast<std::uint8_t>(std::clamp(v, 0.0f, 255.0f));
