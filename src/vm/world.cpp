@@ -41,6 +41,18 @@ Property* World::find_prop(Class* c, NameId name) {
 
 Value& World::prop(Object* o, std::string_view name) { return rt.prop(o, name); }
 
+void World::fill_collision_slots(const Class* cls) {
+    static const char* const kNames[] = {"bDeleteMe", "bCollideActors", "bBlockActors", "Location", "CollisionRadius",
+                                         "CollisionHeight", "bBlockZeroExtentTraces", "bBlockNonZeroExtentTraces",
+                                         "DrawType", "bUseCylinderCollision"};
+    static_assert(std::size(kNames) == std::tuple_size_v<decltype(cls->collision_slots)>);
+    for (std::size_t k = 0; k < std::size(kNames); ++k) {
+        const Property* p = cls->find_property(intern(kNames[k]));
+        cls->collision_slots[k] = static_cast<std::int16_t>(p ? p->slot : -1);
+    }
+    cls->collision_slots_set = true;
+}
+
 void World::begin_play(Object* a) {
     // Kw's game states hide actors that are not part of the current one.
     for (const char* event : {"FilterForCurrentGameState", "PreBeginPlay", "BeginPlay", "PostBeginPlay", "SetInitialState", "PostNetBeginPlay"}) {
@@ -1026,14 +1038,23 @@ void World::walk_or_fall(Object* a, float dt) {
             Object* o;
         };
         std::vector<Blocker> blockers;
+        // Both sweeps below stay within the move's length of `loc`: an actor
+        // further off than that (plus both radii) cannot block it.
+        const float reach = std::sqrt((target[0] - loc[0]) * (target[0] - loc[0]) + (target[1] - loc[1]) * (target[1] - loc[1])) +
+                            radius + 1;
         for (Object* o : actors) {
-            if (o == a || prop(o, "bDeleteMe").as_bool()) continue;
-            if (!prop(o, "bCollideActors").as_bool() || !prop(o, "bBlockActors").as_bool()) continue;
+            if (o == a) continue;
+            const CollisionProps c = collision_props(o);
+            if (c.b(c.DeleteMe) || !c.b(c.CollideActors) || !c.b(c.BlockActors)) continue;
+            const Value* where = c.v(c.Location);
+            const unreal::Vec3 ol = where ? vec_of(*where) : unreal::Vec3{};
+            const float ox = ol[0] - loc[0], oy = ol[1] - loc[1];
+            const float near = reach + c.f(c.Radius);
+            if (ox * ox + oy * oy > near * near) continue;
             if (!collides_as_cylinder(o)) continue;
-            const unreal::Vec3 ol = vec_of(prop(o, "Location"));
-            const float h = height + prop(o, "CollisionHeight").as_float();
+            const float h = height + c.f(c.Height);
             if (std::fabs(target[2] - cylinder_drop(rt, a) - ol[2] + cylinder_drop(rt, o)) >= h) continue;
-            blockers.push_back({ol, radius + prop(o, "CollisionRadius").as_float(), o});
+            blockers.push_back({ol, radius + c.f(c.Radius), o});
         }
         // Where a 2D move from `from` by `d` first enters a blocker (0..1),
         // or 2 when it does not; one already overlapped only blocks moves
@@ -1219,7 +1240,8 @@ bool World::collides_as_cylinder(Object* o) {
     if (!brush) brush = rt.find_class("Engine.Brush");
     if (brush && o->is_a(brush)) return false;
     constexpr int kDrawStaticMesh = 8;
-    if (prop(o, "DrawType").as_int() == kDrawStaticMesh && !prop(o, "bUseCylinderCollision").as_bool()) return false;
+    const CollisionProps c = collision_props(o);
+    if (c.i(c.DrawType) == kDrawStaticMesh && !c.b(c.UseCylinder)) return false;
     return true;
 }
 
@@ -1495,16 +1517,96 @@ bool World::move_actor(Object* a, const unreal::Vec3& delta, bool slide) {
 void World::touch_now(Object* a) {
     if (in_touching_ || !begun_play) return;
     last_location_.erase(a);
-    update_touching();
+    // As UE2's MoveActor and SetCollision: what this actor touches is
+    // brought up to date now, against everything else as it stands; other
+    // actors' moves are dealt with by their own moves or the tick's update.
+    // Static actors, movers and volumes take the whole update (rare).
+    if (!volume_class_) volume_class_ = rt.find_class("Engine", "Volume");
+    if (!a || prop(a, "bStatic").as_bool() || is_mover(a) || (volume_class_ && a->is_a(volume_class_))) {
+        update_touching();
+        return;
+    }
+    Guard guard(in_touching_);
+    std::set<std::pair<Object*, Object*>> now;
+    const auto pair_of = [](Object* x, Object* y) { return x < y ? std::make_pair(x, y) : std::make_pair(y, x); };
+    if (!prop(a, "bDeleteMe").as_bool() && prop(a, "bCollideActors").as_bool()) {
+        const TouchShape m = touch_shape(a);
+        bool a_blocks = false, a_player = false, asked = false;
+        for (Object* o : actors) {
+            if (o == a || prop(o, "bDeleteMe").as_bool() || !prop(o, "bCollideActors").as_bool() || is_mover(o)) continue;
+            if (volume_class_ && o->is_a(volume_class_)) {
+                if (!volume_shape(o)) continue;
+                const VolumePlace& pl = volume_place(o);
+                const float r = m.r, h = m.h;
+                if (m.l[0] + r < pl.lo[0] || m.l[0] - r > pl.hi[0] || m.l[1] + r < pl.lo[1] || m.l[1] - r > pl.hi[1] ||
+                    m.l[2] + h < pl.lo[2] || m.l[2] - h > pl.hi[2])
+                    continue;
+                if (!asked) {
+                    asked = true;
+                    a_blocks = prop(a, "bBlockActors").as_bool();
+                    a_player = controlled_by_player(a);
+                }
+                if (a_player ? prop(o, "bBlockPlayers").as_bool() : a_blocks && prop(o, "bBlockActors").as_bool()) continue;
+                if (volume_overlaps(o, a)) now.insert(pair_of(o, a));
+                continue;
+            }
+            if (touch_shapes_overlap(m, touch_shape(o))) now.insert(pair_of(a, o));
+        }
+    }
+    // Only this actor's pairs change.
+    std::set<std::pair<Object*, Object*>> next;
+    for (const auto& pair : touching_)
+        if (pair.first != a && pair.second != a) next.insert(pair);
+    for (const auto& pair : now) next.insert(pair);
+    apply_touching(std::move(next));
+}
+
+World::TouchShape World::touch_shape(Object* o) {
+    // KW's collision shapes (Actor.CollideType): CT_Cylinder, an upright
+    // cylinder (see cylinder_drop), or CT_Box, a box turned with the
+    // actor, CollisionRadius/Width/Height its half sizes on X/Y/Z.
+    constexpr float kRotToRad = 2.0f * 3.14159265f / 65536.0f;
+    TouchShape c;
+    c.l = vec_of(prop(o, "Location"));
+    c.r = prop(o, "CollisionRadius").as_float();
+    c.h = prop(o, "CollisionHeight").as_float();
+    const float width = prop(o, "CollisionWidth").as_float();
+    if (prop(o, "CollideType").as_int() == 1) {
+        c.box = true;
+        c.bx = c.r;
+        c.by = width;
+        c.r = std::sqrt(c.bx * c.bx + c.by * c.by);
+        const Value& rv = prop(o, "Rotation");
+        std::array<float, 3> rot{};
+        for (std::size_t k = 0; k < 3 && k < rv.elems.size(); ++k) rot[k] = static_cast<float>(rv.elems[k].as_int()) * kRotToRad;
+        const render::Mat4 t = render::unreal_transform({0, 0, 0}, rot, {1, 1, 1});
+        for (std::size_t k = 0; k < 3; ++k) {
+            c.ax[k] = t.m[0 + k];
+            c.ay[k] = t.m[4 + k];
+            c.az[k] = t.m[8 + k];
+        }
+    }
+    return c;
+}
+
+bool World::touch_shapes_overlap(const TouchShape& m, const TouchShape& o) {
+    // Whether a box and another shape (taken as an upright cylinder, or a
+    // box's bounding cylinder) overlap: the other's centre, in the box's
+    // frame, within the box grown by its radius and half height.
+    const auto box_overlaps = [](const TouchShape& b, const TouchShape& x) {
+        const unreal::Vec3 d{x.l[0] - b.l[0], x.l[1] - b.l[1], x.l[2] - b.l[2]};
+        const auto dot = [](const unreal::Vec3& u, const unreal::Vec3& v) { return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; };
+        return std::fabs(dot(d, b.ax)) <= b.bx + x.r && std::fabs(dot(d, b.ay)) <= b.by + x.r && std::fabs(dot(d, b.az)) <= b.h + x.h;
+    };
+    if (m.box || o.box) return m.box ? box_overlaps(m, o) : box_overlaps(o, m);
+    const float r = m.r + o.r, h = m.h + o.h;
+    const float dx = m.l[0] - o.l[0], dy = m.l[1] - o.l[1];
+    return dx * dx + dy * dy <= r * r && std::fabs(m.l[2] - o.l[2]) <= h;
 }
 
 void World::update_touching() {
     if (in_touching_) return;
-    struct Guard {
-        bool& flag;
-        explicit Guard(bool& f) : flag(f) { flag = true; }
-        ~Guard() { flag = false; }
-    } guard(in_touching_);
+    Guard guard(in_touching_);
     std::set<std::pair<Object*, Object*>> now;
     std::vector<Object*> colliders;
     // Movers touch by their shape, not a cylinder: left out for now.
@@ -1546,49 +1648,8 @@ void World::update_touching() {
     // Each moved actor is tested against the colliders near it: the
     // colliders sit in a grid of cells on X and Y (large ones, like volumes
     // spanning a room, are tested by everything).
-    // KW's collision shapes (Actor.CollideType): CT_Cylinder, an upright
-    // cylinder (see cylinder_drop), or CT_Box, a box turned with the
-    // actor, CollisionRadius/Width/Height its half sizes on X/Y/Z.
-    struct Cyl {
-        unreal::Vec3 l;
-        float r, h;      // cylinder radius and half height; a box's XY reach and half height
-        bool box = false;
-        float bx = 0, by = 0;            // a box's half sizes on its own X and Y
-        unreal::Vec3 ax{}, ay{}, az{};   // a box's axes
-    };
-    constexpr float kRotToRad = 2.0f * 3.14159265f / 65536.0f;
-    std::vector<Cyl> cyl(colliders.size());
-    for (std::size_t i = 0; i < colliders.size(); ++i) {
-        Object* o = colliders[i];
-        Cyl& c = cyl[i];
-        c.l = vec_of(prop(o, "Location"));
-        c.r = prop(o, "CollisionRadius").as_float();
-        c.h = prop(o, "CollisionHeight").as_float();
-        const float width = prop(o, "CollisionWidth").as_float();
-        if (prop(o, "CollideType").as_int() == 1) {
-            c.box = true;
-            c.bx = c.r;
-            c.by = width;
-            c.r = std::sqrt(c.bx * c.bx + c.by * c.by);
-            const Value& rv = prop(o, "Rotation");
-            std::array<float, 3> rot{};
-            for (std::size_t k = 0; k < 3 && k < rv.elems.size(); ++k) rot[k] = static_cast<float>(rv.elems[k].as_int()) * kRotToRad;
-            const render::Mat4 t = render::unreal_transform({0, 0, 0}, rot, {1, 1, 1});
-            for (std::size_t k = 0; k < 3; ++k) {
-                c.ax[k] = t.m[0 + k];
-                c.ay[k] = t.m[4 + k];
-                c.az[k] = t.m[8 + k];
-            }
-        }
-    }
-    // Whether a box and another shape (taken as an upright cylinder, or a
-    // box's bounding cylinder) overlap: the other's centre, in the box's
-    // frame, within the box grown by its radius and half height.
-    const auto box_overlaps = [](const Cyl& b, const Cyl& o) {
-        const unreal::Vec3 d{o.l[0] - b.l[0], o.l[1] - b.l[1], o.l[2] - b.l[2]};
-        const auto dot = [](const unreal::Vec3& u, const unreal::Vec3& v) { return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; };
-        return std::fabs(dot(d, b.ax)) <= b.bx + o.r && std::fabs(dot(d, b.ay)) <= b.by + o.r && std::fabs(dot(d, b.az)) <= b.h + o.h;
-    };
+    std::vector<TouchShape> cyl(colliders.size());
+    for (std::size_t i = 0; i < colliders.size(); ++i) cyl[i] = touch_shape(colliders[i]);
     constexpr float kCell = 512.0f;
     constexpr int kMaxSpan = 4;  // cells across; wider colliders go in `large`
     const auto cell_of = [](float v) { return static_cast<std::int64_t>(std::floor(v / kCell)); };
@@ -1596,7 +1657,7 @@ void World::update_touching() {
     std::unordered_map<std::int64_t, std::vector<std::uint32_t>> grid;
     std::vector<std::uint32_t> large;
     for (std::size_t i = 0; i < colliders.size(); ++i) {
-        const Cyl& c = cyl[i];
+        const TouchShape& c = cyl[i];
         const std::int64_t x0 = cell_of(c.l[0] - c.r), x1 = cell_of(c.l[0] + c.r);
         const std::int64_t y0 = cell_of(c.l[1] - c.r), y1 = cell_of(c.l[1] + c.r);
         if (x1 - x0 >= kMaxSpan || y1 - y0 >= kMaxSpan) {
@@ -1608,15 +1669,7 @@ void World::update_touching() {
     }
     const auto test = [&](std::size_t mi, std::size_t oi) {
         if (mi == oi) return;
-        const Cyl& m = cyl[mi];
-        const Cyl& o = cyl[oi];
-        if (m.box || o.box) {
-            if (!(m.box ? box_overlaps(m, o) : box_overlaps(o, m))) return;
-        } else {
-            const float r = m.r + o.r, h = m.h + o.h;
-            const float dx = m.l[0] - o.l[0], dy = m.l[1] - o.l[1];
-            if (dx * dx + dy * dy > r * r || std::fabs(m.l[2] - o.l[2]) > h) return;
-        }
+        if (!touch_shapes_overlap(cyl[mi], cyl[oi])) return;
         // One record per pair, whichever moved.
         Object* a = colliders[mi];
         Object* b = colliders[oi];
@@ -1624,7 +1677,7 @@ void World::update_touching() {
     };
     for (std::size_t mi = 0; mi < colliders.size(); ++mi) {
         if (!moved.count(colliders[mi])) continue;
-        const Cyl& m = cyl[mi];
+        const TouchShape& m = cyl[mi];
         const bool m_large = cell_of(m.l[0] + m.r) - cell_of(m.l[0] - m.r) >= kMaxSpan ||
                              cell_of(m.l[1] + m.r) - cell_of(m.l[1] - m.r) >= kMaxSpan;
         if (m_large) {  // a large mover: everything
@@ -1653,7 +1706,7 @@ void World::update_touching() {
         for (std::size_t mi = 0; mi < colliders.size(); ++mi) {
             Object* o = colliders[mi];
             if (!moved.count(o)) continue;
-            const Cyl& c = cyl[mi];
+            const TouchShape& c = cyl[mi];
             const float r = c.r, h = c.h;
             bool o_blocks = false, o_player = false, asked = false;
             for (const VolumeBox& b : boxes) {
@@ -1670,6 +1723,12 @@ void World::update_touching() {
                 if (volume_overlaps(b.v, o)) now.insert(b.v < o ? std::make_pair(b.v, o) : std::make_pair(o, b.v));
             }
         }
+    apply_touching(std::move(now));
+}
+
+// Sends Touch for pairs in `now` not touching before and UnTouch for pairs
+// no longer in it, keeping each actor's Touching array, then keeps `now`.
+void World::apply_touching(std::set<std::pair<Object*, Object*>> now) {
     static const bool log = std::getenv("LAPIFORS_TOUCH_LOG") != nullptr;
     // UE2 keeps each actor's Touching array: BeginTouch adds both actors to
     // each other's before the Touch events, EndTouch takes each out after its

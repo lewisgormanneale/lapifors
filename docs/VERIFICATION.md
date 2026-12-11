@@ -126,8 +126,11 @@ Inputs (times in game seconds from the start of the run):
 `key CODE FROM TO`, `look DX DY FROM TO` (mouse pixels per tick, about 56 a
 degree), `aim T ACTOR` (turns the view onto an actor over 1.5 s),
 `route T A+B+C` (holds W and steers to each actor in turn), `click X Y T`,
-`mouse X Y`; shortcuts: `warp X Y Z T`, `trigger T EVENT`,
-`goto T ACTOR STATE`, `exec T COMMAND`.
+`mouse X Y`, `pad BUTTON FROM TO` (a virtual game controller: a, b, x, y,
+start, back, lb, rb, lt, rt, up, down, left, right, rs), `stick left|right X Y
+FROM TO` (-1 to 1; up is negative Y); shortcuts: `warp X Y Z T`, `trigger T EVENT`,
+`goto T ACTOR STATE`, `exec T COMMAND`. Samples can name `PlayerInput`
+(the player's input object) as well as `Player` and `Controller`.
 
 Checks (one line each; `by T` / `at T` / `from T` / `to T` bound the time):
 
@@ -144,6 +147,8 @@ Checks (one line each; `by T` / `at T` / `from T` / `to T` bound the time):
 | `prop ACTOR.PROP OP VALUE` | the last `samples` read compares (`== != < <= > >= ~ contains`) |
 | `near X Y Z R [by T]` | the player's pawn came within R units |
 | `moved D from T0 to T1` | the pawn moved at least D units |
+| `turned DEG from T0 to T1` | the pawn's yaw changed by at least DEG degrees |
+| `menu PAGE at T` | a menu page whose class contains PAGE was open (`any`: any menu, `none`: no menu) |
 | `animates from T0 to T1` | the pawn's animation never stood still more than 1 s |
 | `health OP N at T`, `fov OP N at T` | the pawn's Health / the view's horizontal FOV |
 | `effects-settle S [from T] [to T]` | no spawned effect kept live particles longer than S s |

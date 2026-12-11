@@ -41,7 +41,7 @@ SCENARIOS = HERE / "scenarios"
 
 # Inputs a player could give. Anything else changes the game from outside and
 # makes the run a shortcut run (docs/VERIFICATION.md, "Evidence grades").
-PLAYER_INPUTS = {"key", "look", "aim", "route", "click", "mouse"}
+PLAYER_INPUTS = {"key", "look", "aim", "route", "click", "mouse", "pad", "stick"}
 SHORTCUT_INPUTS = {"warp", "trigger", "goto", "exec"}
 # exec commands a player could type at the game's own console, or that only
 # save and load (the menus do the same).
@@ -163,6 +163,10 @@ def to_args(line: str, where: str = "") -> list[str]:
         raise ScenarioError(f"{where}: empty input")
     verb, rest = p[0], p[1:]
     try:
+        if verb == "pad" and len(rest) == 3:
+            return ["--pad", ",".join(rest)]
+        if verb == "stick" and len(rest) == 5:
+            return ["--stick", ",".join(rest)]
         if verb == "key" and len(rest) == 3:
             return ["--key", ",".join(rest)]
         if verb == "look" and len(rest) == 4:
@@ -233,6 +237,8 @@ EXPRS = {
     "prop": r"prop\s+(\S+)\.(\S+)\s+(==|!=|<=|>=|<|>|~|contains)\s+(.+?)" + _OPT,
     "near": r"near\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([\d.]+)" + _OPT,
     "moved": r"moved\s+([\d.]+)" + _OPT,
+    "turned": r"turned\s+([\d.]+)" + _OPT,
+    "menu": r"menu\s+(\S+)" + _OPT,
     "animates": r"animates" + _OPT,
     "health": r"health\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
     "fov": r"fov\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
@@ -391,6 +397,20 @@ def check(c: Check, log: Log) -> None:
         if a and b and a.get("loc") and b.get("loc"):
             d = math.dist(a["loc"], b["loc"])
             ok, detail = d >= float(g[0]), f"moved {d:.0f} units from {a['t']:.1f} to {b['t']:.1f} s"
+        else:
+            detail = "no pawn samples there"
+    elif verb == "menu":
+        s = log.sample_at(times.get("at", times.get("by", log.end)))
+        shown = (s or {}).get("menu", "none")
+        ok = s is not None and (ieq(g[0], "none") and shown == "none" or not ieq(g[0], "none") and
+                                (ieq(g[0], "any") and shown != "none" or g[0].lower() in shown.lower()))
+        detail = f"menu at {s['t']:.1f} s: {shown}" if s else "no samples there"
+    elif verb == "turned":
+        lo, hi = times.get("from", 0), times.get("to", log.end)
+        a, b = log.sample_at(lo), log.sample_at(hi)
+        if a and b and "yaw" in a and "yaw" in b:
+            d = abs((b["yaw"] - a["yaw"] + 32768) % 65536 - 32768) * 360 / 65536
+            ok, detail = d >= float(g[0]), f"turned {d:.0f} degrees from {a['t']:.1f} to {b['t']:.1f} s"
         else:
             detail = "no pawn samples there"
     elif verb == "animates":

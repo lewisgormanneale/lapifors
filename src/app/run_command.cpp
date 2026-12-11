@@ -22,6 +22,7 @@
 #include <SDL3/SDL.h>
 
 #include "app/fire_uploads.h"
+#include "app/gamepad.h"
 #include "app/particle_draw.h"
 #include "vm/fluid.h"
 #include "app/material_switches.h"
@@ -49,6 +50,11 @@ namespace lapifors {
 
 namespace {
 
+// The game logic's tick: the original ran with vsync at 60 Hz, so its world
+// moved in steps of a sixtieth of a second.
+constexpr double kTick = 1.0 / 60.0;
+
+
 namespace fs = std::filesystem;
 constexpr int kNoGpu = 3;  // exit code when no GPU can be used (tests skip on it)
 
@@ -57,7 +63,7 @@ int usage() {
                  "usage: lapifors run [system folder] [--map MAP.unr] [--size WxH]\n"
                  "                    [--seconds S --screenshot FILE] [--debug-console]\n"
                  "                    [--show-collision] [--dev-tools]\n"
-                 "                    [--fullscreen | --windowed]\n"
+                 "                    [--fullscreen | --windowed] [--fps N] [--no-vsync]\n"
                  "       lapifors run --test FILE\n"
                  "\n"
                  "Runs the game in a window, starting from the game's first map (the intro\n"
@@ -73,6 +79,9 @@ int usage() {
                  "level, teleport, skip a cutscene, god mode, noclip, game speed, collision\n"
                  "shapes, frame rate and position. The game holds still while it is open.\n"
                  "--fullscreen or --windowed starts that way whatever the game's options say.\n"
+                 "--fps N draws at most N frames a second (0: no limit) and --no-vsync shows\n"
+                 "frames without waiting for the display; the game logic still ticks 60 times\n"
+                 "a second, and frames in between are drawn part way between ticks.\n"
                  "--test draws a made-up 2D layer (every blend style, a movie-style image)\n"
                  "on the GPU without a window, checks it against the CPU drawing of the\n"
                  "same layer, and saves it.\n");
@@ -992,6 +1001,7 @@ int run_run(std::span<char*> args_in) {
     int width = 0, height = 0;
     bool debug_console = false, show_collision = false, dev_tools = false;
     bool force_fullscreen = false, force_windowed = false;
+    int vsync_arg = -1, fps_arg = -1;
     std::vector<char*> rest;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (std::string_view(args[i]) == "--debug-console") debug_console = true;
@@ -1000,6 +1010,7 @@ int run_run(std::span<char*> args_in) {
         else if (std::string_view(args[i]) == "--dev-tools") dev_tools = true;
         else if (std::string_view(args[i]) == "--fullscreen") force_fullscreen = true;
         else if (std::string_view(args[i]) == "--windowed") force_windowed = true;
+        else if (std::string_view(args[i]) == "--no-vsync") vsync_arg = 0;
         else rest.push_back(args[i]);
     }
     args = rest;
@@ -1008,6 +1019,7 @@ int run_run(std::span<char*> args_in) {
         if (opt == "--map") map_arg = args[i + 1];
         else if (opt == "--screenshot") shot = args[i + 1];
         else if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
+        else if (opt == "--fps") fps_arg = std::max(0, std::atoi(args[i + 1]));
         else if (opt == "--size") {
             if (std::sscanf(args[i + 1], "%dx%d", &width, &height) != 2) return usage();
         } else
@@ -1139,6 +1151,8 @@ int run_run(std::span<char*> args_in) {
             if (headless) {
                 const float dt = 1.0f / 30;
                 for (float t = 0; t < seconds && !engine.quit_requested(); t += dt) engine.tick(dt);
+                renderer->set_anisotropy(engine.enhanced().settings.anisotropy);
+                renderer->set_msaa(engine.enhanced().settings.msaa);
                 const render::Mat4 vp = level.queue(engine, width, height);
                 if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
                 engine.draw(width, height, frame);
@@ -1152,9 +1166,30 @@ int run_run(std::span<char*> args_in) {
                 }
             } else {
                 Uint64 last = SDL_GetTicksNS();
+                double pending = 0;  // game time not yet ticked, seconds
+                Uint64 next_frame = last;
+                // Options > Advanced (Frame Rate, Vertical Sync, Texture
+                // Filtering), or --fps / --no-vsync: applied when they change.
+                // The game logic always ticks 60 times a second; these only
+                // say how the screen is drawn.
+                int applied_serial = -1;
+                app::Gamepad gamepad;
+                engine.blend_frames = true;
+                Uint64 frame_ns = 0;
                 bool running = true;
                 float cursor_x = static_cast<float>(width) / 2, cursor_y = static_cast<float>(height) / 2;
                 while (running && !engine.quit_requested()) {
+                    if (const vm::EnhancedSettings& es = engine.enhanced().settings; es.serial != applied_serial) {
+                        applied_serial = es.serial;
+                        const int limit = fps_arg >= 0 ? fps_arg : es.frame_rate_limit;
+                        frame_ns = limit > 0 ? 1000000000ull / static_cast<Uint64>(limit) : 0;
+                        const bool vsync = vsync_arg >= 0 ? vsync_arg != 0 : es.vsync;
+                        if (!renderer->set_vsync(vsync) && !vsync)
+                            std::fprintf(stderr, "lapifors run: this GPU cannot turn off vsync; keeping it on\n");
+                        renderer->set_anisotropy(es.anisotropy);
+                        if (const int got = renderer->set_msaa(es.msaa); got != es.msaa && es.msaa > 1)
+                            std::fprintf(stderr, "lapifors run: anti-aliasing at %dx (the most this GPU offers)\n", got);
+                    }
                     SDL_Event ev;
                     int ww = 1, wh = 1;
                     SDL_GetWindowSize(window, &ww, &wh);
@@ -1215,19 +1250,52 @@ int run_run(std::span<char*> args_in) {
                         }
                     }
                     const Uint64 now = SDL_GetTicksNS();
-                    const float dt = std::clamp(static_cast<float>(now - last) / 1e9f, 0.0f, 0.1f);
+                    // A game controller, if the Controller option is on.
+                    gamepad.update(engine, engine.enhanced().settings.controller,
+                                   static_cast<float>(std::min(static_cast<double>(now - last) / 1e9, 0.1)), cursor_x, cursor_y,
+                                   width, height);
+                    engine.enhanced().controller_prompts = engine.enhanced().settings.controller && gamepad.connected();
+                    // As much game time as passed, at most a tenth of a second
+                    // (a stall, a window drag), in whole ticks of the game's
+                    // own rate; what is left over carries to the next frame.
+                    pending += std::min(static_cast<double>(now - last) / 1e9, 0.1);
                     last = now;
-                    engine.tick(dt);
+                    if (engine.fast_forwarding()) {
+                        engine.tick(static_cast<float>(kTick));  // runs as much skipped cutscene as a frame allows
+                        pending = 0;
+                    } else if (pending >= 3 * kTick) {
+                        // Too slow to keep up (a big level on a slow machine):
+                        // one longer tick, as UE2 ticks with whatever time the
+                        // frame took, so the game keeps to real time.
+                        engine.tick(static_cast<float>(pending));
+                        pending = 0;
+                    } else {
+                        while (pending >= kTick) {
+                            engine.tick(static_cast<float>(kTick));
+                            pending -= kTick;
+                        }
+                    }
                     int pw = width, ph = height;
                     SDL_GetWindowSizeInPixels(window, &pw, &ph);
+                    // The world part way from the last tick to the next one
+                    // (drawn a tick behind, so always between two real ticks).
+                    engine.begin_blend(static_cast<float>(pending / kTick));
                     const render::Mat4 vp = level.queue(engine, pw, ph);
                     if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
+                    engine.end_blend();
                     engine.draw(width, height, frame);
                     draw2d.draw(frame);
                     if (!renderer->render_frame(vp, black, error)) {
                         std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
                         rc = 1;
                         break;
+                    }
+                    // A frame-rate limit: wait out the rest of this frame's time.
+                    if (frame_ns > 0) {
+                        next_frame += frame_ns;
+                        const Uint64 after = SDL_GetTicksNS();
+                        if (next_frame > after) SDL_DelayPrecise(next_frame - after);
+                        else next_frame = after;  // fell behind: start counting again
                     }
                 }
             }

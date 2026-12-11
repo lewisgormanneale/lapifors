@@ -1,0 +1,48 @@
+id = "save-01-quick-save"
+title = "With Quick Save ticked, F5 saves where Harry stands and F8 loads it back"
+covers = ["Options > Sound & Video > Quick Save (Lapifors' own)", "saving mid-level", "loading a save"]
+reports = ["Lewis 2026-12-10 approved quick save/load"]
+sources = ["data: the original's User.ini leaves F5 and F8 unbound (F9 is 'shot')",
+           "script: HGame.HPHeroController.SaveSlottedGame (what a save book calls) queues the save; the engine writes it after the tick",
+           "inferred: Lapifors' own feature; a load puts the player back where the save was made, as a save book's does"]
+expect = "pass"
+start = "menu"
+seconds = 70
+skip_cutscenes = true
+inputs = [
+  "click 150 330 13",      # Options (Sound & Video is the first page)
+  "click 320 364 15",      # Quick Save
+  "click 40 440 17",       # back to the front end
+  "click 150 268 19",      # New Game
+  "click 134 160 21",      # the first slot
+  "key 13 45 45.2",        # past the opening message
+  "key 87 50 53",          # W: walk forward
+  "key 116 54 54.2",       # F5: quick save
+  "key 83 55 58",          # walk back (forward starts the Alohomora lesson)
+  "key 119 61 61.2",       # F8: quick load
+  "key 83 65 67.5",        # and play on from there
+]
+
+[[check]]
+name = "the level is running"
+expr = "level HP3_Adv1Express by 30"
+
+[[check]]
+name = "Harry walks before the save"
+expr = "moved 300 from 50 to 53.5"
+
+[[check]]
+name = "and on after it"
+expr = "moved 150 from 55 to 58.5"
+
+[[check]]
+name = "F8 loads the quick save"
+expr = "loaded HP3_Adv1Express from 61 by 64"
+
+[[check]]
+name = "Harry is back where he was saved"
+expr = "near -1200 -195 -56 60 from 63 to 64.5"
+
+[[check]]
+name = "and can play on after the load"
+expr = "moved 150 from 64.5 to 68"
