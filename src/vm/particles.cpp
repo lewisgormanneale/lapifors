@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <numbers>
+#include <string>
 #include <string_view>
 
 #include "vm/names.h"
@@ -121,6 +122,8 @@ struct ParticleSystem::State {
     struct Particle {
         bool alive = false;
         V3 location{}, velocity{}, start_size{};
+        V3 start_location{};  // where it was spawned (UE2 Particle.StartLocation)
+        V3 velocity_multiplier{1, 1, 1};  // UE2 Particle.VelocityMultiplier (VelocityScale)
         float time = 0, lifetime = 1;
         V3 start_spin{}, spin_rate{};
         V3 colour_multiplier{1, 1, 1};
@@ -142,6 +145,7 @@ struct ParticleSystem::State {
     float trigger_spawn_left = 0;  // SpawnOnTriggerPPS: particles still to come
     bool seen = false;          // still part of a live Emitter this tick
     bool killed = false;        // Emitter.Kill: never spawns again
+    float log_wait = 0;         // LAPIFORS_PARTICLE_LOG
     float line_time = 0;        // KW line shape: seconds since the emitter began filling its line
 };
 
@@ -281,11 +285,8 @@ void ParticleSystem::beam_pieces(State& s, std::size_t index, const ParticleSpri
     }
     auto noise = [&](const std::array<std::pair<float, float>, 3>& range) {
         V3 n{};
-        for (std::size_t a = 0; a < 3; ++a)
-            if (range[a].second > range[a].first)
-                n[a] = std::uniform_real_distribution<float>(range[a].first, range[a].second)(random_);
-            else
-                n[a] = range[a].first;
+        for (std::size_t a = 0; a < 3; ++a)  // FRange::GetRand, as in spawn_particles
+            n[a] = range[a].first + (range[a].second - range[a].first) * std::uniform_real_distribution<float>(0, 1)(random_);
         return n;
     };
     if (count > 2) {
@@ -350,9 +351,11 @@ void ParticleSystem::spawn_particles(State& s, int count, float spread_dt) {
     if (s.particles.empty() || count <= 0) return;
     Reader r{world_, s.emitter};
     Object* owner = s.actor;
+    // UE2's FRange::GetRand: Min + (Max - Min) * appFrand(), so a range
+    // written backwards (Min > Max) still spreads over both ends.
     auto uni = [&](std::pair<float, float> range) {
-        if (range.second <= range.first) return range.first;
-        return std::uniform_real_distribution<float>(range.first, range.second)(random_);
+        if (range.second == range.first) return range.first;
+        return range.first + (range.second - range.first) * std::uniform_real_distribution<float>(0, 1)(random_);
     };
     const bool respawn = r.b("RespawnDeadParticles");
     const int coords = r.i("CoordinateSystem");  // 0 independent, 1 relative, 2 absolute
@@ -426,6 +429,7 @@ void ParticleSystem::spawn_particles(State& s, int count, float spread_dt) {
         }
         if (coords == 0) start = add(start, owner_location);
         p.location = start;
+        p.start_location = start;
         p.velocity = velocity;
         p.start_size = {uni(size_range[0]), uni(size_range[1]), uni(size_range[2])};
         if (uniform_size) p.start_size[1] = p.start_size[2] = p.start_size[0];
@@ -469,6 +473,47 @@ void ParticleSystem::update(State& s, float dt) {
     const V3 acceleration = r.vec("Acceleration");
     const auto loss = r.range_vector("VelocityLossRange");
     const V3 max_velocity = r.vec("MaxAbsVelocity");
+    // UseVelocityScale: each particle's VelocityMultiplier follows the
+    // VelocityScale keys over its life (VelocityScaleRepeats + 1 times),
+    // starting from (1,1,1) at time 0; past the last key it stays as it
+    // was. The particle moves by Velocity * VelocityMultiplier
+    // (Engine.dll UParticleEmitter::UpdateParticles, 0x10467628).
+    const bool use_velocity_scale = r.b("UseVelocityScale");
+    const Property* scale_prop = use_velocity_scale ? r.p("VelocityScale") : nullptr;
+    const Property* scale_inner = scale_prop ? scale_prop->inner.get() : nullptr;
+    const Value& scale_keys = r.v("VelocityScale");
+    const float scale_repeats = use_velocity_scale ? r.f("VelocityScaleRepeats") : 0.0f;
+    const auto velocity_scale = [&](State::Particle& p) {
+        const float life = std::min(p.time / p.lifetime, 1.0f);
+        const float x = (scale_repeats + 1.0f) * life;
+        const float t = x - std::floor(x);  // appFractional
+        float prev_t = 0;
+        V3 prev{1, 1, 1};
+        for (const Value& e : scale_keys.elems) {
+            const float at = member_f(scale_inner, e, "RelativeTime");
+            const Property* vp = nullptr;
+            const Value* rv = member(scale_inner, e, "RelativeVelocity", &vp);
+            const V3 here = rv ? V3{member_f(vp, *rv, "X"), member_f(vp, *rv, "Y"), member_f(vp, *rv, "Z")} : V3{};
+            if (at >= t) {
+                const float k = at != 0 ? (t - prev_t) / (at - prev_t) : 1.0f;
+                for (std::size_t c = 0; c < 3; ++c) p.velocity_multiplier[c] = prev[c] + (here[c] - prev[c]) * k;
+                return;
+            }
+            prev_t = at;
+            prev = here;
+        }
+    };
+    // KW's ParticleEmitter.AttractingActor: while it is set, each particle is
+    // placed on the line from where it was spawned to that actor's Location,
+    // Time/MaxLifetime of the way along, instead of moving by its velocity
+    // (Engine.dll UParticleEmitter::UpdateParticles, 0x10466816).
+    Object* attractor = r.v("AttractingActor").o;
+    if (attractor && world_.prop(attractor, "bDeleteMe").as_bool()) attractor = nullptr;
+    V3 attract_to{};
+    if (attractor) {
+        const Value& at = world_.prop(attractor, "Location");
+        for (std::size_t k = 0; k < 3 && k < at.elems.size(); ++k) attract_to[k] = at.elems[k].as_float();
+    }
     int alive = 0;
     for (auto& p : s.particles) {
         if (!p.alive) continue;
@@ -478,13 +523,19 @@ void ParticleSystem::update(State& s, float dt) {
             continue;
         }
         ++alive;
+        if (attractor) {
+            const float t = p.lifetime > 0 ? p.time / p.lifetime : 0.0f;
+            for (std::size_t k = 0; k < 3; ++k) p.location[k] = p.start_location[k] + (attract_to[k] - p.start_location[k]) * t;
+            continue;
+        }
         for (std::size_t k = 0; k < 3; ++k) {
             p.velocity[k] += acceleration[k] * dt;
             const float l = (loss[k].first + loss[k].second) * 0.5f;
             if (l > 0) p.velocity[k] -= p.velocity[k] * std::min(1.0f, l * dt);
             if (max_velocity[k] > 0) p.velocity[k] = std::clamp(p.velocity[k], -max_velocity[k], max_velocity[k]);
-            p.location[k] += p.velocity[k] * dt;
+            p.location[k] += p.velocity[k] * p.velocity_multiplier[k] * dt;
         }
+        if (use_velocity_scale && p.lifetime != 0) velocity_scale(p);
     }
     // Spawn.
     const bool disabled = r.b("Disabled") || s.killed;
@@ -493,12 +544,19 @@ void ParticleSystem::update(State& s, float dt) {
         float pps = r.f("ParticlesPerSecond");
         const float initial = r.f("InitialParticlesPerSecond");
         const float steady = static_cast<float>(max) / std::max(0.01f, r.range("LifetimeRange").second);
-        if (initial > 0 && !s.all_spawned_once) pps = initial;
-        // With no ParticlesPerSecond, UE2 keeps the emitter full: the first
-        // MaxParticles come at InitialParticlesPerSecond (worked out when
-        // AutomaticInitialSpawning), then dead ones are respawned as they
-        // die (the spell cursor's sparkles go on however long you aim).
-        if (pps <= 0 && (r.b("AutomaticInitialSpawning") || (s.all_spawned_once && r.b("RespawnDeadParticles")))) pps = steady;
+        // The first MaxParticles come at InitialParticlesPerSecond, which
+        // AutomaticInitialSpawning works out itself (MaxParticles over the
+        // longest lifetime, filling the emitter) and ignores when it is set:
+        // "InitialParticlesPerSecond will only be used if
+        // AutomaticInitialSpawning is set to false" (KW's Emitter.SetActive).
+        // The Retractum strand (200 particles living 0.15 s, Initial 50 with
+        // Automatic on) was a few dots at 50 a second.
+        const bool automatic = r.b("AutomaticInitialSpawning");
+        if (!s.all_spawned_once && (automatic || initial > 0)) pps = automatic ? std::max(pps, steady) : initial;
+        // With no ParticlesPerSecond, UE2 keeps the emitter full: dead ones
+        // are respawned as they die (the spell cursor's sparkles go on
+        // however long you aim).
+        if (pps <= 0 && s.all_spawned_once && r.b("RespawnDeadParticles")) pps = steady;
         if (s.trigger_spawn_left > 0) {
             const float extra = std::min(s.trigger_spawn_left, r.f("SpawnOnTriggerPPS") * dt);
             s.trigger_spawn_left -= extra;
@@ -513,6 +571,21 @@ void ParticleSystem::update(State& s, float dt) {
         // used up its MaxParticles without RespawnDeadParticles goes inactive
         // once they die, and an AutoDestroy emitter is then destroyed.
         if (s.spawned != spawned_before) alive = 1;
+    }
+    // LAPIFORS_PARTICLE_LOG=CLASS: an Emitter actor's ParticleEmitters, about once a second.
+    static const char* plog = std::getenv("LAPIFORS_PARTICLE_LOG");
+    if (plog && s.actor && s.actor->cls && std::string(name_text(s.actor->cls->name)) == plog) {
+        s.log_wait -= dt;
+        if (s.log_wait <= 0) {
+            s.log_wait = 1;
+            const auto life = r.range("LifetimeRange");
+            const auto size = r.range_vector("StartSizeRange");
+            std::fprintf(stderr, "particles: %s %s max %d alive %d spawned %d pps %.1f initial %.1f auto %d respawn %d life %.2f-%.2f size %.1f-%.1f shape %d coords %d disabled %d style %d tex %s\n",
+                         std::string(name_text(s.actor->name)).c_str(), std::string(name_text(s.emitter->name)).c_str(), r.i("MaxParticles"), alive, s.spawned,
+                         r.f("ParticlesPerSecond"), r.f("InitialParticlesPerSecond"), r.b("AutomaticInitialSpawning"), r.b("RespawnDeadParticles"),
+                         life.first, life.second, size[0].first, size[0].second, r.i("StartLocationShape"), r.i("CoordinateSystem"), r.b("Disabled"), r.i("DrawStyle"),
+                         r.v("Texture").o ? std::string(name_text(r.v("Texture").o->name)).c_str() : "None");
+        }
     }
     // Done for good: no particles left and none to come.
     const bool can_spawn = !disabled && (r.b("RespawnDeadParticles") || s.spawned < static_cast<int>(s.particles.size()));
@@ -561,9 +634,7 @@ void ParticleSystem::trigger(Object* emitter) {
     // A trigger switches an emitter so marked off, and on again.
     if (r.b("TriggerDisabled")) world_.prop(emitter, "Disabled") = Value::boolean(!r.b("Disabled"));
     const auto amount = r.range("SpawnOnTriggerRange");
-    const float n = amount.second > amount.first
-                        ? std::uniform_real_distribution<float>(amount.first, amount.second)(random_)
-                        : amount.first;
+    const float n = amount.first + (amount.second - amount.first) * std::uniform_real_distribution<float>(0, 1)(random_);
     if (n <= 0) return;
     if (r.f("SpawnOnTriggerPPS") > 0) s.trigger_spawn_left += n;
     else spawn_particles(s, static_cast<int>(n), 0);
@@ -644,7 +715,8 @@ std::vector<ParticleDraw> ParticleSystem::draws() {
         switch (r.i("DrawStyle")) {
             case 0: d.blend = render::Blend::Masked; break;
             case 1: d.blend = render::Blend::Alpha; break;
-            case 2: case 5: d.blend = render::Blend::Modulated; break;
+            case 2: d.blend = render::Blend::Modulated; break;
+            case 5: d.blend = render::Blend::Darken; break;  // dst * (1 - src)
             case 3: case 6: d.blend = render::Blend::Additive; break;
             default: d.blend = render::Blend::Alpha; break;
         }
@@ -722,7 +794,7 @@ std::vector<ParticleDraw> ParticleSystem::draws() {
             // Additive and modulated styles ignore the colours' alpha: fading
             // darkens them (towards grey for modulated, which doubles).
             const float strength = fade * opacity;
-            if (d.blend == render::Blend::Additive) {
+            if (d.blend == render::Blend::Additive || d.blend == render::Blend::Darken) {
                 for (std::size_t k = 0; k < 3; ++k) c.c[k] *= strength;
                 c.c[3] = 1;
             } else if (d.blend == render::Blend::Modulated) {

@@ -88,6 +88,7 @@ add_library(lapifors_core STATIC
     src/unreal/archive.cpp
     src/unreal/font.cpp
     src/unreal/ini.cpp
+    src/unreal/fire_texture.cpp
     src/unreal/material.cpp
     src/unreal/model.cpp
     src/unreal/bsp_trace.cpp
@@ -105,6 +106,10 @@ add_library(lapifors_core STATIC
     src/vm/canvas.cpp
     src/vm/decompile.cpp
     src/vm/game_engine.cpp
+    src/vm/frame_blend.cpp
+    src/vm/enhanced_options.cpp
+    src/vm/captions.cpp
+    src/vm/quick_save.cpp
     src/vm/dev_menu.cpp
     src/vm/gui.cpp
     src/vm/interpreter.cpp

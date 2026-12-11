@@ -1,0 +1,26 @@
+id = "arm-02-bean-bonus-knight-trigger"
+title = "In the bean bonus room a suit of armour spits its items when Harry steps into its trigger (the map's own design)"
+covers = ["HP3_BeanBonus", "KnightSpawner", "Trigger (TT_PlayerProximity)"]
+reports = ["Lewis 2026-12-10: when walking past suits of armour (e.g. bean bonus room) they automatically spit out stuff but i believe they should only do that when hit with depulso"]
+expect = "pass"
+start = "map:HP3_BeanBonus"
+seconds = 40
+skip_cutscenes = true
+sources = [
+  "data: every HP3_BeanBonus KnightSpawner has bActivateOnTrigger True and a Tag (k1, k2, khall1..6, kside1) that a Trigger next to it sends as its Event (Trigger8 at 1747,-1349 sends khall1 to KnightSpawner8); the Triggers keep the default TriggerType TT_PlayerProximity",
+  "script: KWGenericSpawner stateStart.Trigger goes to stateHitBySpell when bActivateOnTrigger",
+]
+watch = ["KnightSpawner8", "KnightSpawner7"]
+inputs = [
+  "key 13 20 20.2",
+  "key 13 30 30.2",
+  "warp 1747 -1349 -380 32",  # shortcut: into Trigger8's box
+]
+
+[[check]]
+name = "the suit of armour beside the trigger spits its items"
+expr = "state KnightSpawner8 stateHitBySpell from 32 to 34"
+
+[[check]]
+name = "the next suit along waits for its own trigger"
+expr = "no-state KnightSpawner7 stateHitBySpell"

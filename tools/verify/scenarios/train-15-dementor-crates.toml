@@ -1,0 +1,29 @@
+id = "train-15-dementor-crates"
+title = "The Dementor car's crate stacks stand on the floor, under the roof"
+covers = ["HP3_Adv1Express", "Dementor encounter", "Actor.bAlignBottom (KW)"]
+reports = ["Lewis 2026-12-10: the crates to the left of Ron are still stuck in the ceiling, along with broken crate pieces as the door breaks down; they block the Depulso spots, and the third Depulso spot is in the ceiling",
+           "Lewis 2026-12-09: floating crate stacks"]
+expect = "pass"
+start = "new-game"
+seconds = 100
+skip_cutscenes = true
+fps = 20
+sources = [
+  "binary: Engine.dll USkeletalMeshInstance::ShouldBottomAlign (0x104e1760: bAlignBottomAlways, or bAlignBottom with bCollideWorld) and BottomAlignMeshAdjust (0x104e17a0: (0, 0, -CollisionHeight - 5)); the mesh's Origin is left out when aligned (UpdateParticles' neighbour 0x104f68a8 and 0x104e88de)",
+  "data: DementorCrate0/1 (Crates01/02, CollisionHeight 78) at z 22 and 19 put their mesh origins at -61 and -64; the car's floor is at -64 and its roof at about 200; DementorCrate2 (behind the door) has bCollideWorld False, so it is not bottom-aligned and draws as before",
+]
+watch = ["DementorCrate0", "DementorCrate1"]
+inputs = [
+  "key 13 45 45.2",
+  "warp 5511 0 -58 56",   # shortcut: the last tutorial trigger, as in train-05
+  "key 13 70 70.2",
+]
+
+[[check]]
+name = "the crate stack left of Ron is under the roof"
+expr = "mesh DementorCrate0 top < 190"
+
+[[check]]
+name = "the crate stack right of Ron is under the roof"
+expr = "mesh DementorCrate1 top < 190"
+

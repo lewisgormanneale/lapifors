@@ -21,8 +21,8 @@ struct Settings {
     std::string display = "game";   // game (the in-game option), window or fullscreen
     std::string resolution;         // "" = the game's own, else "WxH"
     bool debug_console = false;
-    bool show_collision = false;
     bool dev_tools = false;         // F1 opens the dev tools menu in the game
+    bool check_updates = true;
     bool minimize_on_play = true;
     std::string last_game = "hp3";
     std::string last_played;        // "YYYY-MM-DD HH:MM", local time

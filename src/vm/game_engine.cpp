@@ -36,6 +36,10 @@ std::pair<std::string, std::string> split_word(std::string_view s) {
 }  // namespace
 
 GameEngine::GameEngine(Runtime& rt) : rt_(rt), sound_(rt, mixer_), canvas_(rt), gui_(rt, canvas_) {
+    register_caption_hooks();
+    enhanced_.on_change = [this](const std::string& key) {
+        if (key == "VoiceVolume") sound_.reload_settings();
+    };
     rt.canvas = &canvas_;
     rt.console_command = [this](std::string_view c) { return exec(c); };
     rt.player_command = [this](std::string_view c) { exec_player_command(c); };
@@ -278,6 +282,8 @@ void GameEngine::save_queued_game() {
 }
 
 bool GameEngine::load_game(int slot) {
+    for (const std::string& e : save_files_settled())
+        if (rt_.log) rt_.log("save: " + e);
     std::map<std::string, Object*> by_name;
     for (const auto& [o, n] : engine_objects()) by_name[n] = o;
     movies_.clear();
@@ -527,12 +533,17 @@ void GameEngine::tick_once(float dt) {
         first_tick_ = false;
         rt_.call(player_, "OnEnginePreFirstTick", {Value::boolean(loaded_from_save_)});
     }
-    if (world_ && !held_still) world_->tick(dt);
+    if (world_ && !held_still) {
+        world_->tick(dt);
+        // Fire textures move on with the game (UTexture::Update by level time).
+        unreal::PackageSet::tick_fire_textures(dt);
+    }
     dev_.after_world_tick();
     if (saving_title_left_ > 0 && (saving_title_left_ -= dt) <= 0 && world_ && world_->level &&
         rt_.prop(world_->level, "LevelAction").as_int() == 2)
         rt_.prop(world_->level, "LevelAction") = Value::byte(0);
     save_queued_game();
+    view_before_ = view_;
     view_ = world_ ? compute_view() : View{};
     sound_.update(world_.get(), {view_.valid, view_.location, view_.rotation}, dt,
                   [this](Object* s) { return sound_clip(s); });
@@ -554,6 +565,7 @@ void GameEngine::tick_once(float dt) {
         if (viewport_) rt_.call(master_, "Process_Tick", {rt_.prop(viewport_, "LocalInteractions"), Value::flt(dt)});
     }
     gui_.tick(dt);
+    tick_captions(dt);
     for (std::size_t i = 0; i < movies_.size();) {
         PlayingMovie& m = *movies_[i];
         bool ended = false;
@@ -570,6 +582,7 @@ void GameEngine::tick_once(float dt) {
         }
         end_movie(m.object);
     }
+    if (blend_frames) capture_poses();
 }
 
 void GameEngine::end_movie(Object* obj) {
@@ -678,6 +691,7 @@ void GameEngine::draw(int width, int height, DrawList& out) {
         draw_screen_flash(out);
         if (Object* hud = rt_.prop(player_, "myHUD").o) {
             rt_.call(hud, "PostRender", {canvas});
+            draw_caption(out);
             draw_movie(hud, out);
         }
     }
@@ -705,6 +719,7 @@ void GameEngine::key_event(int key, int action, float delta) {
         }
     }
     if (gui_.key_event(key, action, delta)) return;
+    if (quick_save_key(key, action)) return;
     const bool menu_was_open = gui_.active();
     if (std::getenv("LAPIFORS_INPUT_LOG")) std::fprintf(stderr, "input: key %d action %d past menus\n", key, action);
     if (!master_ || !viewport_) return;
@@ -998,7 +1013,16 @@ std::string GameEngine::exec(std::string_view command) {
         if (!cls) cls = rt_.find_class(std::string("Engine.") + where);
         if (cls && cls->defaults)
             if (Property* p = cls->find_property(intern(key))) {
+                // As UE2's UObject::GlobalSetProperty: every object of the
+                // class takes the value, then the class defaults. (The
+                // Options menu's mouse speed and invert reach the player's
+                // live PlayerInput this way.)
+                const auto slot = static_cast<std::size_t>(p->slot);
+                rt_.for_each_object(cls, [&](Object* o) {
+                    if (o != cls->defaults && slot < o->props.size()) rt_.import_text(*p, value, o->props[slot]);
+                });
                 rt_.import_text(*p, value, cls->defaults->props[static_cast<std::size_t>(p->slot)]);
+                if (world_) world_->colliders_changed();  // it may have switched collision on
                 // A config variable is saved, as the original engine did
                 // ("set PlayerInput MouseSensitivity 3" from the options).
                 if (p->flags & kConfig) {
@@ -1012,6 +1036,22 @@ std::string GameEngine::exec(std::string_view command) {
     if (iequals(verb, "pausesounds") || iequals(verb, "unpausesounds")) {
         sound_.pause_all(iequals(verb, "pausesounds"));
         return "";
+    }
+    // A testing aid: "enhanced" lists Lapifors' own options, "enhanced KEY
+    // VALUE" sets one as its Options control would.
+    if (iequals(verb, "enhanced")) {
+        std::istringstream in{std::string(rest)};
+        std::string key, value;
+        in >> key >> value;
+        if (!key.empty() && !enhanced_.set(key, value)) return "unknown option " + key;
+        return enhanced_.describe();
+    }
+    // A testing aid: shows a dialogue line's caption as "All speech" would.
+    if (iequals(verb, "caption")) {
+        std::string text = rt_.localize("all", trim(rest), "HPdialog");
+        if (text.starts_with("<?")) text = rt_.localize("all", trim(rest), "BumpDialog");  // the hint lines
+        show_caption(trim(rest), text, 4.0f);
+        return caption_;
     }
     if (iequals(verb, "togglefullscreen")) {
         fullscreen = !fullscreen;
@@ -1065,11 +1105,13 @@ std::string GameEngine::exec(std::string_view command) {
     }
     if (iequals(verb, "copysavedgame")) {
         auto [from, to] = split_word(rest);
-        std::error_code ec;
+        // After any save still being written (the one just made, usually).
         if (!from.empty() && !to.empty() && !is_inside_lapifors_repo(rt_.save_dir))
-            std::filesystem::copy_file(rt_.save_file(std::atoi(from.c_str())), rt_.save_file(std::atoi(to.c_str())),
-                                       std::filesystem::copy_options::overwrite_existing, ec);
-        if (ec && rt_.log) rt_.log("CopySavedGame: " + ec.message());
+            queue_save_file_work([a = rt_.save_file(std::atoi(from.c_str())), b = rt_.save_file(std::atoi(to.c_str()))] {
+                std::error_code ec;
+                std::filesystem::copy_file(a, b, std::filesystem::copy_options::overwrite_existing, ec);
+                return ec ? "CopySavedGame: " + ec.message() : std::string();
+            });
         return "";
     }
     if (iequals(verb, "loadgame")) {

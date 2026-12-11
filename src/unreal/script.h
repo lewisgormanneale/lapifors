@@ -52,6 +52,9 @@ struct Expr {
     std::string str;                // string constants (UTF-8)
     std::vector<std::pair<std::int32_t, std::uint32_t>> labels;  // label table: name, offset
     std::vector<Expr> args;
+    // Whoever runs the code may keep what `object` resolves to here (the
+    // VM keeps a variable's Property), so it is looked up once.
+    mutable const void* resolved = nullptr;
 };
 
 struct ScriptStruct {

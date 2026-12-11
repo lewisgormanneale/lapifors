@@ -1,0 +1,29 @@
+id = "train-12-load-dementor-fight"
+title = "Load Game on the save made as the Dementor fight starts puts Ron back in the fight"
+covers = ["HP3_Adv1Express", "load game", "Dementor encounter"]
+reports = ["Lewis 2026-12-09: the game saves at the start of the fight, but Load Game showed a frozen stage with the boss music, and after Escape and closing the menu he was back at the Lumos door with the boss music still playing"]
+expect = "pass"
+sources = ["lewis: 2026-12-09 report above; the build before PRs 89-95 fails this scenario (Ron 353 units from the fight after the menu), the current one passes"]
+start = "load:train-07-dementor-harry-collapsed"  # train-05 now wins the fight and saves again in later levels
+seconds = 45
+watch = ["Dementor", "DementorCrate"]
+inputs = [
+  "key 27 25 25.2",   # Escape opens the in-game menu
+  "key 27 28 28.2",   # Escape closes it again
+]
+
+[[check]]
+name = "the saved train level loads"
+expr = "loaded HP3_Adv1Express by 20"
+
+[[check]]
+name = "Ron is in the encounter"
+expr = "controller StateHWE_DementorEncounter at 30"
+
+[[check]]
+name = "after the menu Ron is still in the fight, not back at the Lumos door"
+expr = "near 8145 4480 -24 300 from 32"
+
+[[check]]
+name = "Ron is still in the encounter after the menu"
+expr = "controller StateHWE_DementorEncounter at 40"

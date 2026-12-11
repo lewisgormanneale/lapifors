@@ -41,7 +41,7 @@ SCENARIOS = HERE / "scenarios"
 
 # Inputs a player could give. Anything else changes the game from outside and
 # makes the run a shortcut run (docs/VERIFICATION.md, "Evidence grades").
-PLAYER_INPUTS = {"key", "look", "aim", "route", "react", "click", "mouse"}
+PLAYER_INPUTS = {"key", "look", "aim", "route", "react", "click", "mouse", "pad", "stick"}
 SHORTCUT_INPUTS = {"warp", "trigger", "goto", "exec"}
 # exec commands a player could type at the game's own console, or that only
 # save and load (the menus do the same).
@@ -163,6 +163,10 @@ def to_args(line: str, where: str = "") -> list[str]:
         raise ScenarioError(f"{where}: empty input")
     verb, rest = p[0], p[1:]
     try:
+        if verb == "pad" and len(rest) == 3:
+            return ["--pad", ",".join(rest)]
+        if verb == "stick" and len(rest) == 5:
+            return ["--stick", ",".join(rest)]
         if verb == "key" and len(rest) == 3:
             return ["--key", ",".join(rest)]
         if verb == "look" and len(rest) == 4:
@@ -213,8 +217,12 @@ def to_args(line: str, where: str = "") -> list[str]:
 #   health OP N at T                 the pawn's Health
 #   fov OP N at T                    the view's horizontal field of view
 #   no-effect ACTOR [from T] [to T]  ACTOR (name or class) had no particles drawn in that span
+#   fire-texture ACTOR [from T] [to T]  ACTOR's particles drew with a fire texture whose frame was
+#                                    partly lit (not blank, not solid) and moved on in that span
 #   effects-settle S [from T] [to T] no spawned effect kept particles alive longer than S seconds
 #   pawn-class CLASS at T            the player's pawn was of CLASS
+#   effect-blend ACTOR BLEND [from T] [to T]  ACTOR's particles drew with BLEND (Darken, Additive, ...)
+#   text /REGEX/                     the last frame drew a matching line of text that nothing covers
 
 _OPT = r"(?:\s+(?:by|at|from|to)\s+[-\d.]+)*"
 EXPRS = {
@@ -233,6 +241,9 @@ EXPRS = {
     "prop": r"prop\s+(\S+)\.(\S+)\s+(==|!=|<=|>=|<|>|~|contains)\s+(.+?)" + _OPT,
     "near": r"near\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([\d.]+)" + _OPT,
     "moved": r"moved\s+([\d.]+)" + _OPT,
+    "view-moved": r"view-moved\s+([\d.]+)" + _OPT,
+    "turned": r"turned\s+([\d.]+)" + _OPT,
+    "menu": r"menu\s+(\S+)" + _OPT,
     "animates": r"animates" + _OPT,
     "health": r"health\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
     "fov": r"fov\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
@@ -240,6 +251,11 @@ EXPRS = {
     "pawn-class": r"pawn-class\s+(\S+)" + _OPT,
     "effect": r"effect\s+(\S+)\s+(\d+)(?:\s+reach\s+([\d.]+))?" + _OPT,
     "no-effect": r"no-effect\s+(\S+)" + _OPT,
+    "fire-texture": r"fire-texture\s+(\S+)" + _OPT,
+    "effect-blend": r"effect-blend\s+(\S+)\s+(\S+)" + _OPT,
+    "text": r"text\s+/(.+)/",
+    "opacity": r"opacity\s+(\S+)\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
+    "mesh": r"mesh\s+(\S+)\s+(top|bottom)\s+(==|!=|<=|>=|<|>)\s+([-\d.]+)" + _OPT,
 }
 
 
@@ -391,6 +407,27 @@ def check(c: Check, log: Log) -> None:
             ok, detail = d >= float(g[0]), f"moved {d:.0f} units from {a['t']:.1f} to {b['t']:.1f} s"
         else:
             detail = "no pawn samples there"
+    elif verb == "view-moved":
+        # The camera travelled at least D units in total over the span.
+        lo, hi = times.get("from", 0), times.get("to", log.end)
+        views = [x["view"] for x in log.samples if lo <= x["t"] <= hi and x.get("view")]
+        d = sum(math.dist(p, q) for p, q in zip(views, views[1:]))
+        ok = d >= float(g[0])
+        detail = f"the view travelled {d:.0f} units over {len(views)} samples"
+    elif verb == "menu":
+        s = log.sample_at(times.get("at", times.get("by", log.end)))
+        shown = (s or {}).get("menu", "none")
+        ok = s is not None and (ieq(g[0], "none") and shown == "none" or not ieq(g[0], "none") and
+                                (ieq(g[0], "any") and shown != "none" or g[0].lower() in shown.lower()))
+        detail = f"menu at {s['t']:.1f} s: {shown}" if s else "no samples there"
+    elif verb == "turned":
+        lo, hi = times.get("from", 0), times.get("to", log.end)
+        a, b = log.sample_at(lo), log.sample_at(hi)
+        if a and b and "yaw" in a and "yaw" in b:
+            d = abs((b["yaw"] - a["yaw"] + 32768) % 65536 - 32768) * 360 / 65536
+            ok, detail = d >= float(g[0]), f"turned {d:.0f} degrees from {a['t']:.1f} to {b['t']:.1f} s"
+        else:
+            detail = "no pawn samples there"
     elif verb == "animates":
         lo, hi = times.get("from", 0), times.get("to", log.end)
         span = [s for s in log.samples if lo <= s["t"] <= hi and "anim" in s]
@@ -453,6 +490,53 @@ def check(c: Check, log: Log) -> None:
                 for e in s.get("effects", []) if ieq(e["class"], g[0]) or ieq(e["actor"], g[0])]
         ok = not seen
         detail = f"drawn with {seen[0][1]} particles at {seen[0][0]:.1f} s" if seen else "never drawn"
+    elif verb == "fire-texture":
+        seen = [(s["t"], e) for s in log.samples if in_span(s["t"], times)
+                for e in s.get("effects", []) if (ieq(e["class"], g[0]) or ieq(e["actor"], g[0])) and "fire_lit" in e]
+        lit = [(t, e["fire_lit"]) for t, e in seen if 0.0 < e["fire_lit"] < 0.95]
+        frames = {e["fire_frame"] for _, e in seen}
+        ok = bool(lit) and len(frames) > 1
+        if not seen:
+            detail = "never drawn with a fire texture"
+        else:
+            detail = (f"{len(seen)} samples, lit {min(e['fire_lit'] for _, e in seen):.0%}"
+                      f"..{max(e['fire_lit'] for _, e in seen):.0%} of the frame, {len(frames)} different frames")
+    elif verb == "mesh":
+        actor, edge, op, value = g[0], g[1], g[2], float(g[3])
+        seen = [e for e in log.kinds("mesh") if ieq(e["actor"], actor)]
+        e = seen[0] if seen else None
+        ok = e is not None and cmp(e[edge], op, value)
+        detail = (f"drawn from z {e['bottom']:.0f} to {e['top']:.0f}" if e else "never drawn (add it to watch?)")
+    elif verb == "opacity":
+        actor, op, value = g[0], g[1], float(g[2])
+        seen = [e for e in log.kinds("opacity") if ieq(e["actor"], actor)]
+        # The opacity in force at each moment of the span: the last change
+        # before it starts, and every change inside it.
+        lo = times.get("from", -math.inf)
+        span = [e for e in seen if in_span(e["t"], times)]
+        before = [e for e in seen if e["t"] < lo]
+        if before:
+            span.insert(0, before[-1])
+        e = next((e for e in span if cmp(e["value"], op, value)), None)
+        ok = e is not None
+        detail = (f"{e['value']} at {e['t']:.1f} s" if e else
+                  "opacities: " + (", ".join(f"{x['value']}@{x['t']:.1f}" for x in span[:12]) or f"none (watch {actor})"))
+    elif verb == "effect-blend":
+        seen = [(s["t"], e.get("blends", [])) for s in log.samples if in_span(s["t"], times)
+                for e in s.get("effects", []) if ieq(e["class"], g[0]) or ieq(e["actor"], g[0])]
+        hit = next(((t, b) for t, b in seen if any(ieq(x, g[1]) for x in b)), None)
+        ok = hit is not None
+        blends = sorted({x for _, b in seen for x in b})
+        detail = (f"drawn with {g[1]} at {hit[0]:.1f} s" if hit else
+                  f"blends seen: {', '.join(blends) or 'none'}" if seen else "never drawn")
+    elif verb == "text":
+        rx = re.compile(g[0])
+        hits = [e for e in log.kinds("text") if rx.search(e["text"])]
+        shown = [e for e in hits if not e["covered"]]
+        ok = bool(shown)
+        detail = (f"'{shown[0]['text']}' at ({shown[0]['x']:.0f}, {shown[0]['y']:.0f})" if shown else
+                  f"'{hits[0]['text']}' drawn but covered by a later picture" if hits else
+                  "no such text in the last frame (" + ", ".join(repr(e["text"]) for e in log.kinds("text")[:8]) + ")")
     elif verb == "pawn-class":
         t = times.get("at", log.end)
         s = log.sample_at(t)

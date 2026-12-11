@@ -1,0 +1,32 @@
+id = "arm-01-knight-walk-past"
+title = "A suit of armour that waits for Depulso does not spit items when Harry walks past it"
+covers = ["HP3_Ch1CarpeRetractum", "KnightSpawner", "Hpgenericspawner"]
+reports = ["Lewis 2026-12-10: when walking past suits of armour (e.g. bean bonus room) they automatically spit out stuff but i believe they should only do that when hit with depulso"]
+expect = "pass"
+start = "map:HP3_Ch1CarpeRetractum"
+seconds = 60
+skip_cutscenes = true
+sources = [
+  "data: KnightSpawner17/25/27/28 at y 2843..3104, z 1200; bActivateOnTrigger False, vulnerableToClass DepulsoSpell",
+  "script: KWGenericSpawner stateStart.Trigger goes to stateHitBySpell only when bActivateOnTrigger; a spell's ProcessTouch does so when the spawner's vulnerableToClass matches",
+]
+watch = ["KnightSpawner17", "KnightSpawner25", "KnightSpawner27", "KnightSpawner28"]
+inputs = [
+  "key 13 20 20.2",
+  "key 13 30 30.2",
+  "warp 1310 2970 1250 38",  # shortcut: between the four suits of armour
+  "key 87 40 44",            # walk past them
+  "key 83 44 50",            # and back
+]
+
+[[check]]
+name = "Harry stands among the suits of armour"
+expr = "near 1310 2970 1250 400 from 39 to 40"
+
+[[check]]
+name = "Harry walks"
+expr = "moved 150 from 39"
+
+[[check]]
+name = "no suit of armour opens up from being walked past"
+expr = "no-state KnightSpawner stateHitBySpell"

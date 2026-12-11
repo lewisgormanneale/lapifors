@@ -28,6 +28,15 @@ const char* texture_format_name(TextureFormat f) {
 
 namespace {
 
+// Classes whose objects store a Texture's mips: movie and procedural
+// textures (the Fire package's) keep their pixels in the same layout.
+bool is_texture_class(std::string_view c) {
+    for (const char* t : {"MovieTexture", "FireTexture", "WaveTexture", "WaterTexture", "WetTexture", "IceTexture",
+                          "FractalTexture", "ScriptedTexture"})
+        if (c == t) return true;
+    return false;
+}
+
 struct ObjectData {
     std::vector<std::uint8_t> bytes;
     std::optional<PropertyList> props;
@@ -41,7 +50,8 @@ std::optional<ObjectData> load_object(const Package& pkg, ObjectRef ref, std::st
     }
     const auto& e = pkg.exports()[static_cast<std::size_t>(ref - 1)];
     // A MovieTexture is a Texture (its stored pixels follow the same layout).
-    if (pkg.export_class(e) != cls && !(cls == "Texture" && pkg.export_class(e) == "MovieTexture")) {
+    const std::string actual = pkg.export_class(e);
+    if (actual != cls && !(cls == "Texture" && is_texture_class(actual))) {
         error = "object is a " + pkg.export_class(e) + ", not a " + std::string(cls);
         return std::nullopt;
     }
@@ -178,6 +188,34 @@ std::optional<TextureInfo> read_texture(const Package& pkg, ObjectRef ref, std::
             return std::nullopt;
         }
         tex.mips.push_back(std::move(m));
+    }
+    tex.cls = pkg.export_class(pkg.exports()[static_cast<std::size_t>(ref - 1)]);
+    if (tex.cls == "FireTexture") {
+        // UFireTexture::Serialize writes the spark array after the mips.
+        FireSettings f;
+        f.ubits = props.get_byte("UBits");
+        f.vbits = props.get_byte("VBits");
+        f.render_heat = props.get_byte("RenderHeat");
+        f.old_render_heat = props.get_byte("OldRenderHeat");
+        f.rising = props.get_bool("bRising");
+        f.fx_frequency = props.get_byte("FX_Frequency");
+        f.sparks_limit = props.get_int("SparksLimit");
+        f.num_sparks = props.get_int("NumSparks");
+        f.prime_count = props.get_byte("PrimeCount");
+        f.prime_current = props.get_byte("PrimeCurrent");
+        f.min_frame_rate = props.get_float("MinFrameRate");
+        f.max_frame_rate = props.get_float("MaxFrameRate");
+        f.star_status = props.get_byte("StarStatus") != 0;
+        const std::int32_t count = ar.compact_index();
+        if (ar.ok() && count >= 0 && count <= 0x2000) {
+            for (std::int32_t i = 0; i < count; ++i) {
+                std::array<std::uint8_t, 8> sp{};
+                ar.bytes(sp.data(), sp.size());
+                if (!ar.ok()) break;
+                f.sparks.push_back(sp);
+            }
+        }
+        tex.fire = std::move(f);
     }
     if (!tex.mips.empty() && (tex.width == 0 || tex.height == 0)) {
         tex.width = tex.mips[0].width;

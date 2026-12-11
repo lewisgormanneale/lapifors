@@ -38,6 +38,7 @@
 #include "launcher/art.h"
 #include "launcher/font.h"
 #include "launcher/game_data.h"
+#include "launcher/updater.h"
 #include "launcher/window_icon.h"
 #include "platform/paths.h"
 #include "platform/png.h"
@@ -69,17 +70,17 @@ Col lerp(Col a, Col b, float t) {
     return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t};
 }
 
-const Col kInk = rgb(0x07081A);
-const Col kRail = rgb(0x0A0B1D);
-const Col kGlass = rgb(0x0E1030, 0.80f);
-const Col kGlassHi = rgb(0x1A1D4A, 0.85f);
+const Col kInk = rgb(0x0D0F12);
+const Col kRail = rgb(0x101215);
+const Col kGlass = rgb(0x191C22, 0.80f);
+const Col kGlassHi = rgb(0x292E36, 0.85f);
 const Col kLine = rgb(0xD9B871, 0.22f);
 const Col kGold = rgb(0xE8C77A);
 const Col kGoldHi = rgb(0xFBE7B0);
 const Col kGoldLo = rgb(0xB68A3C);
 const Col kText = rgb(0xF2EEE3);
-const Col kMuted = rgb(0xAAA7C4);
-const Col kDim = rgb(0x6F6D8C);
+const Col kMuted = rgb(0xA8ABB1);
+const Col kDim = rgb(0x72757B);
 const Col kGood = rgb(0x74D9A0);
 const Col kBad = rgb(0xFF8A80);
 
@@ -630,33 +631,17 @@ enum class Tab { Overview, Settings, Files, Logs };
 
 struct GameInfo {
     const char* numeral;
-    const char* kicker;
     const char* title;
     const char* year;
     art::Scene scene;
     bool available;
 };
 constexpr GameInfo kGames[] = {
-    {"I", "HARRY POTTER AND THE", "Philosopher's Stone", "PC \xC2\xB7 2001", art::Scene::Stone, false},
-    {"II", "HARRY POTTER AND THE", "Chamber of Secrets", "PC \xC2\xB7 2002", art::Scene::Chamber, false},
-    {"III", "HARRY POTTER AND THE", "Prisoner of Azkaban", "PC \xC2\xB7 2004", art::Scene::Azkaban, true},
+    {"I", "Philosopher's Stone", "PC \xC2\xB7 2001", art::Scene::Stone, false},
+    {"II", "Chamber of Secrets", "PC \xC2\xB7 2002", art::Scene::Chamber, false},
+    {"III", "Prisoner of Azkaban", "PC \xC2\xB7 2004", art::Scene::Azkaban, true},
 };
 const GameInfo& info(Game g) { return kGames[static_cast<int>(g)]; }
-
-struct NewsItem {
-    const char* date;
-    const char* title;
-    const char* body;
-};
-constexpr NewsItem kNews[] = {
-    {"Launcher", "A home for the games",
-     "Set up Prisoner of Azkaban by dropping in your disc, choose how it starts, and keep its logs and saves in reach."},
-    {"8 Dec", "Later levels",
-     "Carpe Retractum, the castle grounds, Care of Magical Creatures and the hippogriff flight now play through."},
-    {"8 Dec", "Spells and combat", "The Glacius challenge plays through, fire turns floors to ice, and the game loop runs faster."},
-    {"8 Dec", "Every platform", "Windows draws with Direct3D 12, and there are packages for macOS, Linux and Windows."},
-    {"7 Dec", "Water, sky and particles", "Lakes ripple, skies draw behind the levels, and the game's particle effects fly."},
-};
 
 struct Option {
     std::string value, label;
@@ -672,6 +657,8 @@ public:
         settings_ = load_settings();
         game_ = Game::Azkaban;
         refresh_data();
+        clean_after_update();
+        if (!screenshot && settings_.check_updates) updater_.check();
         emblem_ = make_texture(r, art::rabbit_icon(160, false));
         // Painted at a 16:9 size big enough for the window; scaled to fit.
         art_ = std::make_unique<ArtJob>(screenshot ? 1024 : 1920, screenshot ? 576 : 1080, screenshot);
@@ -726,6 +713,7 @@ public:
     }
 
     bool handle(const SDL_Event& ev) {
+        if (quit_) return false;
         switch (ev.type) {
             case SDL_EVENT_QUIT: return false;
             case SDL_EVENT_MOUSE_MOTION: ui_.mx = ev.motion.x, ui_.my = ev.motion.y; break;
@@ -801,13 +789,12 @@ public:
     }
 
     bool animating() {
-        // The Play button's glow pulses while the launcher is in front.
-        const bool play_shown = tab_ == Tab::Overview && game_ == Game::Azkaban && data_.present && !run_.running() &&
-                                win_ && (SDL_GetWindowFlags(win_) & SDL_WINDOW_INPUT_FOCUS);
         return job_.busy() || verify_.running() || drag_over_ || time_ - last_input_ < 1.5f || !art_done_ ||
-               toast_until_ > time_ || play_shown || (run_.running() && tab_ == Tab::Logs);
+               toast_until_ > time_ || updater_.busy() ||
+               (run_.running() && tab_ == Tab::Logs);
     }
     void touched() { last_input_ = time_; }
+    bool quitting() const { return quit_; }
 
 private:
     // ---- state ----
@@ -942,10 +929,10 @@ private:
         switch (style) {
             case Style::Primary:
                 g_.rrect(r, rad, lerp(kGoldHi, rgb(0xFFF4D0), h).alpha(enabled ? 1 : 0.35f), lerp(kGoldLo, kGold, h).alpha(enabled ? 1 : 0.35f));
-                fg = rgb(0x1A1230);
+                fg = rgb(0x1B1E24);
                 break;
             case Style::Secondary:
-                g_.rrect(r, rad, lerp(kGlassHi, rgb(0x2A2E66, 0.9f), h));
+                g_.rrect(r, rad, lerp(kGlassHi, rgb(0x3C434D, 0.9f), h));
                 g_.rrect_line(r, rad, 1, lerp(kLine, kGold.alpha(0.6f), h));
                 fg = enabled ? kText : kDim;
                 break;
@@ -960,9 +947,9 @@ private:
                 break;
         }
         const float size = 14;
-        const float tw = text_.width(FontId::Bold, size, label, 0.04f);
+        const float tw = text_.width(FontId::Bold, size, label);
         const float lh = text_.line_height(FontId::Bold, size);
-        text_.draw(FontId::Bold, size, r.x + (r.w - tw) / 2, r.y + (r.h - lh) / 2, label, fg, 0.04f);
+        text_.draw(FontId::Bold, size, r.x + (r.w - tw) / 2, r.y + (r.h - lh) / 2, label, fg);
         return clicked;
     }
 
@@ -973,13 +960,13 @@ private:
             save_settings(settings_);
         }
         const float t = ui_.ease(id, value ? 1.0f : 0.0f, 16);
-        g_.rrect(r, 13, lerp(rgb(0x262A55), kGold, t), lerp(rgb(0x1C1F44), kGoldLo, t));
-        g_.rrect_line(r, 13, 1, lerp(rgb(0x3A3F78), kGoldHi.alpha(0.7f), t));
+        g_.rrect(r, 13, lerp(rgb(0x343941), kGold, t), lerp(rgb(0x282C33), kGoldLo, t));
+        g_.rrect_line(r, 13, 1, lerp(rgb(0x4C535D), kGoldHi.alpha(0.7f), t));
         g_.circle(x + 13 + t * 20, y + 13, 10, lerp(kMuted, rgb(0xFFFDF5), t));
     }
 
     void segmented(const std::string& id, SDL_FRect r, const std::vector<Option>& opts, std::string& value) {
-        g_.rrect(r, 7, rgb(0x0A0C26, 0.9f));
+        g_.rrect(r, 7, rgb(0x13161B, 0.9f));
         g_.rrect_line(r, 7, 1, kLine);
         const float w = r.w / static_cast<float>(opts.size());
         int sel = 0;
@@ -996,7 +983,7 @@ private:
             const bool on = static_cast<int>(i) == sel;
             const float tw = text_.width(FontId::Bold, 13, opts[i].label);
             text_.draw(FontId::Bold, 13, cell.x + (cell.w - tw) / 2, cell.y + (cell.h - text_.line_height(FontId::Bold, 13)) / 2,
-                       opts[i].label, on ? rgb(0x1A1230) : (ui_.hover(cell) ? kText : kMuted));
+                       opts[i].label, on ? rgb(0x1B1E24) : (ui_.hover(cell) ? kText : kMuted));
         }
     }
 
@@ -1008,7 +995,7 @@ private:
             return;
         }
         const float h = ui_.ease(id + "#h", ui_.hover(r) || open ? 1.0f : 0.0f);
-        g_.rrect(r, 7, lerp(rgb(0x0A0C26, 0.9f), rgb(0x161A44, 0.95f), h));
+        g_.rrect(r, 7, lerp(rgb(0x13161B, 0.9f), rgb(0x242931, 0.95f), h));
         g_.rrect_line(r, 7, 1, lerp(kLine, kGold.alpha(0.6f), open ? 1.0f : h));
         std::string label = *value;
         const auto& list = open ? popup_->options : opts;
@@ -1031,7 +1018,7 @@ private:
         SDL_FRect r{p.anchor.x, p.anchor.y + p.anchor.h + 6, p.anchor.w, h + 12};
         if (r.y + r.h > H_ - 8) r.y = p.anchor.y - r.h - 6;
         g_.shadow(r, 8, 18, 0.9f);
-        g_.rrect(r, 8, rgb(0x14173C, 0.98f), rgb(0x0E1030, 0.98f));
+        g_.rrect(r, 8, rgb(0x20252C, 0.98f), rgb(0x191C22, 0.98f));
         g_.rrect_line(r, 8, 1, kGold.alpha(0.35f));
         if (inside(r, ui_.mx, ui_.my)) p.scroll = std::clamp(p.scroll - ui_.wheel * 40, 0.0f, std::max(0.0f, full - h));
         const SDL_FRect body{r.x, r.y + 6, r.w, h};
@@ -1069,26 +1056,19 @@ private:
         const float tw = text_.width(FontId::Bold, 14, toast_);
         const SDL_FRect r{88 + (W_ - 88 - tw - 48) / 2, H_ - 64 + (1 - t) * 12, tw + 48, 40};
         g_.shadow(r, 20, 14, t);
-        g_.rrect(r, 20, rgb(0x1E2252, 0.96f * t), rgb(0x161940, 0.96f * t));
+        g_.rrect(r, 20, rgb(0x2E343D, 0.96f * t), rgb(0x23282F, 0.96f * t));
         g_.rrect_line(r, 20, 1, kGold.alpha(0.5f * t));
         text_.draw(FontId::Bold, 14, r.x + 24, r.y + (r.h - text_.line_height(FontId::Bold, 14)) / 2, toast_, kText.alpha(t));
     }
 
     // ---- icons, drawn ----
 
-    void gear(float cx, float cy, float r, Col c) {
-        for (int i = 0; i < 8; ++i) {
-            const float a = static_cast<float>(i) * 3.14159265f / 4;
-            g_.line({cx + std::cos(a) * r * 0.55f, cy + std::sin(a) * r * 0.55f}, {cx + std::cos(a) * r, cy + std::sin(a) * r}, r * 0.38f, c);
-        }
-        g_.ring(cx, cy, r * 0.62f, r * 0.3f, c);
-    }
     void folder(float x, float y, float s, Col c) {
         g_.rrect({x, y + s * 0.12f, s * 0.45f, s * 0.2f}, s * 0.06f, c);
         g_.rrect({x, y + s * 0.22f, s, s * 0.68f}, s * 0.08f, c);
     }
     void disc(float cx, float cy, float r, float spin) {
-        g_.circle(cx, cy, r, rgb(0xC9CCE8, 0.9f));
+        g_.circle(cx, cy, r, rgb(0xC8CCD4, 0.9f));
         // A sheen that turns.
         for (int i = 0; i < 2; ++i) {
             const float a = spin + static_cast<float>(i) * 3.14159265f;
@@ -1096,7 +1076,7 @@ private:
                    rgb(0xFFFFFF, 0.55f));
         }
         g_.ring(cx, cy, r, 1.5f, rgb(0xFFFFFF, 0.7f));
-        g_.circle(cx, cy, r * 0.3f, rgb(0x8E92BE));
+        g_.circle(cx, cy, r * 0.3f, rgb(0x969CA6));
         g_.circle(cx, cy, r * 0.12f, kInk);
     }
     void check(float x, float y, float s, Col c) {
@@ -1136,7 +1116,7 @@ private:
             g_.rrect(inset(tile, -2), 12, kGold.alpha(0.0f + 0.9f * s));
             g_.clip(&tile);
             if (SDL_Texture* t = backdrop_[static_cast<int>(gi.scene)]) g_.cover(t, tile, 0.55f + 0.45f * h, 0.62f);
-            else g_.rrect(tile, 10, rgb(0x1A1D44));
+            else g_.rrect(tile, 10, rgb(0x272B33));
             g_.vgrad({tile.x, tile.y + 20, tile.w, 36}, rgb(0x000000, 0), rgb(0x000000, 0.7f));
             g_.clip(nullptr);
             g_.rrect_line(tile, 10, 1, kGold.alpha(0.15f + 0.35f * h));
@@ -1166,7 +1146,7 @@ private:
         const float tw = text_.width(FontId::Bold, 13, s);
         const SDL_FRect r{x, cy - 16, tw + 24, 32};
         g_.shadow(r, 6, 10, 0.8f);
-        g_.rrect(r, 6, rgb(0x1B1F4C, 0.98f));
+        g_.rrect(r, 6, rgb(0x2A3038, 0.98f));
         g_.rrect_line(r, 6, 1, kGold.alpha(0.4f));
         text_.draw(FontId::Bold, 13, r.x + 12, r.y + (32 - text_.line_height(FontId::Bold, 13)) / 2, s, kText);
     }
@@ -1180,11 +1160,11 @@ private:
         SDL_Texture* bg = backdrop_[static_cast<int>(gi.scene)];
         const std::string fade_id = std::string("bg") + gi.numeral;
         const float fade = ui_.ease(fade_id, bg ? 1.0f : 0.0f, 3);
-        g_.vgrad(area, rgb(0x0B0E2A), kInk);
+        g_.vgrad(area, rgb(0x15181E), kInk);
         if (bg) g_.cover(bg, area, fade, 0.7f);
         // Darker behind the panels on tabs other than the overview.
         const float dim = ui_.ease("dim", tab_ == Tab::Overview ? 0.0f : 1.0f, 10);
-        if (dim > 0.01f) g_.rect(area, rgb(0x05061A, 0.62f * dim));
+        if (dim > 0.01f) g_.rect(area, rgb(0x0C0E12, 0.62f * dim));
 
         draw_topbar(area);
         const SDL_FRect body{area.x + 40, 84, area.w - 80, H_ - 84 - 32};
@@ -1197,22 +1177,17 @@ private:
     }
 
     void draw_topbar(SDL_FRect area) {
-        g_.vgrad({area.x, 0, area.w, 110}, rgb(0x04051A, 0.85f), rgb(0x04051A, 0));
+        g_.vgrad({area.x, 0, area.w, 110}, rgb(0x0B0E11, 0.85f), rgb(0x0B0E11, 0));
         const GameInfo& gi = info(game_);
         float x = area.x + 40;
         const float y = 26;
-        text_.draw(FontId::Title, 15, x, y + 2, "LAPIFORS", kGold, 0.18f);
-        x += text_.width(FontId::Title, 15, "LAPIFORS", 0.18f) + 18;
-        g_.rect({x, y + 2, 1, 18}, kLine);
-        x += 18;
-        if (!gi.available) {
-            text_.draw(FontId::Bold, 13, x, y + 3, "OVERVIEW", kText, 0.12f);
-            g_.rrect({x, y + 30, text_.width(FontId::Bold, 13, "OVERVIEW", 0.12f), 2}, 1, kGold);
-        } else {
+        text_.draw(FontId::Title, 24, x, y - 5, "Lapifors", kGold);
+        x += text_.width(FontId::Title, 24, "Lapifors") + 36;
+        if (gi.available) {
             const std::pair<Tab, const char*> tabs[] = {
-                {Tab::Overview, "OVERVIEW"}, {Tab::Settings, "SETTINGS"}, {Tab::Files, "GAME FILES"}, {Tab::Logs, "LOGS"}};
+                {Tab::Overview, "Overview"}, {Tab::Settings, "Settings"}, {Tab::Files, "Game files"}, {Tab::Logs, "Logs"}};
             for (const auto& [t, name] : tabs) {
-                const float tw = text_.width(FontId::Bold, 13, name, 0.12f);
+                const float tw = text_.width(FontId::Bold, 15, name);
                 const SDL_FRect hit{x - 10, y - 8, tw + 20, 40};
                 if (ui_.click(std::string("tab") + name, hit)) {
                     tab_ = t;
@@ -1222,96 +1197,85 @@ private:
                 }
                 const bool on = tab_ == t;
                 const float h = ui_.ease(std::string("tab#") + name, on ? 1.0f : ui_.hover(hit) ? 0.5f : 0.0f);
-                text_.draw(FontId::Bold, 13, x, y + 3, name, lerp(kMuted, on ? kGoldHi : kText, h), 0.12f);
+                text_.draw(FontId::Bold, 15, x, y + 1, name, lerp(kMuted, on ? kText : kText, h));
                 const float uw = tw * ui_.ease(std::string("tabu#") + name, on ? 1.0f : 0.0f, 16);
-                if (uw > 0.5f) g_.rrect({x + (tw - uw) / 2, y + 30, uw, 2}, 1, kGold);
-                x += tw + 32;
+                if (uw > 0.5f) g_.rect({x, y + 28, uw, 2}, kGold);
+                x += tw + 28;
             }
         }
         // Status on the right.
         std::string status;
         Col dot = kDim;
-        if (!gi.available) status = "Coming later";
+        if (!gi.available) status = "Not yet playable";
         else if (run_.running()) status = "Playing", dot = kGood;
         else if (job_.busy()) status = "Preparing", dot = kGold;
-        else if (data_.present) status = "Ready to play", dot = kGood;
+        else if (data_.present) status = "Ready", dot = kGood;
         else status = "Not set up", dot = kGold;
-        const float sw = text_.width(FontId::Bold, 13, status);
-        const float sx = area.x + area.w - 40 - sw;
+        const float sw = text_.width(FontId::Bold, 14, status);
+        float sx = area.x + area.w - 40 - sw;
         const float pulse = run_.running() || job_.busy() ? 0.5f + 0.5f * std::sin(time_ * 4) : 1.0f;
         g_.circle(sx - 14, y + 10, 4, dot.alpha(0.4f + 0.6f * pulse));
-        text_.draw(FontId::Bold, 13, sx, y + 3, status, kText);
+        text_.draw(FontId::Bold, 14, sx, y + 2, status, kText);
+        // A new release.
+        const auto uv = updater_.view();
+        if (uv.state == Updater::State::Available || uv.state == Updater::State::Ready) {
+            const char* label = uv.state == Updater::State::Ready ? "Restart to update" : "Update available";
+            const float bw = text_.width(FontId::Bold, 13, label) + 28;
+            if (button("update-pill", {sx - 34 - bw, y - 5, bw, 30}, label, Style::Secondary)) {
+                tab_ = Tab::Settings;
+                popup_.reset();
+            }
+        }
     }
 
     void draw_title_block(float x, float bottom, const GameInfo& gi) {
-        // Kicker, the big title, and a line under it.
-        const float ts = std::clamp(W_ / 22, 38.0f, 62.0f);
+        const float ts = std::clamp(W_ / 17, 46.0f, 76.0f);
         const float th = text_.line_height(FontId::Title, ts);
-        const float y = bottom - th - 50;
-        text_.draw(FontId::Bold, 13, x + 2, y - 22, gi.kicker, kGold, 0.22f);
-        // A faint shadow for legibility over the art.
+        const float y = bottom - th - 34;
+        text_.draw(FontId::Title, 22, x + 2, y - 26, "Harry Potter and the", kMuted);
         text_.draw(FontId::Title, ts, x + 2, y + 3, gi.title, rgb(0x000000, 0.5f));
         text_.draw(FontId::Title, ts, x, y, gi.title, kText);
-        std::string sub = gi.year;
-        sub += gi.available ? "  \xC2\xB7  Running natively with Lapifors" : "  \xC2\xB7  Coming later";
-        text_.draw(FontId::Body, 15, x + 2, y + th + 4, sub, kMuted);
+        text_.draw(FontId::Body, 14, x + 2, y + th + 2, gi.year, kDim);
     }
 
     void draw_overview(SDL_FRect body) {
         const GameInfo& gi = info(game_);
-        const float side_w = W_ >= 1100 ? 330.0f : 0.0f;
         const auto jv = job_.view();
         const bool setting_up = !data_.present || reimport_ || jv.phase == ImportJob::Phase::Probing ||
                                 jv.phase == ImportJob::Phase::Choose || jv.phase == ImportJob::Phase::Importing ||
                                 jv.phase == ImportJob::Phase::Failed;
-
-        if (side_w > 0) draw_side_panel({body.x + body.w - side_w, body.y + 8, side_w, body.h - 8});
-
-        const float left_w = body.w - side_w - (side_w > 0 ? 40 : 0);
         if (setting_up) {
-            const float pw = std::min(620.0f, left_w);
-            const float ph = 330;
+            const float pw = std::min(600.0f, body.w);
+            const float ph = 290;
             const SDL_FRect panel{body.x, std::max(body.y + 8, body.y + (body.h - ph) * 0.42f), pw, ph};
             draw_setup(panel, jv);
             return;
         }
 
-        draw_title_block(body.x, body.y + body.h - 96, gi);
-        // Play.
-        const SDL_FRect play{body.x, body.y + body.h - 76, 250, 66};
+        draw_title_block(body.x, body.y + body.h - 80, gi);
+        const SDL_FRect play{body.x, body.y + body.h - 64, 220, 56};
         draw_play_button(play);
-        float x = play.x + play.w + 16;
-        const SDL_FRect cog{x, play.y + 9, 48, 48};
-        if (ui_.click("cog", cog)) tab_ = Tab::Settings;
-        const float h = ui_.ease("cog#h", ui_.hover(cog) ? 1.0f : 0.0f);
-        g_.rrect(cog, 24, lerp(rgb(0x0E1030, 0.7f), rgb(0x22265A, 0.85f), h));
-        g_.rrect_line(cog, 24, 1, lerp(kLine, kGold.alpha(0.7f), h));
-        gear(cog.x + 24, cog.y + 24, 11, lerp(kMuted, kGoldHi, h));
-        x += 64;
-        // What Play will do, in a line.
+        // How Play will start the game, in a line.
         std::string mode = settings_.display == "window"       ? "Window"
                            : settings_.display == "fullscreen" ? "Full screen"
-                                                               : "Window mode from the game";
+                                                               : "Window mode as in game";
         if (!settings_.resolution.empty()) {
             std::string res = settings_.resolution;
-            std::replace(res.begin(), res.end(), 'x', ' ');
-            const auto sp = res.find(' ');
-            if (sp != std::string::npos) res = res.substr(0, sp) + " \xC3\x97 " + res.substr(sp + 1);
+            const auto xp = res.find('x');
+            if (xp != std::string::npos) res = res.substr(0, xp) + " \xC3\x97 " + res.substr(xp + 1);
             mode += "  \xC2\xB7  " + res;
         }
-        std::string extra;
-        if (settings_.debug_console) extra += "Developer console";
-        if (settings_.show_collision) extra += std::string(extra.empty() ? "" : ", ") + "collision shapes";
-        if (settings_.dev_tools) extra += std::string(extra.empty() ? "" : ", ") + "dev tools (F1)";
-        const float avail = body.x + left_w - x;
-        text_.draw(FontId::Bold, 14, x, play.y + 14, text_.elide(FontId::Bold, 14, mode, avail), kText);
-        text_.draw(FontId::Body, 13, x, play.y + 36, text_.elide(FontId::Body, 13, extra.empty() ? "Press Enter to play" : extra, avail),
-                   kMuted);
+        if (settings_.dev_tools) mode += "  \xC2\xB7  Dev tools";
+        if (settings_.debug_console) mode += "  \xC2\xB7  Console";
+        const float x = play.x + play.w + 24;
+        if (!run_.running())
+            text_.draw(FontId::Body, 14, x, play.y + (play.h - text_.line_height(FontId::Body, 14)) / 2,
+                       text_.elide(FontId::Body, 14, mode, body.x + body.w - x), kMuted);
 
         if (crashed_) {
-            const SDL_FRect banner{body.x, body.y + 8, std::min(560.0f, left_w), 52};
-            g_.rrect(banner, 8, rgb(0x3A1420, 0.88f));
-            g_.rrect_line(banner, 8, 1, kBad.alpha(0.5f));
+            const SDL_FRect banner{body.x, body.y + 8, std::min(520.0f, body.w), 52};
+            g_.rrect(banner, 6, rgb(0x3A1420, 0.88f));
+            g_.rrect_line(banner, 6, 1, kBad.alpha(0.5f));
             text_.draw(FontId::Bold, 14, banner.x + 18, banner.y + 16, "The game stopped with an error.", rgb(0xFFD0CA));
             if (button("crash-log", {banner.x + banner.w - 196, banner.y + 10, 104, 32}, "View log", Style::Danger)) {
                 tab_ = Tab::Logs;
@@ -1327,33 +1291,22 @@ private:
         const bool enabled = !running && data_.present && !job_.busy();
         if (ui_.click("play", r, enabled)) play();
         const float h = ui_.ease("play#h", ui_.hover(r) && enabled ? 1.0f : 0.0f);
-        const float glow = enabled ? 0.55f + 0.25f * std::sin(time_ * 2.2f) + 0.3f * h : 0.15f;
-        // Glow.
-        for (int i = 4; i >= 1; --i) {
-            const float k = static_cast<float>(i) * 5;
-            g_.rrect({r.x - k, r.y - k, r.w + 2 * k, r.h + 2 * k}, 10 + k, kGold.alpha(0.05f * glow));
-        }
         const bool held = ui_.active == "play" && ui_.down && ui_.hover(r);
-        const SDL_FRect b = held ? inset(r, 2) : r;
+        const SDL_FRect b = held ? inset(r, 1) : r;
         if (running) {
-            g_.rrect(b, 10, rgb(0x2A2E66), rgb(0x1A1D48));
-            g_.rrect_line(b, 10, 1.5f, kGold.alpha(0.6f));
+            g_.rrect(b, 6, rgb(0x272B33, 0.9f));
+            g_.rrect_line(b, 6, 1, kGold.alpha(0.5f));
         } else {
-            g_.rrect(b, 10, lerp(kGoldHi, rgb(0xFFF6DA), h), lerp(kGoldLo, kGold, h * 0.6f));
-            g_.rrect_line(b, 10, 1.5f, rgb(0xFFF8E0, 0.7f));
-            g_.rrect({b.x + 6, b.y + 4, b.w - 12, b.h * 0.42f}, 8, rgb(0xFFFFFF, 0.16f + 0.1f * h));
+            g_.shadow(b, 6, 12, 0.5f);
+            g_.rrect(b, 6, lerp(kGold, kGoldHi, h), lerp(kGoldLo, kGold, h));
         }
-        const char* label = running ? "PLAYING" : "PLAY";
-        const float size = 26;
-        const float tw = text_.width(FontId::Title, size, label, 0.16f);
-        const float ch = text_.cap_height(FontId::Title, size);
-        const float asc = text_.line_height(FontId::Title, size);
-        (void)asc;
-        // Centre the capitals: the text's top sits at (cap top) - (ascent - cap).
-        const float ty = b.y + (b.h - ch) / 2 - (text_.line_height(FontId::Title, size) * 0.78f - ch);
-        text_.draw(FontId::Title, size, b.x + (b.w - tw) / 2, ty, label, running ? kGoldHi : rgb(0x1E1436), 0.16f);
+        const char* label = running ? "Playing" : "Play";
+        const float size = 20;
+        const float tw = text_.width(FontId::Bold, size, label);
+        text_.draw(FontId::Bold, size, b.x + (b.w - tw) / 2, b.y + (b.h - text_.line_height(FontId::Bold, size)) / 2, label,
+                   running ? kGoldHi : rgb(0x1B1E24));
         if (running) {
-            if (button("stop", {r.x + r.w + 80, r.y + 17, 90, 32}, "Stop game", Style::Ghost)) {
+            if (button("stop", {r.x + r.w + 16, r.y + (r.h - 36) / 2, 110, 36}, "Stop game", Style::Ghost)) {
                 if (confirm("Stop the game?", "Unsaved progress will be lost.", "Stop game")) {
                     stopped_by_user_ = true;
                     run_.stop();
@@ -1362,60 +1315,10 @@ private:
         }
     }
 
-    // The status and news column on the overview.
-    void draw_side_panel(SDL_FRect r) {
-        float y = r.y;
-        // Status card.
-        {
-            const SDL_FRect card{r.x, y, r.w, 150};
-            panel(card);
-            text_.draw(FontId::Bold, 11, card.x + 20, card.y + 18, "YOUR GAME", kGold, 0.2f);
-            float ly = card.y + 44;
-            auto row = [&](const char* k, const std::string& v) {
-                text_.draw(FontId::Body, 13, card.x + 20, ly, k, kMuted);
-                text_.draw(FontId::Bold, 13, card.x + 120, ly, text_.elide(FontId::Bold, 13, v, card.w - 140), kText);
-                ly += 24;
-            };
-            std::string data = "Not imported";
-            if (data_.present) {
-                data = data_.edition.empty() || data_.edition == "unknown" ? "Imported" : data_.edition + " edition";
-                if (data_.bytes) data += "  \xC2\xB7  " + format_bytes(data_.bytes);
-            }
-            row("Game data", data);
-            row("Saved games", saves_.empty() ? "None yet" : std::to_string(saves_.size()) + (saves_.size() == 1 ? " save" : " saves"));
-            row("Last played", settings_.last_played.empty() ? "Never" : settings_.last_played);
-            row("Lapifors", std::string("Version ") + kVersion);
-            y += card.h + 16;
-        }
-        // News.
-        const SDL_FRect card{r.x, y, r.w, r.y + r.h - y};
-        if (card.h < 120) return;
-        panel(card);
-        text_.draw(FontId::Bold, 11, card.x + 20, card.y + 18, "WHAT'S NEW", kGold, 0.2f);
-        if (button("releases", {card.x + card.w - 112, card.y + 10, 96, 28}, "All releases", Style::Ghost)) SDL_OpenURL(kReleasesUrl);
-        float ny = card.y + 48;
-        g_.clip(&card);
-        for (const auto& n : kNews) {
-            const auto lines = text_.wrap(FontId::Body, 13, n.body, card.w - 40);
-            const float need = 22 + static_cast<float>(lines.size()) * 18 + 14;
-            if (ny + need > card.y + card.h - 8) break;
-            text_.draw(FontId::Bold, 14, card.x + 20, ny, n.title, kText);
-            const float dw = text_.width(FontId::Body, 12, n.date);
-            text_.draw(FontId::Body, 12, card.x + card.w - 20 - dw, ny + 2, n.date, kDim);
-            ny += 22;
-            for (const auto& l : lines) {
-                text_.draw(FontId::Body, 13, card.x + 20, ny, l, kMuted);
-                ny += 18;
-            }
-            ny += 14;
-        }
-        g_.clip(nullptr);
-    }
-
     void panel(SDL_FRect r) {
-        g_.shadow(r, 10, 16, 0.6f);
-        g_.rrect(r, 10, rgb(0x12153A, 0.82f), rgb(0x0B0D2A, 0.86f));
-        g_.rrect_line(r, 10, 1, kLine);
+        g_.shadow(r, 8, 16, 0.5f);
+        g_.rrect(r, 8, rgb(0x1E232A, 0.86f), rgb(0x15181E, 0.9f));
+        g_.rrect_line(r, 8, 1, rgb(0xFFFFFF, 0.07f));
     }
 
     // First run (and re-import): the drop zone and the import's progress.
@@ -1442,12 +1345,10 @@ private:
             case ImportJob::Phase::Done: {
                 disc(cx, y + 30, 30, time_ * (0.6f + hot * 3));
                 y += 76;
-                centred(FontId::Title, 24, data_.present ? "Import the game again" : "Add your copy of the game", kText);
-                y += 6;
-                paragraph("Drop your Prisoner of Azkaban disc image (.cue, .bin or .iso), a copy of the disc's files, or an "
-                          "installed copy here. Lapifors copies the game's data from it and leaves your files as they are.",
-                          kMuted);
-                y += 16;
+                centred(FontId::Title, 30, data_.present ? "Import the game again" : "Add your copy of the game", kText);
+                y += 4;
+                paragraph("Drop a disc image (.cue, .bin, .iso) or the game's folder here.", kMuted);
+                y += 18;
                 const float bw = 190, gap = 12;
                 const float total = bw * 2 + gap + (data_.present ? 100 + gap : 0);
                 float bx = cx - total / 2;
@@ -1456,26 +1357,20 @@ private:
                 if (button("pick-dir", {bx, y, bw, 40}, "Choose folder\xE2\x80\xA6")) browse_folder();
                 bx += bw + gap;
                 if (data_.present && button("pick-cancel", {bx, y, 100, 40}, "Cancel", Style::Ghost)) reimport_ = false;
-                y += 54;
-                centred(FontId::Body, 12, "Nothing from the game comes with Lapifors: it plays from your own copy.", kDim);
                 break;
             }
             case ImportJob::Phase::Probing: {
                 spinner(cx, y + 30, 18, kGold);
                 y += 70;
-                centred(FontId::Title, 22, "Looking at your copy", kText);
+                centred(FontId::Title, 28, "Reading your copy", kText);
                 y += 6;
                 centred(FontId::Body, 14, text_.elide(FontId::Body, 14, v.source_name, zone.w - 80), kMuted);
                 break;
             }
             case ImportJob::Phase::Choose: {
                 y += 10;
-                centred(FontId::Title, 22, "Choose the language", kText);
-                y += 6;
-                paragraph("This is the " + v.report.edition + " edition (" + v.report.source_kind + "). It has the game in " +
-                              std::to_string(v.report.languages_available.size()) + " languages.",
-                          kMuted);
-                y += 20;
+                centred(FontId::Title, 28, "Choose a language", kText);
+                y += 24;
                 const float bw = 150, gap = 12;
                 const float total = bw * static_cast<float>(v.report.languages_available.size()) +
                                     gap * static_cast<float>(v.report.languages_available.size() - 1);
@@ -1494,12 +1389,12 @@ private:
             }
             case ImportJob::Phase::Importing: {
                 y += 14;
-                centred(FontId::Title, 22, "Preparing the game", kText);
+                centred(FontId::Title, 28, "Preparing the game", kText);
                 y += 4;
                 centred(FontId::Body, 14, text_.elide(FontId::Body, 14, v.step, zone.w - 80), kMuted);
                 y += 28;
                 const SDL_FRect bar{zone.x + 50, y, zone.w - 100, 10};
-                g_.rrect(bar, 5, rgb(0x05061A, 0.8f));
+                g_.rrect(bar, 5, rgb(0x0C0E12, 0.8f));
                 if (v.pct >= 0) {
                     const float f = ui_.ease("import-pct", static_cast<float>(v.pct) / 100.0f, 6);
                     g_.rrect({bar.x, bar.y, std::max(10.0f, bar.w * f), bar.h}, 5, kGoldHi, kGold);
@@ -1519,7 +1414,7 @@ private:
                 g_.line({cx - 7, y + 11}, {cx + 7, y + 25}, 3, kBad);
                 g_.line({cx + 7, y + 11}, {cx - 7, y + 25}, 3, kBad);
                 y += 50;
-                centred(FontId::Title, 22, "That didn't work", kText);
+                centred(FontId::Title, 28, "That didn't work", kText);
                 y += 6;
                 paragraph(v.error, kMuted);
                 y += 18;
@@ -1531,47 +1426,23 @@ private:
     }
 
     void draw_placeholder(SDL_FRect body) {
-        const GameInfo& gi = info(game_);
-        draw_title_block(body.x, body.y + body.h - 150, gi);
-        const SDL_FRect r{body.x, body.y + body.h - 136, std::min(560.0f, body.w), 66};
-        // A disabled play button and a note.
-        g_.rrect({r.x, r.y, 250, 66}, 10, rgb(0x1A1D44, 0.85f));
-        g_.rrect_line({r.x, r.y, 250, 66}, 10, 1, kLine);
-        const float tw = text_.width(FontId::Title, 20, "COMING LATER", 0.12f);
-        text_.draw(FontId::Title, 20, r.x + (250 - tw) / 2, r.y + 20, "COMING LATER", kMuted, 0.12f);
-        float y = r.y + 84;
-        for (const auto& l : text_.wrap(FontId::Body, 14,
-                                        std::string("The first two PC games run on an older version of the Unreal engine than "
-                                                    "Prisoner of Azkaban. Lapifors will add ") +
-                                            gi.title + " once Prisoner of Azkaban is complete.",
-                                        std::min(620.0f, body.w))) {
-            text_.draw(FontId::Body, 14, body.x + 2, y, l, kMuted);
-            y += 20;
-        }
+        draw_title_block(body.x, body.y + body.h - 24, info(game_));
     }
 
     // ---- settings ----
 
     void section(float x, float& y, const char* name) {
-        text_.draw(FontId::Bold, 11, x, y, name, kGold, 0.22f);
-        y += 30;
+        text_.draw(FontId::Bold, 13, x, y, name, kGold);
+        y += 34;
     }
-    // A setting's name and description on the left; the control goes at `cx`.
-    float label(float x, float y, float w, const char* name, const char* desc) {
-        text_.draw(FontId::Bold, 15, x, y, name, kText);
-        float ly = y + 22;
-        if (desc) {
-            for (const auto& l : text_.wrap(FontId::Body, 13, desc, w)) {
-                text_.draw(FontId::Body, 13, x, ly, l, kMuted);
-                ly += 18;
-            }
-        }
-        return ly - y;
+    // A setting's name on the left, vertically centred on a row of height h.
+    void label(float x, float y, const char* name, float h = 36) {
+        text_.draw(FontId::Body, 15, x, y + (h - text_.line_height(FontId::Body, 15)) / 2, name, kText);
     }
 
     void draw_settings(SDL_FRect body) {
-        const float col_w = std::min(760.0f, body.w - (body.w > 1080 ? 360 : 0));
-        const SDL_FRect card{body.x, body.y + 8, col_w, body.h - 8};
+        const float col_w = std::min(680.0f, body.w);
+        const SDL_FRect card{body.x, body.y + 8, col_w, std::min(body.h - 8, settings_h_)};
         panel(card);
         const SDL_FRect view = inset(card, 1);
         const float content_h = settings_h_;
@@ -1579,84 +1450,103 @@ private:
             settings_scroll_ = std::clamp(settings_scroll_ - ui_.wheel * 50, 0.0f, std::max(0.0f, content_h - view.h));
         const float scroll = ui_.ease("settings-scroll", settings_scroll_, 18);
         g_.clip(&view);
-        const float x = card.x + 32, w = card.w - 64, cx = card.x + card.w - 32;
-        float y = card.y + 28 - scroll;
+        const float x = card.x + 32, cx = card.x + card.w - 32;
+        float y = card.y + 26 - scroll;
         const float y0 = y;
-        const float desc_w = w - 300;
+        const float row = 50;
 
-        section(x, y, "DISPLAY");
-        label(x, y, desc_w, "Window mode", "How the game opens. \"As in game\" follows the game's own Video options.");
-        segmented("display", {cx - 300, y + 2, 300, 36},
-                  {{"game", "As in game"}, {"window", "Window"}, {"fullscreen", "Full screen"}}, settings_.display);
-        y += 70;
-        label(x, y, desc_w, "Resolution", "The same sizes as the game's Video options. \"As in game\" uses the one chosen there.");
+        section(x, y, "Display");
+        label(x, y, "Window mode");
+        segmented("display", {cx - 300, y, 300, 36}, {{"game", "As in game"}, {"window", "Window"}, {"fullscreen", "Full screen"}},
+                  settings_.display);
+        y += row;
+        label(x, y, "Resolution");
         {
             // The same sizes as the game's Video options.
             std::vector<Option> res{{"", "As in game"}};
             for (const ScreenSize& s : kScreenSizes)
                 res.push_back({s.text(), std::to_string(s.w) + " \xC3\x97 " + std::to_string(s.h)});
-            dropdown("resolution", {cx - 300, y + 2, 300, 36}, res, &settings_.resolution);
+            dropdown("resolution", {cx - 300, y, 300, 36}, res, &settings_.resolution);
         }
-        y += 76;
+        y += row + 14;
 
-        section(x, y, "DEVELOPER");
-        y += label(x, y, desc_w, "Dev tools menu",
-                   "Press F1 (or `) in the game for a menu: go to any level, teleport, skip a cutscene, god mode, noclip, game speed, frame rate.");
-        toggle("devtools", cx - 46, y - 44, settings_.dev_tools);
-        y += 18;
-        y += label(x, y, desc_w, "Developer console", "Press Tab in the game to open its own console. No game file is changed.");
-        toggle("console", cx - 46, y - 44, settings_.debug_console);
-        y += 18;
-        y += label(x, y, desc_w, "Show collision shapes",
-                   "Draws characters as their collision cylinders: green for Harry, orange for others, blue rings for triggers.");
-        toggle("collision", cx - 46, y - 44, settings_.show_collision);
-        y += 26;
+        section(x, y, "Developer");
+        label(x, y, "Dev tools menu (F1)");
+        toggle("devtools", cx - 46, y + 5, settings_.dev_tools);
+        y += row;
+        label(x, y, "Developer console (Tab)");
+        toggle("console", cx - 46, y + 5, settings_.debug_console);
+        y += row + 14;
 
-        section(x, y, "LAUNCHER");
-        label(x, y, desc_w, "When the game starts", "Get the launcher out of the way while you play.");
+        section(x, y, "Launcher");
+        label(x, y, "When the game starts");
         {
             std::string v = settings_.minimize_on_play ? "min" : "keep";
             const std::string before = v;
-            segmented("onplay", {cx - 300, y + 2, 300, 36}, {{"min", "Minimise"}, {"keep", "Keep open"}}, v);
+            segmented("onplay", {cx - 300, y, 300, 36}, {{"min", "Minimise"}, {"keep", "Keep open"}}, v);
             if (v != before) {
                 settings_.minimize_on_play = v == "min";
                 save_settings(settings_);
             }
         }
-        y += 70;
-        y += label(x, y, desc_w, "Lapifors", (std::string("Version ") + kVersion + ". Free and open source; it never includes game files.").c_str());
-        {
-            const float bx = cx - 300;
-            if (button("github", {bx, y - 44, 144, 34}, "Source code")) SDL_OpenURL(kRepoUrl);
-            if (button("updates", {bx + 156, y - 44, 144, 34}, "Check for updates")) SDL_OpenURL(kReleasesUrl);
-        }
-        y += 24;
-        settings_h_ = y - y0 + 28;
+        y += row;
+        label(x, y, "Check for updates at start");
+        toggle("autoupdate", cx - 46, y + 5, settings_.check_updates);
+        y += row;
+        draw_update_row(x, y, cx);
+        y += row;
+        settings_h_ = y - y0 + 26;
         g_.clip(nullptr);
         if (content_h > view.h) {
             const float bh = view.h * view.h / content_h;
             const float by = view.y + (view.h - bh) * (scroll / (content_h - view.h));
             g_.rrect({view.x + view.w - 7, by + 4, 3, bh - 8}, 1.5f, kMuted.alpha(0.4f));
         }
+    }
 
-        // The command line, for the curious (and for running it by hand).
-        if (body.w > 1080) {
-            const SDL_FRect side{card.x + card.w + 32, card.y, body.x + body.w - (card.x + card.w + 32), 210};
-            panel(side);
-            text_.draw(FontId::Bold, 11, side.x + 20, side.y + 18, "COMMAND", kGold, 0.2f);
-            std::string cmd = "lapifors";
-            for (const auto& a : run_arguments(settings_)) cmd += " " + a;
-            float ly = side.y + 46;
-            for (const auto& l : text_.wrap(FontId::Body, 13, cmd, side.w - 40)) {
-                text_.draw(FontId::Body, 13, side.x + 20, ly, l, kText);
-                ly += 19;
-            }
-            text_.draw(FontId::Body, 12, side.x + 20, side.y + side.h - 86, "Play runs this. Settings are saved as you change them.", kDim);
-            if (button("copy-cmd", {side.x + 20, side.y + side.h - 56, 140, 36}, "Copy command")) {
-                const std::string full = "\"" + path_to_utf8(executable_path()) + "\"" + cmd.substr(8);
-                SDL_SetClipboardText(full.c_str());
-                toast("Command copied");
-            }
+    // "Lapifors 0.1.0" and what the updater can do.
+    void draw_update_row(float x, float y, float right) {
+        const auto v = updater_.view();
+        std::string state;
+        switch (v.state) {
+            case Updater::State::Checking: state = "Checking\xE2\x80\xA6"; break;
+            case Updater::State::UpToDate: state = "Up to date"; break;
+            case Updater::State::Available: state = v.latest + " is out"; break;
+            case Updater::State::Downloading: state = "Updating to " + v.latest + "\xE2\x80\xA6"; break;
+            case Updater::State::Ready: state = v.latest + " is installed"; break;
+            case Updater::State::Failed: state = v.message; break;
+            case Updater::State::Idle: break;
+        }
+        const std::string name = std::string("Lapifors ") + kVersion;
+        label(x, y, name.c_str());
+        const float nw = text_.width(FontId::Body, 15, name);
+        if (!state.empty())
+            text_.draw(FontId::Body, 14, x + nw + 14, y + (36 - text_.line_height(FontId::Body, 14)) / 2,
+                       text_.elide(FontId::Body, 14, state, right - 180 - (x + nw + 14)), v.state == Updater::State::Failed ? kBad : kMuted);
+        const SDL_FRect b{right - 160, y, 160, 36};
+        switch (v.state) {
+            case Updater::State::Available:
+                if (v.can_install) {
+                    if (button("update", b, "Update", Style::Primary)) {
+                        if (run_.running()) toast("Close the game first");
+                        else updater_.install();
+                    }
+                } else if (button("update", b, "Release page")) {
+                    SDL_OpenURL(v.page.empty() ? kReleasesUrl : v.page.c_str());
+                }
+                break;
+            case Updater::State::Ready:
+                if (button("update", b, "Restart", Style::Primary)) {
+                    if (run_.running()) toast("Close the game first");
+                    else if (updater_.restart()) quit_ = true;
+                    else toast("Could not restart: open Lapifors again");
+                }
+                break;
+            case Updater::State::Checking:
+            case Updater::State::Downloading: spinner(b.x + b.w - 18, b.y + 18, 9, kGold); break;
+            default:
+                if (button("update", b, "Check now")) updater_.check();
+                break;
         }
     }
 
@@ -1672,8 +1562,8 @@ private:
         panel(card);
         const float x = card.x + 28;
         float y = card.y + 22;
-        text_.draw(FontId::Bold, 11, x, y, "GAME DATA", kGold, 0.22f);
-        y += 30;
+        text_.draw(FontId::Bold, 13, x, y, "Game data", kGold);
+        y += 32;
         auto row = [&](const char* k, const std::string& v) {
             text_.draw(FontId::Body, 14, x, y, k, kMuted);
             text_.draw(FontId::Bold, 14, x + 150, y, text_.elide(FontId::Bold, 14, v.empty() ? "\xE2\x80\x94" : v, card.w - 206), kText);
@@ -1706,8 +1596,7 @@ private:
             if (run_.running()) {
                 toast("Close the game first");
             } else if (confirm("Remove the game data?",
-                               "Lapifors will delete its copy of Prisoner of Azkaban. Your saved games and settings are kept, "
-                               "and you can import the game again at any time.",
+                               "Your saved games and settings are kept.",
                                "Remove")) {
                 std::string error;
                 if (remove_game_data(error)) toast("Game data removed");
@@ -1720,7 +1609,7 @@ private:
         // The check's progress or result.
         if (verify_.running()) {
             const SDL_FRect bar{x, y, card.w - 56, 8};
-            g_.rrect(bar, 4, rgb(0x05061A, 0.8f));
+            g_.rrect(bar, 4, rgb(0x0C0E12, 0.8f));
             g_.rrect({bar.x, bar.y, std::max(8.0f, bar.w * verify_.progress()), bar.h}, 4, kGoldHi, kGold);
         } else if (auto r = verify_.result()) {
             if (r->ok) check(x, y - 2, 14, kGood);
@@ -1732,11 +1621,11 @@ private:
         SDL_FRect saves{card.x, card.y + card.h + 20, col_w, std::max(120.0f, body.y + body.h - (card.y + card.h + 20))};
         panel(saves);
         float sy = saves.y + 22;
-        text_.draw(FontId::Bold, 11, x, sy, "SAVED GAMES", kGold, 0.22f);
+        text_.draw(FontId::Bold, 13, x, sy, "Saved games", kGold);
         if (button("open-saves", {saves.x + saves.w - 168, saves.y + 12, 148, 32}, "Open saves folder")) open(saves_dir());
         sy += 34;
         if (saves_.empty()) {
-            text_.draw(FontId::Body, 14, x, sy, "No saved games yet.", kMuted);
+            text_.draw(FontId::Body, 14, x, sy, "None yet", kMuted);
         } else {
             g_.clip(&saves);
             for (const auto& s : saves_) {
@@ -1773,7 +1662,7 @@ private:
         const bool live = run_.generation() > 0;
         const std::vector<std::string> lines = live ? run_.lines() : file_log_;
         const fs::path path = live ? run_.log_path() : file_log_path_;
-        text_.draw(FontId::Bold, 11, card.x + 24, card.y + 22, live && run_.running() ? "GAME LOG  \xC2\xB7  LIVE" : "GAME LOG", kGold, 0.22f);
+        text_.draw(FontId::Bold, 13, card.x + 24, card.y + 20, live && run_.running() ? "Game log  \xC2\xB7  live" : "Game log", kGold);
         if (!path.empty())
             text_.draw(FontId::Body, 12, card.x + 24, card.y + 42, text_.elide(FontId::Body, 12, path_to_utf8(path), card.w - 400), kDim);
         float bx = card.x + card.w - 24 - 150;
@@ -1786,9 +1675,9 @@ private:
             toast("Log copied");
         }
         const SDL_FRect view{card.x + 16, card.y + 66, card.w - 32, card.h - 82};
-        g_.rrect(view, 6, rgb(0x04051A, 0.75f));
+        g_.rrect(view, 6, rgb(0x0B0E11, 0.75f));
         if (lines.empty()) {
-            text_.draw(FontId::Body, 14, view.x + 16, view.y + 16, "Nothing yet. The game's output appears here while it runs.", kMuted);
+            text_.draw(FontId::Body, 14, view.x + 16, view.y + 16, "No log yet.", kMuted);
             return;
         }
         const float lh = 18;
@@ -1859,6 +1748,8 @@ private:
     fs::path dialog_pick_;
 
     std::optional<Popup> popup_;
+    Updater updater_;
+    bool quit_ = false;
     std::optional<std::tuple<std::string, float, float>> pending_tooltip_;
     float settings_scroll_ = 0, settings_h_ = 800;
     float log_scroll_ = 0;
@@ -1871,14 +1762,16 @@ int usage() {
     std::fprintf(stderr,
                  "usage: lapifors launcher [--screenshot FILE [--size WxH] [--game I|II|III]\n"
                  "                         [--tab overview|settings|files|logs] [--import SOURCE]]\n"
-                 "       lapifors launcher --check-run\n"
+                 "       lapifors launcher --update | --check-run | --check-updater | --list-saves\n"
                  "\n"
                  "Opens the launcher: set up the game from your disc or folder, choose\n"
                  "settings, and play. This is what 'lapifors' opens on its own.\n"
                  "--screenshot draws the launcher once without a window and saves it\n"
                  "(--import imports SOURCE first, as dropping it on the window would).\n"
                  "--check-run starts 'lapifors version' as Play starts the game, and checks\n"
-                 "its output reaches the log.\n");
+                 "its output reaches the log. --check-updater checks the update code\n"
+                 "without the network. --list-saves prints the saved games it shows.\n"
+                 "--update installs the latest release, as the Update button does.\n");
     return 2;
 }
 
@@ -1896,6 +1789,35 @@ int run_launcher(std::span<char*> args) {
         else if (a == "--tab" && v) tab = args[++i];
         else if (a == "--import" && v) import_src = args[++i];
         else if (a == "--check-run") check = true;
+        else if (a == "--list-saves") {
+            for (const auto& sv : list_saves()) std::printf("%s\t%s\n", sv.name.c_str(), sv.when.c_str());
+            return 0;
+        } else if (a == "--update") {
+            // Updates from the command line, as the Update button does.
+            clean_after_update();
+            Updater u;
+            u.check();
+            u.wait();
+            auto v = u.view();
+            if (v.state == Updater::State::Available && v.can_install) {
+                std::printf("updating to %s\n", v.latest.c_str());
+                u.install();
+                u.wait();
+                v = u.view();
+            }
+            const char* names[] = {"idle", "checking", "up to date", "available", "downloading", "installed", "failed"};
+            std::printf("update: %s%s%s\n", names[static_cast<int>(v.state)], v.message.empty() ? "" : ": ", v.message.c_str());
+            if (v.state == Updater::State::Available) std::printf("download it from %s\n", v.page.c_str());
+            return v.state == Updater::State::Ready || v.state == Updater::State::UpToDate ? 0 : 1;
+        } else if (a == "--check-updater") {
+            const bool ok = sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" &&
+                            sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" &&
+                            newer_version("v0.2.0", "0.1.0") && newer_version("v1.0.0", "0.10.3") &&
+                            !newer_version("v0.1.0", "0.1.0") && !newer_version("0.1.0-rc1", "0.1.0");
+            std::printf("asset: lapifors-%s-%s\ninstall root: %s\ncheck-updater: %s\n", kVersion, asset_suffix(),
+                        install_root().empty() ? "(built from source)" : path_to_utf8(install_root()).c_str(), ok ? "ok" : "FAILED");
+            return ok ? 0 : 1;
+        }
         else if (a == "--size" && v) {
             if (std::sscanf(args[++i], "%dx%d", &w, &h) != 2) return usage();
         } else
@@ -1999,6 +1921,7 @@ int run_launcher(std::span<char*> args) {
                     last = SDL_GetTicksNS();
                     continue;
                 }
+                if (app.quitting()) break;
                 const Uint64 now = SDL_GetTicksNS();
                 const float dt = std::clamp(static_cast<float>(now - last) / 1e9f, 0.0f, 0.1f);
                 last = now;

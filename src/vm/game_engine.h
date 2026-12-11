@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 #include "media/audio.h"
@@ -22,6 +23,7 @@
 #include "unreal/material.h"
 #include "vm/canvas.h"
 #include "vm/dev_menu.h"
+#include "vm/enhanced_options.h"
 #include "vm/gui.h"
 #include "vm/runtime.h"
 #include "vm/sound_system.h"
@@ -98,7 +100,30 @@ public:
     std::vector<DebugShape> debug_shapes();
     // The view as of the last tick: the game works it out once a frame (it
     // compares bTicked to see whether it already did).
-    View view() const { return view_; }
+    // The field of view is widened (or narrowed) by Options > Advanced >
+    // Field of View outside cutscenes; scripts never see it.
+    View view() const { return with_player_fov(blending_ ? blend_view_ : view_); }
+
+    // Smooth drawing between ticks. The game logic ticks at a steady rate (60
+    // a second, as the original ran with vsync at 60 Hz); a screen that draws
+    // faster shows the world part way from the tick before to the last tick.
+    // begin_blend(t) writes those in-between places (Location, Rotation,
+    // main animation frame) into the actors for drawing, t from 0 (the tick
+    // before) to 1 (the last tick); end_blend() puts the ticked values back
+    // before anything else (scripts, the HUD) runs. Large jumps (teleports,
+    // camera cuts, a new level) are not blended. Only with `blend_frames` on
+    // (`lapifors run` turns it on) is each actor's pose kept after a tick.
+    bool blend_frames = false;
+    void begin_blend(float t);
+    void end_blend();
+    View blended_view(float t) const;
+    // A testing aid: blends at t and puts everything back, counting actors
+    // drawn in between, any drawn outside the span of their last tick, and
+    // any value not restored exactly (which would leak into the game).
+    struct BlendCheck {
+        long blended = 0, outside = 0, not_restored = 0;
+    };
+    void check_blend(float t, BlendCheck& out);
     // The map being played (changes when the game travels).
     const std::filesystem::path& map_path() const { return map_path_; }
     // Counts levels started or loaded (a saved game of the same map, or the
@@ -110,6 +135,8 @@ public:
 
     World& world() { return *world_; }
     GuiSystem& gui() { return gui_; }
+    // Lapifors' own options (Options > Advanced and the other tabs' empty places).
+    EnhancedOptions& enhanced() { return enhanced_; }
     Object* player() const { return player_; }
     bool quit_requested() const { return quit_; }
     bool fullscreen = false;
@@ -153,6 +180,42 @@ private:
     bool from_save_level_ = false;   // the level being played came from a saved game (stays set)
     View compute_view();
     View view_;
+    // Smooth drawing (frame_blend.cpp): each actor's place after the tick
+    // before and after the last tick, and the values begin_blend replaced.
+    struct Pose {
+        std::array<float, 3> location{};
+        std::array<std::int32_t, 3> rotation{};
+        NameId sequence = 0;
+        float frame = 0;
+    };
+    std::unordered_map<Object*, Pose> pose_before_, pose_now_;
+    struct Replaced {
+        Object* actor;
+        Pose pose;
+    };
+    std::vector<Replaced> replaced_;
+    View view_before_, blend_view_;
+    bool blending_ = false;
+    int pose_serial_ = -1;
+    void capture_poses();
+    // Subtitles for every spoken line (captions.cpp).
+    std::string caption_;
+    float caption_left_ = 0;
+    void register_caption_hooks();
+    void show_caption(const std::string& line, std::string text, float seconds);
+    // A short message where captions go ("Quick saved"), whatever the subtitle option.
+    void show_notice(const std::string& text);
+    // F5 / F8 with the Quick Save option on; true if the key was taken.
+    bool quick_save_key(int key, int action);
+    int quick_save_id();
+    void tick_captions(float dt);
+    void draw_caption(DrawList& out);
+    View with_player_fov(View v) const;
+    struct PoseSlots {
+        int location = -1, rotation = -1;
+    };
+    std::unordered_map<Class*, PoseSlots> pose_slots_;
+    PoseSlots pose_slots(Class* cls);
     bool login(std::string& error, const std::string& options);
     void travel(const std::string& url);
 
@@ -178,6 +241,7 @@ private:
     void tick_once(float dt);
     CanvasSystem canvas_;
     GuiSystem gui_;
+    EnhancedOptions enhanced_{rt_};
     std::filesystem::path maps_dir_;
     std::filesystem::path map_path_;
     Object* viewport_ = nullptr;

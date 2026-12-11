@@ -1,0 +1,44 @@
+id = "train-10-lumos-wall"
+title = "The Lumos wall by the gargoyle fades as Harry's Lumos reaches it, and stays faded"
+covers = ["HP3_Adv1Express", "Lumos", "LumosType"]
+reports = ["Lewis 2026-12-09: the Lumos door still doesn't look right"]
+sources = [
+  "data: LumosSparklesTrigger1 (Tag LW1, at 2817,225,101) is the train's only actor with a LumosType: Lumos_Disappear, a static mesh wall with skin WallTrainMetal1_Lumos",
+  "binary: Engine.dll 0x104b0940, called from static mesh actor drawing before AActor::SetOpacity: marks LumosType|0x10 once the hero's Lumos (bLumosOn) is within fLumosRadius, then fades by distance over 0.8 fLumosRadius, Disappear down to 16/255",
+  "script: HGame.LumosSparklesTrigger goes StateLumosOff -> StateWaitingToTurnOn on OnLumosOn, then StateLumosOn within fDistanceForAreaEffects of the camera",
+]
+expect = "pass"
+start = "new-game"
+seconds = 103
+skip_cutscenes = true
+watch = ["LumosSparklesTrigger1"]
+samples = ["102 LumosSparklesTrigger1.LumosType"]
+inputs = [
+  "key 13 45 45.2",
+  "warp 2484 0 -58 56",   # the Lumos tutorial trigger
+  "key 13 62 62.2",
+  "key 13 66 66.2",
+  "key 1 68 71",           # Lumos
+  "key 13 74 74.2",
+  "key 13 77 77.2",
+  "key 1 80 83",
+  "look -7000 0 89 89.5",
+  "key 1 91 94",
+  "look 9600 0 100.5 101",
+]
+
+[[check]]
+name = "the wall is drawn solid before Lumos"
+expr = "opacity LumosSparklesTrigger1 == 1 to 60"
+
+[[check]]
+name = "Lumos wakes the wall's sparkles"
+expr = "state LumosSparklesTrigger1 StateWaitingToTurnOn by 103"
+
+[[check]]
+name = "the wall fades once Lumos reaches it"
+expr = "opacity LumosSparklesTrigger1 < 0.9 by 103"
+
+[[check]]
+name = "the wall stays marked as reached"
+expr = "prop LumosSparklesTrigger1.LumosType == 18"

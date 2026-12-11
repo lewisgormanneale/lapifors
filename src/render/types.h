@@ -29,6 +29,7 @@ enum class Blend : std::uint8_t {
     Modulated,    // src * dst * 2
     Alpha,        // by the texture's (and tint's) alpha
     Additive,     // src + dst
+    Darken,       // dst * (1 - src): particle style PTDS_Darken
 };
 
 // Column-major 4x4 matrix.

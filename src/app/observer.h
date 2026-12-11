@@ -22,6 +22,9 @@
 #include <vector>
 
 #include "platform/text.h"
+#include "app/actor_draw.h"
+#include "unreal/fire_texture.h"
+#include "unreal/material.h"
 #include "vm/game_engine.h"
 #include "vm/particles.h"
 #include "vm/runtime.h"
@@ -59,6 +62,15 @@ public:
         if (!out_) return;
         std::fprintf(out_, "{\"t\":%.3f,\"k\":\"prop\",\"actor\":%s,\"prop\":%s,\"value\":%s,\"found\":%s}\n", t,
                      quote(actor).c_str(), quote(name).c_str(), quote(value).c_str(), found ? "true" : "false");
+    }
+
+    // The text lines the run's last frame drew, each marked when a later
+    // picture covers it (what a player would not see).
+    void texts(float t, const vm::DrawList& frame) {
+        if (!out_) return;
+        for (const auto& x : frame.texts)
+            std::fprintf(out_, "{\"t\":%.3f,\"k\":\"text\",\"text\":%s,\"x\":%.0f,\"y\":%.0f,\"covered\":%s}\n", t,
+                         quote(x.text).c_str(), x.x, x.y, frame.covered(x) ? "true" : "false");
     }
 
     // After each engine tick.
@@ -116,6 +128,37 @@ public:
                 std::fprintf(out_, "{\"t\":%.3f,\"k\":\"state\",\"actor\":%s,\"class\":%s,\"state\":%s}\n", t,
                              quote(vm::name_text(a->name)).c_str(), quote(vm::name_text(a->cls->name)).c_str(), quote(st).c_str());
             }
+            // A watched actor drawn as a skeletal mesh: the height its mesh
+            // (reference pose) is drawn over, once, where it is first seen.
+            if (watched(a) && rt.prop(a, "DrawType").as_int() == 2 && !mesh_seen_.count(a->name))
+                if (vm::Object* m = rt.prop(a, "Mesh").o; m && m->source) {
+                    mesh_seen_.insert(a->name);
+                    std::string error;
+                    if (auto am = scene::build_actor_mesh(rt.packages(), m->source, error)) {
+                        const render::Mat4 placed = actor_mesh_transform(rt, a, *am);
+                        float lo = 1e30f, hi = -1e30f;
+                        for (const auto& part : am->meshes)
+                            for (const auto& vx : part.vertices) {
+                                const float z = render::transform_point(placed, {vx.position[0], vx.position[1], vx.position[2]})[2];
+                                lo = std::min(lo, z);
+                                hi = std::max(hi, z);
+                            }
+                        if (lo <= hi)
+                            std::fprintf(out_, "{\"t\":%.3f,\"k\":\"mesh\",\"actor\":%s,\"bottom\":%.1f,\"top\":%.1f}\n", t,
+                                         quote(vm::name_text(a->name)).c_str(), lo, hi);
+                    }
+                }
+            // A watched Lumos surface: the opacity it is drawn with, as changes
+            // (0 while hidden).
+            if (watched(a) && rt.prop(a, "LumosType").as_int() != 0) {
+                const float o = rt.prop(a, "bHidden").as_bool() ? 0.0f : std::round(world.lumos_opacity.count(a) ? world.lumos_opacity.at(a) * 100 : 100) / 100;
+                auto [ot, ofresh] = opacity_.try_emplace(a->name, o);
+                if (ofresh || ot->second != o) {
+                    ot->second = o;
+                    std::fprintf(out_, "{\"t\":%.3f,\"k\":\"opacity\",\"actor\":%s,\"value\":%.2f}\n", t,
+                                 quote(vm::name_text(a->name)).c_str(), o);
+                }
+            }
         }
         for (auto it = known_.begin(); it != known_.end();) {
             if (alive.count(it->first)) {
@@ -143,8 +186,10 @@ private:
     std::multiset<std::string> songs_;
     std::set<std::string> tick_started_, tick_stopped_;
     std::map<vm::NameId, std::string> known_;   // followed actors alive, by name: their class
-    std::map<vm::NameId, std::string> states_;  // ... and their state
+    std::map<vm::NameId, std::string> states_;
+    std::map<vm::NameId, float> opacity_;  // watched Lumos surfaces' drawn opacity  // ... and their state
     std::map<vm::NameId, float> first_seen_;
+    std::set<vm::NameId> mesh_seen_;  // watched mesh actors whose drawn height is logged
     std::set<vm::NameId> level_actors_;         // there when the level started
 
     bool started_this_tick(const std::string& s) const { return tick_started_.count(s) > 0; }
@@ -160,6 +205,19 @@ private:
             if (iequals(vm::name_text(c->name), cls)) return true;
         return false;
     }
+    // The fire texture an emitter draws with, if its texture is one.
+    unreal::FireTexture* fire_texture(vm::Runtime& rt, vm::Object* texture) {
+        if (!texture || !texture->source) return nullptr;
+        auto [it, fresh] = fire_textures_.try_emplace(texture);
+        if (fresh) {
+            std::string error;
+            if (auto m = unreal::resolve_material(rt.packages(), *texture->source.pkg, texture->source.ref, error);
+                m && m->texture && unreal::PackageSet::class_of(*m->texture.pkg, m->texture.ref) == "FireTexture")
+                it->second = rt.packages().fire_texture(m->texture);
+        }
+        return it->second.get();
+    }
+    std::map<vm::Object*, std::shared_ptr<unreal::FireTexture>> fire_textures_;
     static bool is_effect(vm::Runtime&, vm::Object* a) { return is_a_named(a, "Emitter") || is_a_named(a, "Projectile"); }
 
     static std::string vec(const vm::Value& v) {
@@ -196,6 +254,10 @@ private:
                 line += b;
             }
         }
+        if (engine.gui().active()) {
+            vm::Object* page = engine.gui().controller ? rt.prop(engine.gui().controller, "ActivePage").o : nullptr;
+            line += ",\"menu\":" + quote(page ? vm::name_text(page->cls->name) : "open");
+        }
         if (controller)
             line += ",\"controller_state\":" + quote(controller->state ? vm::name_text(controller->state->name) : "None");
         const auto v = engine.view();
@@ -213,8 +275,12 @@ private:
         if (world.particles) {
             std::map<vm::Object*, std::size_t> live;
             std::map<vm::Object*, float> reach;  // farthest live particle from the actor
+            std::map<vm::Object*, unreal::FireTexture*> fires;  // effects drawn with a fire texture
+            std::map<vm::Object*, std::set<std::string>> blends;  // how its emitters blend
             for (const auto& d : world.particles->draws()) {
                 if (!d.actor) continue;
+                if (!d.particles.empty()) blends[d.actor].insert(blend_name(d.blend));
+                if (auto* f = fire_texture(world.rt, d.texture)) fires[d.actor] = f;
                 live[d.actor] += d.particles.size();
                 const vm::Value& at = world.prop(d.actor, "Location");
                 float far = reach[d.actor];
@@ -238,6 +304,22 @@ private:
                               first ? "" : ",", quote(vm::name_text(a->name)).c_str(), quote(vm::name_text(a->cls->name)).c_str(),
                               n, reach[a], age, level_actors_.count(a->name) ? "true" : "false");
                 line += b;
+                line.pop_back();
+                line += ",\"blends\":[";
+                bool first_blend = true;
+                for (const auto& bl : blends[a]) line += (first_blend ? "" : ",") + quote(bl), first_blend = false;
+                line += "]}";
+                if (auto f = fires.find(a); f != fires.end()) {
+                    // How much of its frame is lit, and which frame it is.
+                    const auto& px = f->second->rgba();
+                    std::size_t lit = 0;
+                    for (std::size_t i = 0; i + 3 < px.size(); i += 4) lit += (px[i] | px[i + 1] | px[i + 2]) != 0;
+                    line.pop_back();
+                    std::snprintf(b, sizeof b, ",\"fire_lit\":%.3f,\"fire_frame\":%llu}",
+                                  px.empty() ? 0.0 : static_cast<double>(lit) / static_cast<double>(px.size() / 4),
+                                  static_cast<unsigned long long>(f->second->serial()));
+                    line += b;
+                }
                 first = false;
             }
             line += "]";
@@ -245,6 +327,19 @@ private:
         line += "}\n";
         std::fputs(line.c_str(), out_);
         std::fflush(out_);
+    }
+
+    static std::string blend_name(render::Blend b) {
+        switch (b) {
+            case render::Blend::Opaque: return "Opaque";
+            case render::Blend::Masked: return "Masked";
+            case render::Blend::Translucent: return "Translucent";
+            case render::Blend::Modulated: return "Modulated";
+            case render::Blend::Alpha: return "Alpha";
+            case render::Blend::Additive: return "Additive";
+            case render::Blend::Darken: return "Darken";
+        }
+        return "?";
     }
 
     static std::string quote(const std::string& s) {

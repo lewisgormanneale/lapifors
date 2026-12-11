@@ -12,6 +12,8 @@
 
 namespace lapifors::unreal {
 
+class FireTexture;
+
 // An object in a specific package. `ref` is always an export (positive) when set.
 struct ObjectHandle {
     const Package* pkg = nullptr;
@@ -38,6 +40,13 @@ public:
 
     // Class name of the object `ref` in `pkg` (works for imports too).
     static std::string class_of(const Package& pkg, ObjectRef ref);
+
+    // The running fire texture for a FireTexture object, made on first use
+    // (they draw themselves; see fire_texture.h). Null if it cannot be read.
+    std::shared_ptr<FireTexture> fire_texture(ObjectHandle h);
+    // Moves every fire texture in use (in any package set) on by one engine
+    // tick of `dt` seconds.
+    static void tick_fire_textures(float dt);
 
 private:
     ObjectHandle find_import(const Package& pkg, ObjectRef ref);

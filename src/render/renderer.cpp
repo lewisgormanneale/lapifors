@@ -30,13 +30,20 @@ struct Renderer::Impl {
     SDL_GPUDevice* device = nullptr;
     SDL_Window* window = nullptr;
     // The world's pipelines, one per blend (blended ones test depth but do not write it).
-    static constexpr int kBlends = 6;
+    static constexpr int kBlends = 7;
     SDL_GPUGraphicsPipeline* pipelines[kBlends] = {};
     SDL_GPUSampler* sampler = nullptr;
+    SDL_GPUSamplerCreateInfo sampler_info{};  // how `sampler` was made
     SDL_GPUTextureFormat colour_format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     SDL_GPUTextureFormat depth_format = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
     SDL_GPUTexture* target = nullptr;  // offscreen colour target
     SDL_GPUTexture* depth = nullptr;
+    // Anti-aliasing: with more than one sample the frame is drawn into
+    // `msaa_colour` (and a depth buffer with as many samples) and resolved
+    // into the window or `target` at the end.
+    SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUSampleCount made_samples = SDL_GPU_SAMPLECOUNT_1;  // what `depth` and `msaa_colour` were made with
+    SDL_GPUTexture* msaa_colour = nullptr;
     Uint32 width = 0, height = 0;
     bool owns_video = false;
 
@@ -78,6 +85,45 @@ struct Renderer::Impl {
         Blend blend;
     };
     std::vector<Batch> ui_batches;
+    // Vertex updates (posed characters, particles) wait here and go up
+    // together at the start of the next frame: one staging buffer and one
+    // copy pass, not a transfer buffer and a submitted command buffer each.
+    struct PendingUpload {
+        SDL_GPUBuffer* buffer;
+        Uint32 offset, size;
+    };
+    std::vector<PendingUpload> pending;
+    std::vector<std::uint8_t> pending_bytes;
+    SDL_GPUTransferBuffer* upload_buffer = nullptr;
+    Uint32 upload_capacity = 0;  // bytes
+
+    void flush_uploads(SDL_GPUCommandBuffer* cmd) {
+        if (pending.empty()) return;
+        const auto total = static_cast<Uint32>(pending_bytes.size());
+        if (total > upload_capacity) {
+            if (upload_buffer) SDL_ReleaseGPUTransferBuffer(device, upload_buffer);
+            upload_capacity = std::max<Uint32>(total + total / 2, 1u << 20);
+            SDL_GPUTransferBufferCreateInfo info{};
+            info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+            info.size = upload_capacity;
+            upload_buffer = SDL_CreateGPUTransferBuffer(device, &info);
+            if (!upload_buffer) upload_capacity = 0;
+        }
+        void* p = upload_buffer ? SDL_MapGPUTransferBuffer(device, upload_buffer, true) : nullptr;
+        if (p) {
+            std::memcpy(p, pending_bytes.data(), total);
+            SDL_UnmapGPUTransferBuffer(device, upload_buffer);
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+            for (const PendingUpload& u : pending) {
+                SDL_GPUTransferBufferLocation src{upload_buffer, u.offset};
+                SDL_GPUBufferRegion dst{u.buffer, 0, u.size};
+                SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+            }
+            SDL_EndGPUCopyPass(copy);
+        }
+        pending.clear();
+        pending_bytes.clear();
+    }
 
     ~Impl() {
         release();
@@ -94,15 +140,25 @@ struct Renderer::Impl {
         }
         if (target) SDL_ReleaseGPUTexture(device, target);
         if (depth) SDL_ReleaseGPUTexture(device, depth);
+        if (msaa_colour) SDL_ReleaseGPUTexture(device, msaa_colour);
         if (sampler) SDL_ReleaseGPUSampler(device, sampler);
-        for (auto* p : pipelines)
-            if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
-        for (auto* p : ui_pipelines)
-            if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
+        release_pipelines();
         if (ui_sampler) SDL_ReleaseGPUSampler(device, ui_sampler);
         if (ui_buffer) SDL_ReleaseGPUBuffer(device, ui_buffer);
+        if (upload_buffer) SDL_ReleaseGPUTransferBuffer(device, upload_buffer);
         if (window) SDL_ReleaseWindowFromGPUDevice(device, window);
         SDL_DestroyGPUDevice(device);
+    }
+
+    void release_pipelines() {
+        for (auto*& p : pipelines) {
+            if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
+            p = nullptr;
+        }
+        for (auto*& p : ui_pipelines) {
+            if (p) SDL_ReleaseGPUGraphicsPipeline(device, p);
+            p = nullptr;
+        }
     }
 
     bool create_device(std::string& error) {
@@ -169,7 +225,8 @@ struct Renderer::Impl {
                 if (b != bound) {
                     SDL_BindGPUGraphicsPipeline(pass, pipelines[b]);
                     // Additive and translucent styles fade to nothing in fog, the rest to its colour.
-                    const bool fade_out = draw.blend == Blend::Additive || draw.blend == Blend::Translucent;
+                    const bool fade_out = draw.blend == Blend::Additive || draw.blend == Blend::Translucent ||
+                                          draw.blend == Blend::Darken;
                     const float cutoff = draw.blend == Blend::Opaque || draw.blend == Blend::Masked ? 0.5f : 0.004f;
                     const float fog[8] = {f.colour[0], f.colour[1], f.colour[2], fade_out ? 0.0f : 1.0f,
                                           f.start,     f.end,       f.enabled ? 1.0f : 0.0f, cutoff};
@@ -207,6 +264,11 @@ struct Renderer::Impl {
             case Blend::Translucent:
                 bs.enable_blend = true;
                 bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
+                break;
+            case Blend::Darken:
+                bs.enable_blend = true;
+                bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
                 bs.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
                 break;
             case Blend::Modulated:
@@ -265,6 +327,7 @@ struct Renderer::Impl {
             info.target_info.num_color_targets = 1;
             info.target_info.depth_stencil_format = depth_format;
             info.target_info.has_depth_stencil_target = true;  // shares the 3D pass; no depth test
+            info.multisample_state.sample_count = samples;
             ui_pipelines[b] = SDL_CreateGPUGraphicsPipeline(device, &info);
             ok = ui_pipelines[b] != nullptr;
         }
@@ -274,6 +337,7 @@ struct Renderer::Impl {
             error = std::string("cannot create the 2D pipelines: ") + SDL_GetError();
             return false;
         }
+        if (ui_sampler) return true;  // remade pipelines keep the sampler
         SDL_GPUSamplerCreateInfo s{};
         s.min_filter = SDL_GPU_FILTER_LINEAR;
         s.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -329,6 +393,7 @@ struct Renderer::Impl {
             info.target_info.num_color_targets = 1;
             info.target_info.depth_stencil_format = depth_format;
             info.target_info.has_depth_stencil_target = true;
+            info.multisample_state.sample_count = samples;
             pipelines[b] = SDL_CreateGPUGraphicsPipeline(device, &info);
             ok = pipelines[b] != nullptr;
         }
@@ -338,6 +403,7 @@ struct Renderer::Impl {
             error = std::string("cannot create the pipeline: ") + SDL_GetError();
             return false;
         }
+        if (sampler) return create_ui_pipelines(error);  // remade pipelines keep the sampler
 
         SDL_GPUSamplerCreateInfo s{};
         s.min_filter = SDL_GPU_FILTER_LINEAR;
@@ -347,6 +413,7 @@ struct Renderer::Impl {
         s.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         s.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         s.max_lod = 1000;
+        sampler_info = s;
         sampler = SDL_CreateGPUSampler(device, &s);
         if (!sampler) {
             error = std::string("cannot create a sampler: ") + SDL_GetError();
@@ -356,8 +423,9 @@ struct Renderer::Impl {
     }
 
     SDL_GPUTexture* make_texture(SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, Uint32 w, Uint32 h,
-                                 Uint32 levels) {
+                                 Uint32 levels, SDL_GPUSampleCount sample_count = SDL_GPU_SAMPLECOUNT_1) {
         SDL_GPUTextureCreateInfo info{};
+        info.sample_count = sample_count;
         info.type = SDL_GPU_TEXTURETYPE_2D;
         info.format = format;
         info.usage = usage;
@@ -368,13 +436,20 @@ struct Renderer::Impl {
         return SDL_CreateGPUTexture(device, &info);
     }
 
+    // The depth buffer (and, with anti-aliasing, the colour buffer drawn into)
+    // for a frame of this size.
     bool ensure_depth(Uint32 w, Uint32 h) {
-        if (depth && w == width && h == height) return true;
+        if (depth && w == width && h == height && made_samples == samples) return true;
         if (depth) SDL_ReleaseGPUTexture(device, depth);
-        depth = make_texture(depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, w, h, 1);
+        if (msaa_colour) SDL_ReleaseGPUTexture(device, msaa_colour);
+        msaa_colour = nullptr;
+        depth = make_texture(depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, w, h, 1, samples);
+        if (samples != SDL_GPU_SAMPLECOUNT_1)
+            msaa_colour = make_texture(colour_format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, w, h, 1, samples);
         width = w;
         height = h;
-        return depth != nullptr;
+        made_samples = samples;
+        return depth != nullptr && (samples == SDL_GPU_SAMPLECOUNT_1 || msaa_colour != nullptr);
     }
 
     // Copies bytes into a new transfer buffer.
@@ -410,6 +485,64 @@ std::unique_ptr<Renderer> Renderer::create_for_window(SDL_Window* window, std::s
     impl->colour_format = SDL_GetGPUSwapchainTextureFormat(impl->device, window);
     if (!impl->create_pipeline(error)) return nullptr;
     return std::unique_ptr<Renderer>(new Renderer(std::move(impl)));
+}
+
+bool Renderer::set_anisotropy(int level) {
+    Impl& d = *impl_;
+    level = std::clamp(level, 1, 16);
+    SDL_GPUSamplerCreateInfo s = d.sampler_info;
+    s.enable_anisotropy = level > 1;
+    s.max_anisotropy = static_cast<float>(level);
+    SDL_GPUSampler* made = SDL_CreateGPUSampler(d.device, &s);
+    if (!made) return false;
+    if (d.sampler) SDL_ReleaseGPUSampler(d.device, d.sampler);  // freed once frames using it are done
+    d.sampler = made;
+    d.sampler_info = s;
+    return true;
+}
+
+int Renderer::set_msaa(int wanted) {
+    Impl& d = *impl_;
+    // The most samples up to `wanted` that the GPU can draw both buffers with.
+    struct Option { int n; SDL_GPUSampleCount count; };
+    static constexpr Option kOptions[] = {{8, SDL_GPU_SAMPLECOUNT_8}, {4, SDL_GPU_SAMPLECOUNT_4},
+                                          {2, SDL_GPU_SAMPLECOUNT_2}, {1, SDL_GPU_SAMPLECOUNT_1}};
+    Option chosen = kOptions[3];
+    for (const Option& o : kOptions) {
+        if (o.n > wanted) continue;
+        if (o.n == 1 || (SDL_GPUTextureSupportsSampleCount(d.device, d.colour_format, o.count) &&
+                         SDL_GPUTextureSupportsSampleCount(d.device, d.depth_format, o.count))) {
+            chosen = o;
+            break;
+        }
+    }
+    if (chosen.count == d.samples) return chosen.n;
+    SDL_WaitForGPUIdle(d.device);
+    const SDL_GPUSampleCount before = d.samples;
+    d.samples = chosen.count;
+    d.release_pipelines();
+    std::string error;
+    if (!d.create_pipeline(error)) {
+        SDL_Log("anti-aliasing: %s", error.c_str());
+        d.samples = before;
+        d.release_pipelines();
+        if (!d.create_pipeline(error)) SDL_Log("cannot restore the pipelines: %s", error.c_str());
+        return 1;
+    }
+    if (d.width && d.height) d.ensure_depth(d.width, d.height);
+    return chosen.n;
+}
+
+bool Renderer::set_vsync(bool on) {
+    Impl& d = *impl_;
+    if (!d.window) return false;
+    SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
+    if (!on) {
+        if (SDL_WindowSupportsGPUPresentMode(d.device, d.window, SDL_GPU_PRESENTMODE_IMMEDIATE)) mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
+        else if (SDL_WindowSupportsGPUPresentMode(d.device, d.window, SDL_GPU_PRESENTMODE_MAILBOX)) mode = SDL_GPU_PRESENTMODE_MAILBOX;
+        else return false;
+    }
+    return SDL_SetGPUSwapchainParameters(d.device, d.window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode);
 }
 
 std::unique_ptr<Renderer> Renderer::create_offscreen(int width, int height, std::string& error) {
@@ -531,15 +664,11 @@ bool Renderer::update_mesh(MeshId mesh, std::span<const Vertex> vertices) {
     auto& d = *impl_;
     if (mesh >= d.meshes.size()) return false;
     const Uint32 vsize = static_cast<Uint32>(vertices.size_bytes());
-    SDL_GPUTransferBuffer* tb = d.staging(vertices.data(), vsize);
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(d.device);
-    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-    SDL_GPUTransferBufferLocation src{tb, 0};
-    SDL_GPUBufferRegion dst{d.meshes[mesh].vertices, 0, vsize};
-    SDL_UploadToGPUBuffer(copy, &src, &dst, true);
-    SDL_EndGPUCopyPass(copy);
-    SDL_SubmitGPUCommandBuffer(cmd);
-    SDL_ReleaseGPUTransferBuffer(d.device, tb);
+    if (vsize == 0) return true;
+    const auto offset = static_cast<Uint32>(d.pending_bytes.size());
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(vertices.data());
+    d.pending_bytes.insert(d.pending_bytes.end(), bytes, bytes + vsize);
+    d.pending.push_back({d.meshes[mesh].vertices, offset, vsize});
     return true;
 }
 
@@ -583,12 +712,13 @@ void Renderer::draw_2d(std::span<const Vertex2D> triangles, TextureId texture, B
 bool Renderer::render_frame(const Mat4& view_projection, const std::array<float, 4>& clear, std::string& error) {
     auto& d = *impl_;
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(d.device);
+    d.flush_uploads(cmd);
     SDL_GPUTexture* target = d.target;
     if (d.window) {
         Uint32 w = 0, h = 0;
         if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, d.window, &target, &w, &h)) {
             error = SDL_GetError();
-            SDL_CancelGPUCommandBuffer(cmd);
+            SDL_SubmitGPUCommandBuffer(cmd);  // the vertex updates it carries still go up
             return false;
         }
         if (!target) {  // minimised
@@ -624,11 +754,19 @@ bool Renderer::render_frame(const Mat4& view_projection, const std::array<float,
             d.ui_batches.clear();
         }
     }
+    if (!d.window) d.ensure_depth(d.width, d.height);
+    const bool resolve = d.msaa_colour != nullptr;
     SDL_GPUColorTargetInfo colour{};
-    colour.texture = target;
+    colour.texture = resolve ? d.msaa_colour : target;
     colour.clear_color = {clear[0], clear[1], clear[2], clear[3]};
     colour.load_op = SDL_GPU_LOADOP_CLEAR;
     colour.store_op = SDL_GPU_STOREOP_STORE;
+    // The pass that ends the frame resolves the samples into the target.
+    const auto last_pass = [&] {
+        if (!resolve) return;
+        colour.store_op = SDL_GPU_STOREOP_RESOLVE;
+        colour.resolve_texture = target;
+    };
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = d.depth;
     depth.clear_depth = 1.0f;
@@ -637,11 +775,13 @@ bool Renderer::render_frame(const Mat4& view_projection, const std::array<float,
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     // The sky first, if there is one, then the world over it on a fresh depth buffer.
+    if (!(d.sky_on && !d.sky_queue.empty())) last_pass();
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &colour, 1, &depth);
     if (d.sky_on && !d.sky_queue.empty()) {
         d.draw_world(cmd, pass, d.sky_queue, d.sky_view_projection, d.sky_eye, d.sky_fog);
         SDL_EndGPURenderPass(pass);
         colour.load_op = SDL_GPU_LOADOP_LOAD;
+        last_pass();
         pass = SDL_BeginGPURenderPass(cmd, &colour, 1, &depth);
     }
     d.draw_world(cmd, pass, d.queue, view_projection, d.eye, d.fog);

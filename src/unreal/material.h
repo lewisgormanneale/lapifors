@@ -44,6 +44,10 @@ struct RgbaImage {
     std::vector<std::uint8_t> rgba;
     bool masked = false;
     bool alpha = false;  // the texture is blended by its alpha (bAlphaTexture)
+    // Set when the image is a frame of a fire texture: draw fire->rgba()
+    // again whenever fire->serial() changes.
+    std::shared_ptr<FireTexture> fire;
+    bool opaque = false;  // alpha was set to 255 after decoding (redo it on each new frame)
 };
 
 // Decodes a texture's largest available mip, finding its palette in another

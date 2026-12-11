@@ -58,53 +58,19 @@ inline bool actor_drawn(vm::Runtime& rt, vm::Object* a) {
     return !rt.prop(a, "bDeleteMe").as_bool() && !rt.prop(a, "bHidden").as_bool() && !rt.prop(a, "bSpecialHidden").as_bool();
 }
 
-// KW's Lumos surfaces (Actor.LumosType: Lumos_Appear 1, Lumos_Disappear 2).
-// While the hero's Lumos is lit (Pawn.bLumosOn, until bLumosOff asks for
-// the surfaces back) the engine works out each surface's alpha from how far
-// it is from the hero, within Pawn.fLumosRadius: Lumos_Disappear walls fade
-// away near the light and Lumos_Appear ones show only there.
-struct LumosLight {
-    bool on = false;
-    std::array<float, 3> centre{};
-    float radius = 0;
-};
-
-inline LumosLight lumos_light(vm::Runtime& rt, vm::World& world) {
-    LumosLight l;
-    vm::Object* hero = world.level ? rt.prop(world.level, "PlayerHeroActor").o : nullptr;
-    if (!hero || !rt.prop(hero, "bLumosOn").as_bool() || rt.prop(hero, "bLumosOff").as_bool()) return l;
-    const vm::Value& loc = rt.prop(hero, "Location");
-    for (std::size_t i = 0; i < 3 && i < loc.elems.size(); ++i) l.centre[i] = loc.elems[i].as_float();
-    l.radius = rt.prop(hero, "fLumosRadius").as_float();
-    l.on = l.radius > 0;
-    return l;
+// KW's Lumos surfaces: the opacity a static mesh actor with a LumosType is
+// drawn with this frame (World::update_lumos, as Engine.dll's AActor::
+// SetOpacity), or 1 when drawn as placed. Lumos_Appear surfaces the light
+// has not reached are bHidden.
+inline float lumos_opacity(vm::World& world, vm::Object* a) {
+    auto it = world.lumos_opacity.find(a);
+    return it == world.lumos_opacity.end() ? 1.0f : it->second;
 }
 
-// How much of a Lumos surface shows at a point: 1 as placed, 0 gone. Fully
-// lit within half the radius, fading out to the radius's edge.
-inline float lumos_visibility(int type, const LumosLight& l, const std::array<float, 3>& p) {
-    float lit = 0;
-    if (l.on) {
-        const float dx = p[0] - l.centre[0], dy = p[1] - l.centre[1], dz = p[2] - l.centre[2];
-        const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
-        const float t = std::clamp((d - 0.5f * l.radius) / (0.5f * l.radius), 0.0f, 1.0f);
-        lit = 1 - t * t * (3 - 2 * t);
-    }
-    return type == 2 ? 1 - lit : lit;
-}
-
-// A Lumos surface's vertices with their alpha scaled by how much shows at
-// each, placed by `to_world`. False when none of it shows.
-inline bool lumos_vertices(int type, const LumosLight& l, const render::Mat4& to_world, const std::vector<render::Vertex>& in,
-                           std::vector<render::Vertex>& out) {
+// Vertices with their alpha scaled by `opacity`.
+inline void faded_vertices(float opacity, const std::vector<render::Vertex>& in, std::vector<render::Vertex>& out) {
     out = in;
-    bool any = false;
-    for (render::Vertex& v : out) {
-        const float f = lumos_visibility(type, l, render::transform_point(to_world, {v.position[0], v.position[1], v.position[2]}));
-        v.colour[3] = static_cast<std::uint8_t>(static_cast<float>(v.colour[3]) * f + 0.5f);
-        any = any || v.colour[3] > 0;
-    }
-    return any;
+    for (render::Vertex& v : out) v.colour[3] = static_cast<std::uint8_t>(static_cast<float>(v.colour[3]) * opacity + 0.5f);
 }
 
 // The animation channels playing on an actor, for posing: channel 0, then
@@ -174,20 +140,24 @@ inline render::Mat4 actor_mesh_transform(vm::Runtime& rt, vm::Object* a, const s
     if (scale == std::array<float, 3>{0, 0, 0}) scale = {1, 1, 1};
     for (auto& c : scale) c *= draw_scale;
     // The mesh is drawn at Location + PrePivot (world space). KW's
-    // Actor.bAlignBottom (with bCollideWorld) and bAlignBottomAlways also
-    // line up the bottom of the mesh's visual bounds with the bottom of the
-    // collision cylinder; without them the mesh origin is the cylinder's
-    // middle. Character meshes have their feet at the mesh origin, so the
-    // player's characters (bAlignBottom off) set PrePivot.Z = -42 instead.
+    // Actor.bAlignBottom (with bCollideWorld) and bAlignBottomAlways move
+    // the mesh's origin to 5 units under the bottom of the collision
+    // cylinder and leave out the mesh's own Origin, whatever the mesh's
+    // bounds (Engine.dll USkeletalMeshInstance::ShouldBottomAlign 0x104e1760
+    // and BottomAlignMeshAdjust 0x104e17a0: (0, 0, -CollisionHeight - 5)).
+    // Without them the mesh origin is at Location. Character meshes have
+    // their feet at the mesh origin, so the player's characters (bAlignBottom
+    // off) set PrePivot.Z = -42 instead.
     std::array<float, 3> location = vec("Location");
     std::array<float, 3> pivot = vec("PrePivot");
+    const render::Mat4* local = &mesh.local;
     if (rt.prop(a, "bAlignBottomAlways").as_bool() ||
         (rt.prop(a, "bAlignBottom").as_bool() && rt.prop(a, "bCollideWorld").as_bool())) {
-        const float bottom = rt.prop(a, "CollisionHeight").as_float() + vm::cylinder_drop(rt, a);
-        pivot[2] -= bottom + mesh.bottom * scale[2];
+        pivot[2] -= rt.prop(a, "CollisionHeight").as_float() + vm::cylinder_drop(rt, a) + 5.0f;
+        local = &mesh.local_without_origin;
     }
     for (std::size_t i = 0; i < 3; ++i) location[i] += pivot[i];
-    return render::multiply(render::unreal_transform(location, rotation, scale), mesh.local);
+    return render::multiply(render::unreal_transform(location, rotation, scale), *local);
 }
 
 // An actor attached to another's bone (AttachToBone): the bone in the

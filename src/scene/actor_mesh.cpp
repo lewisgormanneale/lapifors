@@ -31,6 +31,7 @@ std::optional<ActorMesh> build(PackageSet& set, ObjectHandle handle, const Skele
         mesh->scale);
     const render::Mat4 shift = render::unreal_transform({-mesh->origin[0], -mesh->origin[1], -mesh->origin[2]}, {0, 0, 0}, {1, 1, 1});
     out.local = render::multiply(rs, shift);
+    out.local_without_origin = rs;
     if (!points.empty()) {
         out.bottom = 1e30f;
         for (const Vec3& p : points) out.bottom = std::min(out.bottom, render::transform_point(out.local, p)[2]);
@@ -119,8 +120,10 @@ std::optional<ActorMaterial> load_actor_material(PackageSet& set, ObjectHandle m
         else if (poly_flags & kPfTranslucent) out.blend = BlendMode::Translucent;
         else if (poly_flags & kPfMasked) out.blend = BlendMode::Masked;
     }
-    if (out.blend == BlendMode::Opaque || out.blend == BlendMode::Modulated)
+    if (out.blend == BlendMode::Opaque || out.blend == BlendMode::Modulated) {
         for (std::size_t i = 3; i < img->rgba.size(); i += 4) img->rgba[i] = 255;
+        img->opaque = true;
+    }
     out.image = std::move(*img);
     return out;
 }

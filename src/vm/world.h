@@ -39,6 +39,15 @@ int fixed_turn(int current, int desired, int delta);
 // CollisionWidth as the box's half size on Y.)
 inline float cylinder_drop(Runtime&, Object*) { return 0.0f; }
 
+// Saves are compressed and written on a background thread, one after
+// another, in the order made. Anything that reads, copies or deletes a save
+// file first calls save_files_settled(), which waits for that work and
+// returns its errors (empty if none). queue_save_file_work adds a job to
+// run after the writes before it (copying one save to another slot); a job
+// returns an error, or nothing.
+std::vector<std::string> save_files_settled();
+void queue_save_file_work(std::function<std::string()> job);
+
 struct World {
     explicit World(Runtime& r);
 
@@ -86,6 +95,8 @@ struct World {
     // written to a file. Objects that belong to the engine rather than the
     // level (the viewport, console, menus) are written as names from
     // `engine_objects` and found again by those names when loading.
+    // The level is read at once; compressing and writing the file happen in
+    // the background (see save_files_settled).
     bool save_game(const std::filesystem::path& file, const std::map<Object*, std::string>& engine_objects, std::string& error);
     // Restores a saved level into this (new, empty) World: the map is read
     // afresh from `maps_dir` and its objects take the saved values; then
@@ -109,6 +120,9 @@ struct World {
         float tween = 0;  // seconds of blending in left before frame 0 plays (PlayAnim/TweenAnim TweenTime)
     };
     std::map<Object*, Anim> anims;  // channel 0
+    // Lumos surfaces drawn see-through this frame, by actor: their opacity
+    // (AActor::SetOpacity), 0..1. See World::update_lumos.
+    std::map<Object*, float> lumos_opacity;
     std::map<std::pair<Object*, int>, Anim> channel_anims;  // the other channels
     // How a channel above 0 blends over the ones below (AnimBlendParams): its
     // weight, the bone whose subtree it moves (None: the whole skeleton), and
@@ -205,6 +219,43 @@ struct World {
 
     // A property by name (cached per class); a dummy if the class has none.
     Value& prop(Object* o, std::string_view name);
+    // The properties the collision loops read for every actor, by slot (the
+    // loops over all actors ask each one for these many times a tick).
+    struct CollisionProps {
+        enum Which { DeleteMe, CollideActors, BlockActors, Location, Radius, Height, BlockZeroExtent, BlockExtent,
+                     DrawType, UseCylinder, BlockPlayers, StaticMesh, DrawScale3D, DrawScale, Rotation, Width, CollideType, Physics };
+        Object* o;
+        const std::int16_t* slots;
+        const Value* v(Which w) const {
+            const int s = slots[w];
+            return s >= 0 && static_cast<std::size_t>(s) < o->props.size() ? &o->props[static_cast<std::size_t>(s)] : nullptr;
+        }
+        bool b(Which w) const { const Value* x = v(w); return x && x->as_bool(); }
+        float f(Which w) const { const Value* x = v(w); return x ? x->as_float() : 0.0f; }
+        int i(Which w) const { const Value* x = v(w); return x ? x->as_int() : 0; }
+        Object* obj(Which w) const { const Value* x = v(w); return x ? x->o : nullptr; }
+    };
+    static CollisionProps collision_props(Object* o) {
+        if (!o->cls->collision_slots_set) fill_collision_slots(o->cls);
+        return {o, o->cls->collision_slots.data()};
+    }
+    static void fill_collision_slots(const Class* cls);
+    // The actors that collide with actors, in spawn order: the loops that
+    // look for what an actor meets need only these, not every actor (a big
+    // level has thousands, few of which collide). Scripts cannot switch
+    // bCollideActors on (it changes only through SetCollision), so the list
+    // is rebuilt when one is spawned, destroyed or switched on, or a game is
+    // loaded; it may still hold actors that since stopped colliding, so the
+    // loops check each one as before.
+    const std::vector<Object*>& colliders();
+    // Those of them that may reach into a box on X and Y, as indices into
+    // colliders() in its order. Static actors never move (UE2's MoveActor
+    // and FarMoveActor refuse them), so they sit in a grid of cells by where
+    // they are and how far their shape reaches (touch_reach, which bounds
+    // their collision radius too); any other collider is always included.
+    // LAPIFORS_GRID_CHECK=1 checks every answer against all colliders.
+    std::vector<std::uint32_t> colliders_near(float x0, float y0, float x1, float y1);
+    void colliders_changed() { colliders_valid_ = false; }
     Property* find_prop(Class* c, NameId name);
 
     // Movers (Engine.Mover and subclasses: doors, lifts, moving crates).
@@ -262,6 +313,10 @@ private:
     std::map<Object*, std::map<std::string, std::vector<std::string>>> sequence_groups_;
     std::map<Object*, int> finish_anim_waits_;  // actors in FinishAnim, by channel
     const unreal::Package* level_pkg_ = nullptr;
+    std::vector<Object*> colliders_;
+    std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> collider_cells_;
+    std::vector<std::uint32_t> colliders_unplaced_;  // moving ones, volumes, huge ones
+    bool colliders_valid_ = false;
     mutable bool polygon_traces_ = false;      // trace_level ignores solid space it starts in (see walk_or_fall)
     std::vector<Object*> collision_owners_;     // static meshes and volumes by triangle owner - 1
     std::vector<char> collision_owner_gone_;   // per owner: no longer blocks (refreshed each tick)
@@ -279,7 +334,29 @@ private:
     void fire_anim_notify(Object* actor, const AnimNotifyEntry& e);
     float notify_fraction(Object* actor, const AnimNotifyEntry& e);
     void tick_physics(float dt);
+    void update_lumos();
     void update_touching();
+    // An actor's touch shape: an upright cylinder, or (CT_Box) a box turned
+    // with the actor (half sizes bx, by and h on its own axes; r its XY reach).
+    struct TouchShape {
+        unreal::Vec3 l{};
+        float r = 0, h = 0;
+        bool box = false;
+        float bx = 0, by = 0;
+        unreal::Vec3 ax{}, ay{}, az{};
+    };
+    TouchShape touch_shape(Object* o);
+    static bool touch_shapes_overlap(const TouchShape& m, const TouchShape& o);
+    // A distance from the actor's location beyond which its touch shape
+    // reaches nothing: two shapes further apart than the sum of theirs
+    // cannot overlap (touch_shapes_overlap), so most pairs need no shape.
+    static float touch_reach(const CollisionProps& c);
+    void apply_touching(std::set<std::pair<Object*, Object*>> now);
+    struct Guard {
+        bool& flag;
+        explicit Guard(bool& f) : flag(f) { flag = true; }
+        ~Guard() { flag = false; }
+    };
     bool in_touching_ = false;
     bool controlled_by_player(Object* pawn);
     void modify_velocity(Object* a, float dt, const unreal::Vec3& old_vel, unreal::Vec3& loc, unreal::Vec3& vel);
@@ -295,7 +372,7 @@ private:
     // movers whose state code waits in FinishInterpolation.
     struct MoverShape;
     struct MoverPose;
-    mutable std::map<const Object*, std::shared_ptr<MoverShape>> mover_shapes_;
+    mutable std::unordered_map<const Object*, std::shared_ptr<MoverShape>> mover_shapes_;
     std::vector<Object*> movers_;
     mutable Class* mover_class_ = nullptr;
     std::set<std::pair<Object*, Object*>> mover_contacts_, mover_contacts_now_;

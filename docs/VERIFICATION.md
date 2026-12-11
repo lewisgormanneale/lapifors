@@ -131,8 +131,12 @@ T0 to T1, whenever ACTOR is in STATE, turn onto TARGET and press KEY, fire
 by default, once within DEGREES, 1.5 unless given, holding it HOLD seconds,
 0.8 unless given: a player reacting to something they can see, such as a
 crate opening; key it only on states the player can see. A spell is cast
-when fire is let go, so a short HOLD is a quick click); shortcuts: `warp X Y Z T`, `trigger T EVENT`,
-`goto T ACTOR STATE`, `exec T COMMAND`.
+when fire is let go, so a short HOLD is a quick click), `pad BUTTON FROM TO`
+(a virtual game controller: a, b, x, y, start, back, lb, rb, lt, rt, up,
+down, left, right, rs), `stick left|right X Y FROM TO` (-1 to 1; up is
+negative Y); shortcuts: `warp X Y Z T`, `trigger T EVENT`,
+`goto T ACTOR STATE`, `exec T COMMAND`. Samples can name `PlayerInput`
+(the player's input object) as well as `Player` and `Controller`.
 
 Checks (one line each; `by T` / `at T` / `from T` / `to T` bound the time):
 
@@ -149,11 +153,19 @@ Checks (one line each; `by T` / `at T` / `from T` / `to T` bound the time):
 | `prop ACTOR.PROP OP VALUE` | the last `samples` read compares (`== != < <= > >= ~ contains`) |
 | `near X Y Z R [by T]` | the player's pawn came within R units |
 | `moved D from T0 to T1` | the pawn moved at least D units |
+| `view-moved D [from T0] [to T1]` | the view (camera) travelled at least D units in all over the span |
+| `turned DEG from T0 to T1` | the pawn's yaw changed by at least DEG degrees |
+| `menu PAGE at T` | a menu page whose class contains PAGE was open (`any`: any menu, `none`: no menu) |
 | `animates from T0 to T1` | the pawn's animation never stood still more than 1 s |
 | `health OP N at T`, `fov OP N at T` | the pawn's Health / the view's horizontal FOV |
 | `effects-settle S [from T] [to T]` | no spawned effect kept live particles longer than S s |
 | `pawn-class CLASS at T` | the player's pawn was of CLASS |
 | `no-effect ACTOR [from T] [to T]` | that effect (actor name or class) had no particles drawn in any sample of the span |
+| `fire-texture ACTOR [from T] [to T]` | that effect drew with a fire texture whose frame was partly lit (neither blank nor solid) and changed frame within the span |
+| `opacity ACTOR OP N [from T] [to T]` | a watched Lumos surface was drawn at an opacity (0 hidden, 1 solid) that compares, at some moment of the span |
+| `effect-blend ACTOR BLEND [from T] [to T]` | that effect (actor name or class) drew live particles with BLEND (`Darken`, `Additive`, `Modulated`, `Translucent`, `Alpha`, `Masked`) |
+| `text /REGEX/` | the run's last frame drew a matching line of text (HUD or menu) that no later picture covers |
+| `mesh ACTOR top\|bottom OP Z` | a watched actor drawn as a skeletal mesh had the top (or bottom) of its reference pose drawn at a height that compares, where it was first seen |
 | `effect CLASS N [reach R] [from T] [by T]` | an effect of that class (or actor name) had at least N live particles in a sample, the farthest at least R units from the effect's actor |
 
 Write checks for what a player would notice, and for the engine behaviour

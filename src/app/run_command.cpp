@@ -21,6 +21,8 @@
 
 #include <SDL3/SDL.h>
 
+#include "app/fire_uploads.h"
+#include "app/gamepad.h"
 #include "app/particle_draw.h"
 #include "vm/fluid.h"
 #include "app/material_switches.h"
@@ -48,6 +50,11 @@ namespace lapifors {
 
 namespace {
 
+// The game logic's tick: the original ran with vsync at 60 Hz, so its world
+// moved in steps of a sixtieth of a second.
+constexpr double kTick = 1.0 / 60.0;
+
+
 namespace fs = std::filesystem;
 constexpr int kNoGpu = 3;  // exit code when no GPU can be used (tests skip on it)
 
@@ -56,7 +63,7 @@ int usage() {
                  "usage: lapifors run [system folder] [--map MAP.unr] [--size WxH]\n"
                  "                    [--seconds S --screenshot FILE] [--debug-console]\n"
                  "                    [--show-collision] [--dev-tools]\n"
-                 "                    [--fullscreen | --windowed]\n"
+                 "                    [--fullscreen | --windowed] [--fps N] [--no-vsync]\n"
                  "       lapifors run --test FILE\n"
                  "\n"
                  "Runs the game in a window, starting from the game's first map (the intro\n"
@@ -72,6 +79,9 @@ int usage() {
                  "level, teleport, skip a cutscene, god mode, noclip, game speed, collision\n"
                  "shapes, frame rate and position. The game holds still while it is open.\n"
                  "--fullscreen or --windowed starts that way whatever the game's options say.\n"
+                 "--fps N draws at most N frames a second (0: no limit) and --no-vsync shows\n"
+                 "frames without waiting for the display; the game logic still ticks 60 times\n"
+                 "a second, and frames in between are drawn part way between ticks.\n"
                  "--test draws a made-up 2D layer (every blend style, a movie-style image)\n"
                  "on the GPU without a window, checks it against the CPU drawing of the\n"
                  "same layer, and saves it.\n");
@@ -85,6 +95,7 @@ public:
     DrawListRenderer(vm::Runtime& rt, render::Renderer& r) : rt_(rt), r_(r) {}
 
     void draw(const vm::DrawList& list) {
+        fire_.refresh(r_);
         r_.set_2d_size(static_cast<float>(list.width), static_cast<float>(list.height));
         for (const vm::DrawItem& it : list.items) {
             if (it.w <= 0 || it.h <= 0 || it.style == vm::kStyleNone) continue;
@@ -123,6 +134,7 @@ public:
     }
 
 private:
+    FireUploads fire_;  // HUD textures that are fire textures
     struct Texture {
         render::TextureId id = 0;
         bool masked = false;
@@ -140,6 +152,7 @@ private:
             if (auto m = unreal::resolve_material(rt_.packages(), *material->source.pkg, material->source.ref, error)) {
                 if (auto img = unreal::load_texture(rt_.packages(), m->texture, error)) {
                     t.id = r_.add_texture(img->rgba, img->width, img->height);
+                    fire_.add(*img, t.id);
                     t.masked = img->masked;
                     t.alpha = img->alpha;
                     t.width = static_cast<float>(img->width), t.height = static_cast<float>(img->height);
@@ -263,6 +276,7 @@ public:
 
     // Queues the level as the player sees it; returns its view-projection.
     render::Mat4 queue(vm::GameEngine& engine, int width, int height) {
+        fire_.refresh(r_);
         if (engine.level_serial() != serial_ && engine.map_path() == loaded_) {
             // The same map again (a saved game of it): new objects, same geometry.
             serial_ = engine.level_serial();
@@ -302,11 +316,14 @@ public:
             particle_mesh_parts_.clear();
             static_mesh_parts_.clear();
             fluid_meshes_.clear();
+            fire_.clear();
             std::string error;
             scene_ = scene::build_level_scene(loaded_, error);
             material_switches_.clear();
             if (scene_) {
                 uploaded_ = upload_scene(r_, *scene_);
+                for (std::size_t i = 0; i < scene_->textures.size() && i < uploaded_.textures.size(); ++i)
+                    fire_.add(scene_->textures[i].image, uploaded_.textures[i]);
                 material_switches_ = find_material_switches(engine.world().rt, *scene_);
             }
             else std::fprintf(stderr, "lapifors run: cannot draw %s: %s\n", path_to_utf8(loaded_).c_str(), error.c_str());
@@ -318,6 +335,11 @@ public:
         pan_scene_textures(r_, *scene_, uploaded_, engine.world().rt.time);
         queue_scene(r_, *scene_, uploaded_);
         queue_lumos();
+        {
+            const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+            set_frustum(render::multiply(render::perspective(render::unreal_fov_y(v.fov, aspect), aspect, 4.0f, 65536.0f),
+                                         render::unreal_view(v.location, v.rotation[1], v.rotation[0])));
+        }
         queue_actors(engine.world());
         play_movie_textures(engine.world().rt.time);
         set_scene_fog(r_, *scene_, v.location);
@@ -374,6 +396,7 @@ private:
                 std::string error;
                 const auto m = particle_texture(world.rt.packages(), d, error);
                 const render::TextureId id = m ? r_.add_texture(m->image.rgba, m->image.width, m->image.height) : r_.white_texture();
+                if (m) fire_.add(m->image, id);
                 tex = particle_textures_.emplace(std::make_pair(d.texture, d.blend), id).first;
             }
             auto& pm = particle_meshes_[d.emitter];
@@ -535,8 +558,6 @@ private:
                 movers_.push_back({a, it->second});
         }
         constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
-        lumos_light_ = lumos_light(rt, world);
-        const LumosLight& lumos = lumos_light_;
         lumos_now_.clear();
         for (const auto& [a, draws] : movers_) {
             render::Mat4 t;
@@ -555,15 +576,10 @@ private:
                 for (auto& c : scale) c *= rt.prop(a, "DrawScale").as_float();
                 t = render::unreal_transform(location, rotation, scale);
             }
-            // A Lumos surface while Lumos is lit: drawn by queue_lumos instead,
-            // see-through where the light reaches it.
-            if (const int type = rt.prop(a, "LumosType").as_int(); type != 0 && t.m[15] != 0) {
-                if (lumos.on) {
-                    lumos_now_.push_back({a, draws, t, type});
-                    t.m.fill(0);
-                } else if (type == 1) {
-                    t.m.fill(0);  // Lumos_Appear: only seen in the light
-                }
+            // A Lumos surface drawn see-through: by queue_lumos instead.
+            if (const float opacity = lumos_opacity(world, a); opacity < 1 && t.m[15] != 0) {
+                lumos_now_.push_back({a, draws, t, opacity});
+                t.m.fill(0);
             }
             for (std::size_t d : *draws) scene_->draws[d].transform = t;
         }
@@ -572,7 +588,7 @@ private:
         vm::Object* actor;
         const std::vector<std::size_t>* draws;
         render::Mat4 transform;
-        int type;
+        float opacity;
     };
     std::vector<LumosDraw> lumos_now_;
     std::map<std::pair<vm::Object*, std::size_t>, render::MeshId> lumos_meshes_;
@@ -583,8 +599,7 @@ private:
             for (std::size_t d : *l.draws) {
                 const scene::SceneMesh& m = scene_->meshes[scene_->draws[d].mesh];
                 if (m.blend == unreal::BlendMode::Modulated) continue;
-                if (!lumos_vertices(l.type, lumos_light_, l.transform, m.vertices, lumos_vertices_)) continue;
-                // The vertices are in the mesh's own space, the alpha per vertex.
+                faded_vertices(l.opacity, m.vertices, lumos_vertices_);
                 auto it = lumos_meshes_.find({l.actor, d});
                 if (it == lumos_meshes_.end()) it = lumos_meshes_.emplace(std::make_pair(l.actor, d), r_.add_mesh(lumos_vertices_, m.indices)).first;
                 else r_.update_mesh(it->second, lumos_vertices_);
@@ -593,7 +608,6 @@ private:
                         m.blend == unreal::BlendMode::Translucent ? render::Blend::Translucent : render::Blend::Alpha);
             }
     }
-    LumosLight lumos_light_;
     static std::string lower(std::string s) {
         for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return s;
@@ -658,9 +672,37 @@ private:
             up.model = model;
             for (const auto& m : model->drawable.meshes) up.parts.push_back(r_.add_mesh(m.vertices, m.indices));
             up.bones = unreal::reference_pose(model->mesh);
+            for (const auto& m : model->drawable.meshes)
+                for (const auto& vert : m.vertices)
+                    up.radius = std::max(up.radius, std::sqrt(vert.position[0] * vert.position[0] + vert.position[1] * vert.position[1] +
+                                                              vert.position[2] * vert.position[2]));
             it = actors_.insert_or_assign(a, std::move(up)).first;
         }
         UploadedActor& up = it->second;
+        // Where it is drawn (on its base's bone if it is attached to one).
+        render::Mat4 t;
+        vm::NameId bone_name = 0;
+        if (vm::Object* base = attachment_base(rt, a, bone_name)) {
+            const auto bp = placed_.find(base);
+            const auto bu = actors_.find(base);
+            if (bp == placed_.end() || bu == actors_.end()) return;
+            const int bone = scene::find_bone(*bu->second.model, vm::name_text(bone_name));
+            if (bone < 0 || static_cast<std::size_t>(bone) >= bu->second.bones.size()) return;
+            t = attached_mesh_transform(rt, a, model->drawable, bp->second, bu->second.bones[static_cast<std::size_t>(bone)]);
+        } else {
+            t = actor_mesh_transform(rt, a, model->drawable);
+        }
+        // Nowhere near the screen: neither posed nor drawn (posing every
+        // character in a big level each frame took longer than the game's
+        // tick). It is posed again once in view; what is attached to it is
+        // left out with it. Twice the reference pose's reach, and a little
+        // more, allows for animations that stretch further.
+        {
+            float scale = 0;
+            for (int c = 0; c < 3; ++c)
+                scale = std::max(scale, std::sqrt(t.m[4 * c] * t.m[4 * c] + t.m[4 * c + 1] * t.m[4 * c + 1] + t.m[4 * c + 2] * t.m[4 * c + 2]));
+            if (outside_view({t.m[12], t.m[13], t.m[14]}, 2.0f * up.radius * scale + 64.0f)) return;
+        }
         // Posed by every animation channel playing on it, when any changed.
         std::vector<scene::AnimLayer> layers = actor_anim_layers(world, a);
         std::vector<scene::BoneTurn> turns = actor_bone_turns(world, a);
@@ -683,8 +725,8 @@ private:
         bool reupload = tint != up.tint;
         if (!layers.empty() && (!same(layers, up.layers) || !same_turns(turns, up.turns)) &&
             scene::pose_actor_layers(*model, layers, posed_, bones_, turns)) {
-            up.posed = posed_;
-            up.bones = bones_;
+            up.posed.swap(posed_);  // posed_ is scratch: its old buffers are reused next time
+            up.bones.swap(bones_);
             up.layers = std::move(layers);
             up.turns = std::move(turns);
             reupload = true;
@@ -697,18 +739,6 @@ private:
                 else r_.update_mesh(up.parts[p], tinted(verts, tint));
             }
             up.tint = tint;
-        }
-        render::Mat4 t;
-        vm::NameId bone_name = 0;
-        if (vm::Object* base = attachment_base(rt, a, bone_name)) {
-            const auto bp = placed_.find(base);
-            const auto bu = actors_.find(base);
-            if (bp == placed_.end() || bu == actors_.end()) return;
-            const int bone = scene::find_bone(*bu->second.model, vm::name_text(bone_name));
-            if (bone < 0 || static_cast<std::size_t>(bone) >= bu->second.bones.size()) return;
-            t = attached_mesh_transform(rt, a, model->drawable, bp->second, bu->second.bones[static_cast<std::size_t>(bone)]);
-        } else {
-            t = actor_mesh_transform(rt, a, model->drawable);
         }
         placed_[a] = t;
         for (std::size_t p = 0; p < up.parts.size(); ++p) {
@@ -753,28 +783,23 @@ private:
         for (auto& c : scale) c *= rt.prop(a, "DrawScale").as_float();
         const render::Mat4 t = render::unreal_transform(location, rotation, scale);
         const vm::Value& skins = rt.prop(a, "Skins");
-        const int lumos_type = rt.prop(a, "LumosType").as_int();
+        const float opacity = lumos_opacity(world, a);
         for (std::size_t p = 0; p < it->second.size(); ++p) {
             unreal::ObjectHandle source = it->second[p].material;
             if (p < skins.elems.size() && skins.elems[p].o && skins.elems[p].o->source) source = skins.elems[p].o->source;
             const GpuMaterial& mat = material(rt.packages(), source, 0);
             if (mat.blend == unreal::BlendMode::Modulated) continue;
-            // A Lumos surface (see lumos_light): Lumos_Appear only shows in the
-            // light, and while Lumos is lit each vertex fades by its distance.
-            if (lumos_type != 0) {
-                if (!lumos_light_.on) {
-                    if (lumos_type == 1) continue;
-                } else {
-                    const StaticPart& part = it->second[p];
-                    if (!lumos_vertices(lumos_type, lumos_light_, t, part.vertices, lumos_vertices_)) continue;
-                    auto lm = lumos_actor_meshes_.find({a, p});
-                    if (lm == lumos_actor_meshes_.end())
-                        lm = lumos_actor_meshes_.emplace(std::make_pair(a, p), r_.add_mesh(lumos_vertices_, part.indices)).first;
-                    else r_.update_mesh(lm->second, lumos_vertices_);
-                    r_.draw(lm->second, mat.texture, t,
-                            mat.blend == unreal::BlendMode::Translucent ? render::Blend::Translucent : render::Blend::Alpha);
-                    continue;
-                }
+            // A Lumos surface drawn see-through (see lumos_opacity).
+            if (opacity < 1) {
+                const StaticPart& part = it->second[p];
+                faded_vertices(opacity, part.vertices, lumos_vertices_);
+                auto lm = lumos_actor_meshes_.find({a, p});
+                if (lm == lumos_actor_meshes_.end())
+                    lm = lumos_actor_meshes_.emplace(std::make_pair(a, p), r_.add_mesh(lumos_vertices_, part.indices)).first;
+                else r_.update_mesh(lm->second, lumos_vertices_);
+                r_.draw(lm->second, mat.texture, t,
+                        mat.blend == unreal::BlendMode::Translucent ? render::Blend::Translucent : render::Blend::Alpha);
+                continue;
             }
             r_.draw(it->second[p].mesh, mat.texture, t, style_blend(rt, a).value_or(scene::render_blend(mat.blend)));
         }
@@ -793,6 +818,7 @@ private:
         }
     }
     std::map<std::pair<vm::Object*, std::size_t>, render::MeshId> lumos_actor_meshes_;
+    FireUploads fire_;  // level, actor and particle textures that are fire textures
     struct StaticPart {
         render::MeshId mesh;
         unreal::ObjectHandle material;
@@ -853,6 +879,7 @@ private:
             std::string error;
             if (auto mat = scene::load_actor_material(set, source, poly_flags, error)) {
                 m.texture = r_.add_texture(mat->image.rgba, mat->image.width, mat->image.height);
+                fire_.add(mat->image, m.texture);
                 m.blend = mat->blend;
                 m.width = mat->image.width, m.height = mat->image.height;
                 if (!mat->movie.empty()) {
@@ -881,7 +908,35 @@ private:
         std::vector<scene::BoneTurn> turns;
         std::vector<std::vector<render::Vertex>> posed;  // as last posed, per part (empty: reference pose)
         std::array<float, 3> tint{1, 1, 1};              // the skin tint its vertices have
+        float radius = 0;  // how far its reference pose reaches from the mesh origin (mesh space)
     };
+    // The view's frustum this frame, as six planes (inside: a.x + b.y + c.z +
+    // d >= 0), for leaving out characters nowhere near the screen.
+    std::array<std::array<float, 4>, 6> frustum_{};
+    bool have_frustum_ = false;
+    void set_frustum(const render::Mat4& vp) {
+        // Gribb and Hartmann: the clip-space planes from the matrix's rows
+        // (column-major; depth 0..1).
+        const auto row = [&](int i) { return std::array<float, 4>{vp.m[i], vp.m[4 + i], vp.m[8 + i], vp.m[12 + i]}; };
+        const auto r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
+        const auto add = [](const std::array<float, 4>& a, const std::array<float, 4>& b, float k) {
+            return std::array<float, 4>{a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2], a[3] + k * b[3]};
+        };
+        frustum_ = {add(r3, r0, 1), add(r3, r0, -1), add(r3, r1, 1), add(r3, r1, -1), r2, add(r3, r2, -1)};
+        for (auto& pl : frustum_) {
+            const float l = std::sqrt(pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2]);
+            if (l > 0)
+                for (float& c : pl) c /= l;
+        }
+        have_frustum_ = true;
+    }
+    // Whether a sphere is wholly outside the view.
+    bool outside_view(const std::array<float, 3>& c, float r) const {
+        if (!have_frustum_) return false;
+        for (const auto& pl : frustum_)
+            if (pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -r) return true;
+        return false;
+    }
     std::map<vm::Object*, render::Mat4> placed_;  // this frame: actor -> mesh to world
     std::vector<vm::Object*> attached_;
     std::vector<unreal::BoneTransform> bones_;
@@ -995,6 +1050,7 @@ int run_run(std::span<char*> args_in) {
     int width = 0, height = 0;
     bool debug_console = false, show_collision = false, dev_tools = false;
     bool force_fullscreen = false, force_windowed = false;
+    int vsync_arg = -1, fps_arg = -1;
     std::vector<char*> rest;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (std::string_view(args[i]) == "--debug-console") debug_console = true;
@@ -1003,6 +1059,7 @@ int run_run(std::span<char*> args_in) {
         else if (std::string_view(args[i]) == "--dev-tools") dev_tools = true;
         else if (std::string_view(args[i]) == "--fullscreen") force_fullscreen = true;
         else if (std::string_view(args[i]) == "--windowed") force_windowed = true;
+        else if (std::string_view(args[i]) == "--no-vsync") vsync_arg = 0;
         else rest.push_back(args[i]);
     }
     args = rest;
@@ -1011,6 +1068,7 @@ int run_run(std::span<char*> args_in) {
         if (opt == "--map") map_arg = args[i + 1];
         else if (opt == "--screenshot") shot = args[i + 1];
         else if (opt == "--seconds") seconds = static_cast<float>(std::atof(args[i + 1]));
+        else if (opt == "--fps") fps_arg = std::max(0, std::atoi(args[i + 1]));
         else if (opt == "--size") {
             if (std::sscanf(args[i + 1], "%dx%d", &width, &height) != 2) return usage();
         } else
@@ -1102,7 +1160,7 @@ int run_run(std::span<char*> args_in) {
     int rc = 0;
     {
         vm::GameEngine engine(rt);
-        engine.set_fast_forward_budget(40);  // a skipped unskippable cutscene runs on while the window draws
+        engine.set_fast_forward_budget(100);  // a skipped unskippable cutscene runs on, unseen, while the window stays responsive
         if (debug_console) engine.enable_debug_console();
         engine.dev_tools().enabled = dev_tools;
         engine.dev_tools().show_collision = show_collision;
@@ -1142,6 +1200,8 @@ int run_run(std::span<char*> args_in) {
             if (headless) {
                 const float dt = 1.0f / 30;
                 for (float t = 0; t < seconds && !engine.quit_requested(); t += dt) engine.tick(dt);
+                renderer->set_anisotropy(engine.enhanced().settings.anisotropy);
+                renderer->set_msaa(engine.enhanced().settings.msaa);
                 const render::Mat4 vp = level.queue(engine, width, height);
                 if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
                 engine.draw(width, height, frame);
@@ -1155,9 +1215,30 @@ int run_run(std::span<char*> args_in) {
                 }
             } else {
                 Uint64 last = SDL_GetTicksNS();
+                double pending = 0;  // game time not yet ticked, seconds
+                Uint64 next_frame = last;
+                // Options > Advanced (Frame Rate, Vertical Sync, Texture
+                // Filtering), or --fps / --no-vsync: applied when they change.
+                // The game logic always ticks 60 times a second; these only
+                // say how the screen is drawn.
+                int applied_serial = -1;
+                app::Gamepad gamepad;
+                engine.blend_frames = true;
+                Uint64 frame_ns = 0;
                 bool running = true;
                 float cursor_x = static_cast<float>(width) / 2, cursor_y = static_cast<float>(height) / 2;
                 while (running && !engine.quit_requested()) {
+                    if (const vm::EnhancedSettings& es = engine.enhanced().settings; es.serial != applied_serial) {
+                        applied_serial = es.serial;
+                        const int limit = fps_arg >= 0 ? fps_arg : es.frame_rate_limit;
+                        frame_ns = limit > 0 ? 1000000000ull / static_cast<Uint64>(limit) : 0;
+                        const bool vsync = vsync_arg >= 0 ? vsync_arg != 0 : es.vsync;
+                        if (!renderer->set_vsync(vsync) && !vsync)
+                            std::fprintf(stderr, "lapifors run: this GPU cannot turn off vsync; keeping it on\n");
+                        renderer->set_anisotropy(es.anisotropy);
+                        if (const int got = renderer->set_msaa(es.msaa); got != es.msaa && es.msaa > 1)
+                            std::fprintf(stderr, "lapifors run: anti-aliasing at %dx (the most this GPU offers)\n", got);
+                    }
                     SDL_Event ev;
                     int ww = 1, wh = 1;
                     SDL_GetWindowSize(window, &ww, &wh);
@@ -1218,19 +1299,58 @@ int run_run(std::span<char*> args_in) {
                         }
                     }
                     const Uint64 now = SDL_GetTicksNS();
-                    const float dt = std::clamp(static_cast<float>(now - last) / 1e9f, 0.0f, 0.1f);
+                    // A game controller, if the Controller option is on.
+                    gamepad.update(engine, engine.enhanced().settings.controller,
+                                   static_cast<float>(std::min(static_cast<double>(now - last) / 1e9, 0.1)), cursor_x, cursor_y,
+                                   width, height);
+                    engine.enhanced().controller_prompts = engine.enhanced().settings.controller && gamepad.connected();
+                    // As much game time as passed, at most a tenth of a second
+                    // (a stall, a window drag), in whole ticks of the game's
+                    // own rate; what is left over carries to the next frame.
+                    pending += std::min(static_cast<double>(now - last) / 1e9, 0.1);
                     last = now;
-                    engine.tick(dt);
+                    if (engine.fast_forwarding()) {
+                        engine.tick(static_cast<float>(kTick));  // runs as much skipped cutscene as a frame allows
+                        pending = 0;
+                    } else if (pending >= 3 * kTick) {
+                        // Too slow to keep up (a big level on a slow machine):
+                        // one longer tick, as UE2 ticks with whatever time the
+                        // frame took, so the game keeps to real time.
+                        engine.tick(static_cast<float>(pending));
+                        pending = 0;
+                    } else {
+                        while (pending >= kTick) {
+                            engine.tick(static_cast<float>(kTick));
+                            pending -= kTick;
+                        }
+                    }
                     int pw = width, ph = height;
                     SDL_GetWindowSizeInPixels(window, &pw, &ph);
-                    const render::Mat4 vp = level.queue(engine, pw, ph);
-                    if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
-                    engine.draw(width, height, frame);
-                    draw2d.draw(frame);
+                    // The world part way from the last tick to the next one
+                    // (drawn a tick behind, so always between two real ticks).
+                    // A skipped cutscene that the game makes unskippable runs
+                    // on unseen (GameEngine::tick): the screen stays black
+                    // until it is over, so a skip is a plain cut.
+                    render::Mat4 vp{};
+                    if (!engine.fast_forwarding()) {
+                        engine.begin_blend(static_cast<float>(pending / kTick));
+                        vp = level.queue(engine, pw, ph);
+                        if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
+                        engine.end_blend();
+                        engine.draw(width, height, frame);
+                        draw2d.draw(frame);
+                    }
                     if (!renderer->render_frame(vp, black, error)) {
                         std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
                         rc = 1;
                         break;
+                    }
+                    // A frame-rate limit: wait out the rest of this frame's time.
+                    if (frame_ns > 0) {
+                        next_frame += frame_ns;
+                        const Uint64 after = SDL_GetTicksNS();
+                        if (next_frame > after) SDL_DelayPrecise(next_frame - after);
+                        else next_frame = after;  // fell behind: start counting again
                     }
                 }
             }

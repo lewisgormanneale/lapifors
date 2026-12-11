@@ -126,6 +126,8 @@ struct Runtime::Impl {
     std::map<Function*, const NativeFn*> native_cache;
     std::map<std::string, NativeFn> overrides_by_name;  // script functions Lapifors replaces
     std::map<Function*, const NativeFn*> override_cache;
+    std::map<std::string, Runtime::ScriptHooks> hooks_by_name;  // Lapifors additions around script functions
+    std::map<Function*, const Runtime::ScriptHooks*> hooks_cache;
     std::size_t functions = 0, states = 0, structs = 0;
     std::set<Class*> linking;  // classes whose fields are being linked right now
     std::filesystem::path system_dir;
@@ -835,7 +837,11 @@ unreal::IniFile& Runtime::config(std::string_view which) {
 
 std::string Runtime::localize(std::string_view section, std::string_view key, std::string_view package) {
     if (const unreal::IniFile* f = impl_->localization_file(std::string(package)))
-        if (auto v = f->get(section, key)) return *v;
+        if (auto v = f->get(section, key)) {
+            std::string text = *v;
+            if (localize_filter) localize_filter(text);
+            return text;
+        }
     return "<?" + language + "?" + std::string(package) + "." + std::string(section) + "." + std::string(key) + "?>";
 }
 
@@ -949,8 +955,8 @@ Value& Runtime::prop(Object* o, std::string_view name) {
     // lives skips interning and the table (the text is compared too, so a
     // reused buffer holding other text misses).
     struct Entry { std::uint64_t serial = 0; const Class* cls = nullptr; const char* data = nullptr; std::string copy; Property* p = nullptr; };
-    thread_local Entry cache[1024];
-    Entry& e = cache[((reinterpret_cast<std::uintptr_t>(o->cls) >> 4) * 31u ^ (reinterpret_cast<std::uintptr_t>(name.data()) >> 2) ^ name.size()) & 1023];
+    thread_local Entry cache[16384];
+    Entry& e = cache[((reinterpret_cast<std::uintptr_t>(o->cls) >> 4) * 31u ^ (reinterpret_cast<std::uintptr_t>(name.data()) >> 2) ^ name.size()) & 16383];
     Property* p;
     if (e.serial == impl_->serial && e.cls == o->cls && e.data == name.data() && std::string_view(e.copy) == name) {
         p = e.p;
@@ -989,6 +995,11 @@ Object* Runtime::new_object(Class* cls, Object* outer, NameId name) {
 
 Object* Runtime::new_bare_object(Class* cls, Object* outer, NameId name) { return impl_->new_object(cls, outer, name); }
 
+void Runtime::for_each_object(const Class* cls, const std::function<void(Object*)>& fn) {
+    for (Object& o : impl_->heap)
+        if (o.cls && o.cls->is_a(cls)) fn(&o);
+}
+
 void Runtime::forget_package_objects(const unreal::Package& pkg) {
     std::erase_if(impl_->objects, [&](const auto& e) { return e.first.pkg == &pkg && !e.second->as_class; });
 }
@@ -1006,6 +1017,30 @@ void Runtime::register_native(std::string_view class_name, std::string_view func
 void Runtime::register_script_override(std::string_view class_name, std::string_view function, NativeFn fn) {
     impl_->overrides_by_name[to_lower(std::string(class_name) + "." + std::string(function))] = std::move(fn);
     impl_->override_cache.clear();
+}
+
+void Runtime::register_script_before(std::string_view class_name, std::string_view function, BeforeFn fn) {
+    impl_->hooks_by_name[to_lower(std::string(class_name) + "." + std::string(function))].before = std::move(fn);
+    impl_->hooks_cache.clear();
+}
+
+void Runtime::register_script_after(std::string_view class_name, std::string_view function, NativeFn fn) {
+    impl_->hooks_by_name[to_lower(std::string(class_name) + "." + std::string(function))].after = std::move(fn);
+    impl_->hooks_cache.clear();
+}
+
+const Runtime::ScriptHooks* Runtime::script_hooks(const Function& fn) const {
+    if (impl_->hooks_by_name.empty()) return nullptr;
+    auto& cache = impl_->hooks_cache;
+    Function* key = const_cast<Function*>(&fn);
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    const ScriptHooks* out = nullptr;
+    if (fn.owner) {
+        auto it = impl_->hooks_by_name.find(to_lower(name_text(fn.owner->name) + "." + name_text(fn.name)));
+        if (it != impl_->hooks_by_name.end()) out = &it->second;
+    }
+    cache[key] = out;
+    return out;
 }
 
 const NativeFn* Runtime::script_override(const Function& fn) const {

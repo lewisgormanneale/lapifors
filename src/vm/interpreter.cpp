@@ -77,8 +77,12 @@ public:
     const unreal::Package& pkg(Frame& f) { return *f.node->package; }
 
     Property* prop(Frame& f, const Expr& e) {
+        // An expression always belongs to one function's code, so the
+        // variable it names never changes: found once, kept on the node.
+        if (e.resolved) return static_cast<Property*>(const_cast<void*>(e.resolved));
         Property* p = rt_.property(pkg(f), e.object);
         if (!p) throw std::runtime_error("unknown variable in " + f.node->path);
+        e.resolved = p;
         return p;
     }
 
@@ -287,11 +291,27 @@ public:
             (*ov)(callee, callee.self, args, result);
             return result;
         }
+        const Runtime::ScriptHooks* hooks = rt_.script_hooks(*fn);
+        if (hooks && hooks->before) {
+            std::vector<Value*> args;
+            for (const Property* p : fn->params) args.push_back(&callee.locals[static_cast<std::size_t>(p->slot)]);
+            if (hooks->before(callee, callee.self, args, result)) return result;
+        }
         execute(callee);
         if (fn->return_value) {
             Value r = callee.locals[static_cast<std::size_t>(fn->return_value->slot)];
             if (callee.has_result) assign(r, callee.result);
+            if (hooks && hooks->after) {
+                std::vector<Value*> args;
+                for (const Property* p : fn->params) args.push_back(&callee.locals[static_cast<std::size_t>(p->slot)]);
+                hooks->after(callee, callee.self, args, r);
+            }
             return r;
+        }
+        if (hooks && hooks->after) {
+            std::vector<Value*> args;
+            for (const Property* p : fn->params) args.push_back(&callee.locals[static_cast<std::size_t>(p->slot)]);
+            hooks->after(callee, callee.self, args, result);
         }
         return result;
     }

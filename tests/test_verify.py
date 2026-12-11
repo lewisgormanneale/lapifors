@@ -62,6 +62,8 @@ events = [
     {"t": 19, "k": "spawn", "actor": "AlohomoraSpell5", "class": "AlohomoraSpell", "at": [0, 0, 0]},
     {"t": 20, "k": "destroy", "actor": "AlohomoraSpell5", "class": "AlohomoraSpell", "age": 1},
     {"t": 20, "k": "prop", "actor": "Player", "prop": "Health", "value": "75", "found": True},
+    {"t": 36, "k": "text", "text": "25", "x": 218, "y": 400, "covered": False},
+    {"t": 36, "k": "text", "text": "OK", "x": 380, "y": 390, "covered": True},
 ]
 for i in range(40):
     t = 16 + i * 0.5
@@ -70,7 +72,8 @@ for i in range(40):
                    "health": 75, "loc": [t * 10, 0, 0], "anim": "run", "frame": 0.5 if frozen else (t % 1),
                    "controller_state": "PlayerWalking", "fov": 85.0,
                    "songs": ["hogwarts_intro"] if t >= 25 else [],
-                   "effects": [{"actor": "Emitter9", "class": "SpellHit", "particles": 3, "age": t - 16, "placed": False}]})
+                   "effects": [{"actor": "Emitter9", "class": "SpellHit", "particles": 3, "age": t - 16, "placed": False,
+                                "blends": ["Additive", "Darken"]}]})
 with tempfile.TemporaryDirectory() as d:
     p = Path(d) / "o.jsonl"
     p.write_text("\n".join(json.dumps(e) for e in events) + "\n{\"t\": 99, \"k\": \"sam")  # a cut-off last line
@@ -110,6 +113,10 @@ expect(ok("controller PlayerWalking at 20"), "controller")
 expect(ok("pawn-class harry at 20"), "pawn class")
 expect(not ok("effects-settle 10"), "a lingering effect is found")
 expect(ok("effects-settle 10 to 25"), "effects settle within the window")
+expect(ok("effect-blend SpellHit Darken"), "effect blend")
+expect(not ok("effect-blend SpellHit Modulated"), "effect blend not drawn")
+expect(ok("text /^25$/"), "text shown")
+expect(not ok("text /^OK$/"), "covered text is not shown")
 
 for bad in ("levle X", "music", "prop Foo > 3", "near 1 2 3"):
     try:

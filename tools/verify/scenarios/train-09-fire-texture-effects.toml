@@ -1,0 +1,27 @@
+id = "train-09-fire-texture-effects"
+title = "Fire-texture effects in the creatures carriage draw their live pictures, not squares"
+covers = ["HP3_Adv1Express", "particles", "FireTexture"]
+reports = ["Lewis 2026-12-09/10: in the monster carriage, on the right as you walk in, a light source with a weird light effect, squares escaping it"]
+sources = [
+  "data: SwirlySkinny0 and RisingStatic0 (the creatures carriage, about x 3980-4120, y 180) draw with HP_FX FireTextures Flip_Wheel and F_spark, which store no pixels (one mip of 0 bytes) and only sparks",
+  "binary: Fire.dll UFireTexture::ConstantTimeTick, RedrawSparks, PostDrawSparks and its two heat-spreading loops; Engine.dll UTexture::Tick and Prime",
+]
+expect = "pass"
+start = "new-game"
+seconds = 62
+skip_cutscenes = true
+inputs = [
+  "key 13 45 45.2",
+]
+
+[[check]]
+name = "the level is running"
+expr = "level HP3_Adv1Express by 20"
+
+[[check]]
+name = "the swirl over the box draws a live fire texture"
+expr = "fire-texture SwirlySkinny0 from 20"
+
+[[check]]
+name = "the rising sparks draw a live fire texture"
+expr = "fire-texture RisingStatic0 from 20"

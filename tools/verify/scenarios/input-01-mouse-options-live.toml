@@ -1,0 +1,33 @@
+id = "input-01-mouse-options-live"
+title = "Mouse speed and invert from the Options menu change the player's input at once"
+covers = ["Options > Input", "set console command", "PlayerInput MouseSensitivity / bInvertMouse"]
+reports = ["found while building Lapifors' own options (2026-12-10): 'set PlayerInput X' only changed the class defaults, so the menu's mouse speed and invert took effect only after a level change"]
+sources = ["HGame.Tab_OptionsInput.TabOptionsInput_OnChange: sets class'PlayerInput'.default.MouseSensitivity / bInvertMouse and runs ConsoleCommand(\"set PlayerInput MouseSensitivity N\") / (\"set PlayerInput bInvertMouse B\")",
+           "UE2 UObject::GlobalSetProperty (the 'set' command): imports the value into every existing object of the class, then the class defaults, then saves config",
+           "Engine.PlayerInput.PlayerInput reads MouseSensitivity and bInvertMouse from the live object every tick"]
+expect = "pass"
+start = "new-game"
+seconds = 30
+skip_cutscenes = true
+samples = ["24 PlayerInput.MouseSensitivity", "24 PlayerInput.bInvertMouse",
+           "28 PlayerInput.MouseSensitivity", "28 PlayerInput.bInvertMouse"]
+inputs = [
+  "exec 25 set PlayerInput MouseSensitivity 9",   # what the Input tab's slider runs
+  "exec 25.5 set PlayerInput bInvertMouse True",  # what its Invert box runs
+]
+
+[[check]]
+name = "the level is running"
+expr = "level HP3_Adv1Express by 20"
+
+[[check]]
+name = "the player's input starts with the game's mouse speed"
+expr = "prop PlayerInput.MouseSensitivity != 9 to 24.5"
+
+[[check]]
+name = "the menu's mouse speed reaches the player's input at once"
+expr = "prop PlayerInput.MouseSensitivity == 9 from 27"
+
+[[check]]
+name = "the menu's invert reaches the player's input at once"
+expr = "prop PlayerInput.bInvertMouse == True from 27"

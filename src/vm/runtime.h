@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -112,6 +113,10 @@ struct Class : State {
     std::unordered_map<NameId, State*> states;         // own states
     Object* defaults = nullptr;
     Object* class_object = nullptr;  // the object scripts see for this class
+    // Slots of the properties the world's collision loops read for every
+    // actor (World::collision_props); filled on first use, -1 where absent.
+    mutable std::array<std::int16_t, 18> collision_slots{};
+    mutable bool collision_slots_set = false;
     bool is_a(const Class* other) const;
     // Lookups through the super class chain.
     Function* find_function(NameId n) const;
@@ -229,6 +234,18 @@ public:
     // more screen sizes than the game's fixed list).
     void register_script_override(std::string_view class_name, std::string_view function, NativeFn fn);
     const NativeFn* script_override(const Function& fn) const;
+    // Lapifors additions around a script function that still runs: `before`
+    // runs first and returns true when it has done the call itself (the
+    // script is skipped; used for controls Lapifors adds to the game's
+    // menus); `after` runs once the script has returned.
+    using BeforeFn = std::function<bool(Frame& caller, Object* self, std::vector<Value*>& args, Value& result)>;
+    struct ScriptHooks {
+        BeforeFn before;
+        NativeFn after;
+    };
+    void register_script_before(std::string_view class_name, std::string_view function, BeforeFn fn);
+    void register_script_after(std::string_view class_name, std::string_view function, NativeFn fn);
+    const ScriptHooks* script_hooks(const Function& fn) const;
     void register_iterator(std::string_view class_name, std::string_view function, IteratorFn fn);
     const IteratorFn* iterator(const Function& fn) const;
 
@@ -249,6 +266,9 @@ public:
     std::optional<std::string> player_setting(std::string_view which, std::string_view section, std::string_view key) const;
     // Localized text from <package>.int (the current language's file).
     std::string localize(std::string_view section, std::string_view key, std::string_view package);
+    // If set, sees every localized string before the game does (Lapifors'
+    // controller button names in the game's hints).
+    std::function<void(std::string& text)> localize_filter;
     std::string language = "int";
     // Sets a property from its text form, as in an ini file ("(X=1,Y=2)", "True", "HGame.Harry").
     bool import_text(const Property& p, std::string_view text, Value& out);
@@ -287,6 +307,8 @@ public:
     void forget_package_objects(const unreal::Package& pkg);
     // Makes an object without instancing its class's subobjects (restoring a save).
     Object* new_bare_object(Class* cls, Object* outer, NameId name);
+    // Calls `fn` for every object made so far whose class is `cls` or a subclass.
+    void for_each_object(const Class* cls, const std::function<void(Object*)>& fn);
 
     // Messages from the scripts (Log, Warn) and from the VM itself.
     std::function<void(const std::string&)> log;

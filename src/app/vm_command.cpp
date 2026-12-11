@@ -3,6 +3,7 @@
 #include "app/commands.h"
 
 #include <algorithm>
+#include <functional>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -31,6 +32,7 @@
 #include "app/actor_draw.h"
 #include "render/types.h"
 #include "app/material_switches.h"
+#include "app/gamepad.h"
 #include "app/observer.h"
 #include "scene/actor_mesh.h"
 #include "scene/level_scene.h"
@@ -91,7 +93,7 @@ int usage() {
                  "                                     [--skip-cutscenes] [--actors] [--world-shot FILE]\n"
                  "                                     [--track] [--warp X,Y,Z,T] [--look DX,DY,FROM,TO] [--exec T,COMMAND]\n"
                  "                                     [--look-at ACTOR[,DISTANCE]] [--aim T,ACTOR] [--route T,A+B..] [--sounds] [--trigger T,EVENT]\n"
-                 "                                     [--goto T,ACTOR,STATE]\n"
+                 "                                     [--goto T,ACTOR,STATE] [--pad BUTTON,FROM,TO] [--stick left|right,X,Y,FROM,TO]\n"
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "                                     [--observe FILE] [--watch ACTOR|CLASS] [--sample T,ACTOR.Prop] [--sample-every S]\n"
                  "                                     [--react T0,T1,ACTOR,STATE,TARGET[,KEY[,DEGREES[,HOLD]]]]\n"
@@ -219,13 +221,16 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
     const render::Mat4 projection = render::perspective(fov_y, aspect, 4.0f, 65536.0f);
     const render::Mat4 vp = render::multiply(projection, render::unreal_view(v.location, v.rotation[1], v.rotation[0]));
     scene::SoftRaster raster(w, h, {0, 0, 0});
-    // Lumos surfaces (see lumos_light): by scene draw, the actor's LumosType.
-    const LumosLight lumos = lumos_light(rt, engine.world());
-    std::map<std::size_t, int> lumos_type;
+    // Lumos surfaces (see lumos_opacity): by scene draw, hidden (-1) or the
+    // opacity they are drawn with.
+    std::map<std::size_t, float> lumos_draws;
     for (vm::Object* a : engine.world().actors)
-        if (const int type = rt.prop(a, "LumosType").as_int(); type != 0 && actor_drawn(rt, a))
-            if (auto it = level->actor_draws.find(std::string(vm::name_text(a->name))); it != level->actor_draws.end())
-                for (std::size_t d : it->second) lumos_type[d] = type;
+        if (rt.prop(a, "LumosType").as_int() != 0) {
+            const float opacity = actor_drawn(rt, a) ? lumos_opacity(engine.world(), a) : -1.0f;
+            if (opacity < 1)
+                if (auto it = level->actor_draws.find(std::string(vm::name_text(a->name))); it != level->actor_draws.end())
+                    for (std::size_t d : it->second) lumos_draws[d] = opacity;
+        }
     std::vector<render::Vertex> lumos_verts;
     auto draw_level = [&](const render::Mat4& view) {
         for (int pass = 0; pass < 2; ++pass)
@@ -233,12 +238,14 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
                 const auto& d = level->draws[di];
                 const auto& m = level->meshes[d.mesh];
                 if (m.blend == unreal::BlendMode::Modulated) continue;
-                if (auto lt = lumos_type.find(di); lt != lumos_type.end() && (lumos.on || lt->second == 1)) {
-                    if (pass == 1 && lumos.on && lumos_vertices(lt->second, lumos, d.transform, m.vertices, lumos_verts))
+                if (auto lt = lumos_draws.find(di); lt != lumos_draws.end()) {
+                    if (pass == 1 && lt->second >= 0) {
+                        faded_vertices(lt->second, m.vertices, lumos_verts);
                         raster.draw(lumos_verts, m.indices,
                                     m.texture >= 0 ? &level->textures[static_cast<std::size_t>(m.texture)].image : nullptr,
                                     render::multiply(view, d.transform),
                                     m.blend == unreal::BlendMode::Translucent ? render::Blend::Translucent : render::Blend::Alpha);
+                    }
                     continue;
                 }
                 if ((m.blend == unreal::BlendMode::Opaque || m.blend == unreal::BlendMode::Masked) != (pass == 0)) continue;
@@ -285,8 +292,7 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
             const render::Mat4 to_world = render::unreal_transform(location, rotation, scale);
             const render::Mat4 mvp = render::multiply(vp, to_world);
             const vm::Value& skins = rt.prop(a, "Skins");
-            const int lumos_type = rt.prop(a, "LumosType").as_int();
-            if (lumos_type == 1 && !lumos.on) return;
+            const float opacity = lumos_opacity(engine.world(), a);
             for (std::size_t p = 0; p < pit->second->size(); ++p) {
                 const auto& part = (*pit->second)[p];
                 unreal::ObjectHandle source = part.material;
@@ -298,9 +304,9 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
                     it = materials.emplace(key, source ? scene::load_actor_material(rt.packages(), source, 0, merr) : std::nullopt).first;
                 }
                 if (it->second && it->second->blend == unreal::BlendMode::Modulated) continue;
-                if (lumos_type != 0 && lumos.on) {
-                    if (lumos_vertices(lumos_type, lumos, to_world, part.vertices, lumos_verts))
-                        raster.draw(lumos_verts, part.indices, it->second ? &it->second->image : nullptr, mvp,
+                if (opacity < 1) {
+                    faded_vertices(opacity, part.vertices, lumos_verts);
+                    raster.draw(lumos_verts, part.indices, it->second ? &it->second->image : nullptr, mvp,
                                     it->second && it->second->blend == unreal::BlendMode::Translucent ? render::Blend::Translucent
                                                                                                          : render::Blend::Alpha);
                     continue;
@@ -641,6 +647,10 @@ int run_vm(std::span<char*> args) {
         // A key held from t0 to t1 (Unreal key code, e.g. 87 for W).
         struct Hold { int key; float t0, t1; bool down = false, done = false; };
         std::vector<Hold> holds;
+        // A virtual game controller: a button held from t0 to t1, or a stick
+        // pushed to (x, y) from t0 to t1 (read as a real one would be).
+        struct PadHold { std::string name; float x = 0, y = 0, t0 = 0, t1 = 0; };
+        std::vector<PadHold> pad_holds;
         bool actors = false;
         std::string world_shot;
         std::vector<std::pair<std::string, float>> look_ats;  // actor, distance
@@ -715,6 +725,20 @@ int run_vm(std::span<char*> args) {
                 Hold k{};
                 if (std::sscanf(args[i + 1], "%d,%f,%f", &k.key, &k.t0, &k.t1) == 3) holds.push_back(k);
                 else return usage();
+            } else if (opt == "--pad" || opt == "--stick") {
+                // --pad NAME,T0,T1 (a, b, x, y, start, back, lb, rb, lt, rt, up,
+                // down, left, right, rs); --stick left|right,X,Y,T0,T1.
+                const std::string text = args[i + 1];
+                PadHold ph;
+                const auto comma = text.find(',');
+                if (comma == std::string::npos) return usage();
+                ph.name = text.substr(0, comma);
+                const char* rest = text.c_str() + comma + 1;
+                const bool ok = opt == "--pad" ? std::sscanf(rest, "%f,%f", &ph.t0, &ph.t1) == 2
+                                               : std::sscanf(rest, "%f,%f,%f,%f", &ph.x, &ph.y, &ph.t0, &ph.t1) == 4;
+                if (!ok) return usage();
+                if (opt == "--stick") ph.name = "stick:" + ph.name;
+                pad_holds.push_back(ph);
             } else if (opt == "--warp") {
                 Warp wp{};
                 if (std::sscanf(args[i + 1], "%f,%f,%f,%f", &wp.x, &wp.y, &wp.z, &wp.t) == 4) warps.push_back(wp);
@@ -828,8 +852,29 @@ int run_vm(std::span<char*> args) {
             const char* fps_env = std::getenv("LAPIFORS_VM_FPS");
             const float dt = 1.0f / std::clamp(fps_env ? static_cast<float>(std::atof(fps_env)) : 30.0f, 5.0f, 240.0f);
             vm::DrawList frame;
+            // LAPIFORS_BLEND_CHECK=1: after every tick, draw-blend the world
+            // part way back to the tick before and check it all goes back.
+            const bool blend_check = std::getenv("LAPIFORS_BLEND_CHECK") != nullptr;
+            engine.blend_frames = blend_check;
+            vm::GameEngine::BlendCheck blend_totals;
             std::size_t next_click = 0;
             std::sort(clicks.begin(), clicks.end(), [](const Click& a, const Click& b) { return a.t < b.t; });
+            // The virtual controller, if the run uses one.
+            app::Gamepad gamepad;
+            SDL_Joystick* virtual_pad = nullptr;
+            float pad_x = static_cast<float>(w) / 2, pad_y = static_cast<float>(h) / 2;
+            if (!pad_holds.empty() && SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+                SDL_VirtualJoystickDesc desc;
+                SDL_INIT_INTERFACE(&desc);
+                desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+                desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+                desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+                desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
+                desc.button_mask = (1u << SDL_GAMEPAD_BUTTON_COUNT) - 1;
+                desc.name = "Lapifors test controller";
+                if (const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc)) virtual_pad = SDL_OpenJoystick(id);
+                if (!virtual_pad) std::fprintf(stderr, "vm: no virtual controller: %s\n", SDL_GetError());
+            }
             for (float t = 0; t < seconds; t += dt) {
                 observe_t = t;
                 for (auto& [when, what] : samples)
@@ -842,6 +887,7 @@ int run_vm(std::span<char*> args) {
                             if (iequals(vm::name_text(a->name), name)) target = a;
                         // "Player" names the player's pawn, "Controller" its controller.
                         if (iequals(name, "Controller")) target = engine.player();
+                        if (iequals(name, "PlayerInput") && engine.player()) target = rt.prop(engine.player(), "PlayerInput").o;
                         if (iequals(name, "Player") && engine.player()) target = rt.prop(engine.player(), "Pawn").o;
                         bool found = target && target->cls && target->cls->find_property(vm::intern(prop));
                         observer.prop(t, name, prop, found ? rt.describe(rt.prop(target, prop)) : "", found);
@@ -875,6 +921,30 @@ int run_vm(std::span<char*> args) {
                         k.done = true;
                         observer.input(t, "key up " + std::to_string(k.key));
                     }
+                }
+                if (virtual_pad) {
+                    static const std::map<std::string, int> kButtons = {
+                        {"a", SDL_GAMEPAD_BUTTON_SOUTH}, {"b", SDL_GAMEPAD_BUTTON_EAST}, {"x", SDL_GAMEPAD_BUTTON_WEST},
+                        {"y", SDL_GAMEPAD_BUTTON_NORTH}, {"start", SDL_GAMEPAD_BUTTON_START}, {"back", SDL_GAMEPAD_BUTTON_BACK},
+                        {"lb", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}, {"rb", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER},
+                        {"up", SDL_GAMEPAD_BUTTON_DPAD_UP}, {"down", SDL_GAMEPAD_BUTTON_DPAD_DOWN},
+                        {"left", SDL_GAMEPAD_BUTTON_DPAD_LEFT}, {"right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
+                        {"rs", SDL_GAMEPAD_BUTTON_RIGHT_STICK}};
+                    std::map<int, bool> buttons;
+                    float axes[SDL_GAMEPAD_AXIS_COUNT] = {};
+                    for (const PadHold& ph : pad_holds) {
+                        const bool on = t >= ph.t0 && t < ph.t1;
+                        if (auto it = kButtons.find(ph.name); it != kButtons.end()) buttons[it->second] |= on;
+                        else if (ph.name == "lt" && on) axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER] = 1;
+                        else if (ph.name == "rt" && on) axes[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER] = 1;
+                        else if (ph.name == "stick:left" && on) axes[SDL_GAMEPAD_AXIS_LEFTX] = ph.x, axes[SDL_GAMEPAD_AXIS_LEFTY] = ph.y;
+                        else if (ph.name == "stick:right" && on) axes[SDL_GAMEPAD_AXIS_RIGHTX] = ph.x, axes[SDL_GAMEPAD_AXIS_RIGHTY] = ph.y;
+                    }
+                    for (const auto& [b, on] : buttons) SDL_SetJoystickVirtualButton(virtual_pad, b, on);
+                    for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; ++a)
+                        SDL_SetJoystickVirtualAxis(virtual_pad, a, static_cast<Sint16>(std::clamp(axes[a], -1.0f, 1.0f) * 32767));
+                    gamepad.update(engine, engine.enhanced().settings.controller, dt, pad_x, pad_y, w, h);
+                    engine.enhanced().controller_prompts = engine.enhanced().settings.controller && gamepad.connected();
                 }
                 vm::Object* pawn = engine.player() ? rt.prop(engine.player(), "Pawn").o : nullptr;
                 for (auto& wp : warps)
@@ -1021,6 +1091,8 @@ int run_vm(std::span<char*> args) {
                         std::printf("aim:       %s off by yaw %.2f, pitch %.2f degrees at %.2f s\n", name.c_str(), dyaw, dpitch, t);
                 }
                 engine.tick(dt);
+                if (blend_check)
+                    for (const float bt : {0.0f, 0.25f, 0.5f, 0.75f}) engine.check_blend(bt, blend_totals);
                 observer.tick(t + dt, engine, rt);
                 if (sounds) {
                     // Each second: what is playing, how far away and how loud
@@ -1077,6 +1149,7 @@ int run_vm(std::span<char*> args) {
                 engine.draw(w, h, warmup);
             }
             engine.draw(w, h, frame);
+            observer.texts(observe_t, frame);
             if (!dump.empty())
                 for (vm::Object* a : engine.world().actors)
                     if (a->cls && (dump == "*" || iequals(vm::name_text(a->cls->name), dump))) dump_object(rt, a, 0);
@@ -1196,6 +1269,9 @@ int run_vm(std::span<char*> args) {
                             v.location[1], v.location[2], v.rotation[0] * 57.2958f, v.rotation[1] * 57.2958f,
                             v.rotation[2] * 57.2958f, v.fov);
             vm::Object* page = engine.gui().controller ? rt.prop(engine.gui().controller, "ActivePage").o : nullptr;
+            if (blend_check)
+                std::printf("blend:     %ld actors drawn between ticks, %ld outside their tick's span, %ld values not restored\n",
+                            blend_totals.blended, blend_totals.outside, blend_totals.not_restored);
             std::printf("ran:       %.1f seconds; map %s; menu %s; %zu things drawn\n", rt.time,
                         engine.world().map_name.c_str(), page ? page->cls->path.c_str() : "none", frame.items.size());
             if (engine.world().particles)
@@ -1261,6 +1337,55 @@ int run_vm(std::span<char*> args) {
             std::fprintf(stderr, "lapifors vm: %s\n", e.what());
             return 1;
         }
+        return 0;
+    }
+    if (args.size() >= 3 && std::string_view(args[1]) == "--layout") {
+        // Where each property sits in the original's C++ object, by UE2's
+        // packing (bools share a 32-bit word, bytes pack, the rest align
+        // to 4): for reading the original game's native code.
+        vm::Class* cls = rt.find_class(args[2]);
+        if (!cls) {
+            std::fprintf(stderr, "lapifors vm: no class %s\n", args[2]);
+            return 1;
+        }
+        struct Layout {
+            static int size_of(const vm::Property& p) {
+                switch (p.kind) {
+                    case vm::PropKind::Byte: return 1;
+                    case vm::PropKind::String: case vm::PropKind::Array: return 12;
+                    case vm::PropKind::Delegate: return 8;
+                    case vm::PropKind::Struct: return p.struct_type ? walk(*p.struct_type, nullptr) : 4;
+                    default: return 4;
+                }
+            }
+            static int walk(const vm::Struct& st, const std::function<void(const vm::Property&, int, int)>* print) {
+                int offset = 0, bit = 32;
+                for (const vm::Property* p : st.properties) {
+                    if (p->kind == vm::PropKind::Bool) {
+                        if (bit >= 32) {
+                            offset = (offset + 3) & ~3;
+                            bit = 0;
+                            offset += 4;
+                        }
+                        if (print) (*print)(*p, offset - 4, bit);
+                        ++bit;
+                        continue;
+                    }
+                    bit = 32;
+                    const int size = size_of(*p);
+                    if (size != 1) offset = (offset + 3) & ~3;
+                    if (print) (*print)(*p, offset, -1);
+                    offset += size * p->array_dim;
+                }
+                return (offset + 3) & ~3;
+            }
+        };
+        const std::function<void(const vm::Property&, int, int)> print = [](const vm::Property& p, int offset, int bit) {
+            if (bit >= 0) std::printf("0x%04x bit %2d (0x%08x)  %s\n", offset, bit, 1u << bit, vm::name_text(p.name).c_str());
+            else std::printf("0x%04x                    %s%s\n", offset, vm::name_text(p.name).c_str(),
+                             p.array_dim > 1 ? ("[" + std::to_string(p.array_dim) + "]").c_str() : "");
+        };
+        std::printf("size 0x%x\n", Layout::walk(*cls, &print));
         return 0;
     }
     if (args.size() >= 3 && std::string_view(args[1]) == "--decompile") {

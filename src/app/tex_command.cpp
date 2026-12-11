@@ -19,6 +19,7 @@
 #include "platform/text.h"
 #include "unreal/package.h"
 #include "unreal/package_set.h"
+#include "unreal/fire_texture.h"
 #include "unreal/texture.h"
 
 namespace lapifors {
@@ -91,7 +92,7 @@ std::string file_name_for(std::string_view object_path) {
 std::vector<ObjectRef> texture_refs(const Package& pkg) {
     std::vector<ObjectRef> refs;
     for (std::size_t i = 0; i < pkg.exports().size(); ++i) {
-        if (pkg.export_class(pkg.exports()[i]) == "Texture") refs.push_back(static_cast<ObjectRef>(i + 1));
+        if (pkg.export_class(pkg.exports()[i]) == "Texture" || pkg.export_class(pkg.exports()[i]) == "FireTexture") refs.push_back(static_cast<ObjectRef>(i + 1));
     }
     return refs;
 }
@@ -242,6 +243,22 @@ int run_tex(std::span<char*> args) {
         }
         std::printf("%-48s %-6s %4dx%-4d mips %zu%s%s\n", name.c_str(), texture_format_name(tex->format),
                     tex->width, tex->height, tex->mips.size(), tex->masked ? " masked" : "", tex->alpha ? " alpha" : "");
+        if (tex->fire) {
+            std::printf("  fire texture: %zu sparks (limit %d), render heat %d%s, frame rate %g..%g\n", tex->fire->sparks.size(),
+                        tex->fire->sparks_limit, tex->fire->render_heat, tex->fire->rising ? ", rising" : "",
+                        tex->fire->min_frame_rate, tex->fire->max_frame_rate);
+            if (out_dir.empty()) continue;
+            // Drawn as it looks after a second of 60 frames.
+            auto fire = others.fire_texture(ObjectHandle{&*pkg, ref});
+            if (!fire) {
+                std::printf("  could not run it\n");
+                ++failures;
+                continue;
+            }
+            for (int i = 0; i < 60; ++i) fire->tick(1.0f / 60);
+            if (!write_png(out_dir / file_name_for(name), fire->rgba(), fire->width(), fire->height())) ++failures;
+            continue;
+        }
         if (out_dir.empty()) continue;
         auto rgba = decode(*pkg, *tex, others, error);
         if (!rgba || !write_png(out_dir / file_name_for(name), *rgba,

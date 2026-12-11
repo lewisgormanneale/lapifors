@@ -19,12 +19,12 @@ struct Image {
 Image rabbit_icon(int size, bool app_tile = true);
 
 enum class Scene {
-    Azkaban,   // night, full moon, a castle over a lake
-    Stone,     // dusk, warm sky, lit windows
-    Chamber,   // deep green night, mist
+    Azkaban,   // a full moon over the moors
+    Stone,     // the Philosopher's Stone, glowing, at dusk
+    Chamber,   // the sword of Gryffindor in a flooded stone chamber
 };
 
-// A game's own app icon: its backdrop's castle and moon on a rounded tile
+// A game's own app icon: its backdrop's subject on a rounded tile
 // (the Dock or taskbar icon while that game runs).
 Image game_icon(Scene scene, int size);
 
