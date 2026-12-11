@@ -98,7 +98,7 @@ jobs:
         shell: bash
         run: |
           cd "$RUNNER_TEMP/pkgtest"
-          pkg=$(ls lapifors-*.tar.gz lapifors-*.zip 2>/dev/null | head -1)
+          pkg=$(ls -1 | grep -E '^lapifors-.*\.(tar\.gz|zip)$' | head -1)
           name="lapifors-99.0.0-$(echo "$pkg" | sed -E 's/^lapifors-[0-9.]+-//')"
           mkdir -p rel && cp "$pkg" "rel/$name"
           if command -v sha256sum >/dev/null; then sum=$(sha256sum "rel/$name" | cut -d' ' -f1); else sum=$(shasum -a 256 "rel/$name" | cut -d' ' -f1); fi
