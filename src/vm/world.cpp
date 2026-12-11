@@ -168,6 +168,18 @@ bool World::load_map(const std::filesystem::path& map, std::string& error, const
             if (prop(a, "bDeleteMe").as_bool()) break;
         }
     }
+    // AttachTag: an actor placed with one is based on the actor whose Tag
+    // matches, from the start (UE2; KW's lock triggers ride their crates).
+    for (Object* a : std::vector<Object*>(actors)) {
+        if (prop(a, "bDeleteMe").as_bool()) continue;
+        const Value& tag = prop(a, "AttachTag");
+        if (tag.type != ValueType::Name || !tag.i) continue;
+        for (Object* b : actors)
+            if (b != a && !prop(b, "bDeleteMe").as_bool() && prop(b, "Tag").i == tag.i) {
+                rt.call(a, "SetBase", {Value::object(b)});
+                break;
+            }
+    }
     for (std::size_t i = 0; i < actors.size(); ++i)
         if (!prop(actors[i], "bDeleteMe").as_bool()) rt.call(actors[i], "SetInitialState", {});
     if (level) prop(level, "bStartup") = Value::boolean(false);
@@ -1902,6 +1914,18 @@ void World::check_kill_z(Object* a, float old_z) {
     rt.call(a, "FellOutOfWorld", {Value::byte(static_cast<std::uint8_t>(prop(zone, "KillZType").as_int()))});
 }
 
+void World::carry_based(Object* base, const unreal::Vec3& delta, int depth) {
+    if (depth > 8) return;  // a loop of bases
+    for (Object* o : std::vector<Object*>(actors)) {
+        if (o == base || prop(o, "Base").o != base || prop(o, "bDeleteMe").as_bool() || prop(o, "bStatic").as_bool()) continue;
+        if (prop(o, "AttachmentBone").i) continue;  // follows its bone (bones.cpp)
+        Value& loc = prop(o, "Location");
+        if (loc.elems.size() < 3) continue;
+        for (std::size_t k = 0; k < 3; ++k) loc.elems[k] = Value::flt(loc.elems[k].as_float() + delta[k]);
+        carry_based(o, delta, depth + 1);
+    }
+}
+
 void World::tick_physics(float dt) {
     if (!model || dt <= 0) return;
     // Which static meshes and blocking volumes scripts have switched off (read
@@ -1926,8 +1950,10 @@ void World::tick_physics(float dt) {
         const CollisionProps c = collision_props(a);
         if (c.b(c.DeleteMe)) continue;
         const int physics = c.i(c.Physics);
-        // Most actors have no physics: where they were matters only to one that has.
-        const float old_z = physics != 0 ? vec_of(prop(a, "Location"))[2] : 0.0f;
+        // Most actors have no physics: where they were matters only to one
+        // that has (falling below KillZ, carrying what stands on it).
+        const unreal::Vec3 before = physics != 0 ? vec_of(prop(a, "Location")) : unreal::Vec3{0, 0, 0};
+        const float old_z = before[2];
         if (physics == kPhysProjectile) move_projectile(a, dt);
         else if (physics == kPhysTrailer) trail_owner(a);
         else if ((physics == kPhysWalking || physics == kPhysFalling) && prop(a, "bCollideWorld").as_bool()) {
@@ -1944,6 +1970,11 @@ void World::tick_physics(float dt) {
         // movers and interpolating actors follow their keys.
         if (physics != 0 && physics != kPhysMovingBrush && physics != kPhysInterpolating && !(prop(a, "Controller").o && a->is_a(pawn_class())))
             physics_rotation(a, dt);
+        if (physics != 0 && physics != kPhysMovingBrush && !prop(a, "bDeleteMe").as_bool()) {
+            const unreal::Vec3 after = vec_of(prop(a, "Location"));
+            const unreal::Vec3 delta{after[0] - before[0], after[1] - before[1], after[2] - before[2]};
+            if (delta[0] != 0 || delta[1] != 0 || delta[2] != 0) carry_based(a, delta);
+        }
         if (physics != 0) check_kill_z(a, old_z);
     }
     // Bump once when an actor walks into a mover (not every tick it pushes).
@@ -2170,8 +2201,18 @@ void register_engine_natives(Runtime& rt) {
     A(SetRotation) { USE; if (rt.world) W(rt).prop(self, "Rotation") = *a[0]; r = Value::boolean(true); });
     A(SetRelativeLocation) { USE; if (rt.world) W(rt).prop(self, "RelativeLocation") = *a[0]; r = Value::boolean(true); });
     A(SetRelativeRotation) { USE; if (rt.world) W(rt).prop(self, "RelativeRotation") = *a[0]; r = Value::boolean(true); });
-    A(Move) { USE; if (rt.world) r = Value::boolean(W(rt).move_actor(self, vec_of(*a[0]), false)); });
-    A(MoveSmooth) { USE; if (rt.world) r = Value::boolean(W(rt).move_actor(self, vec_of(*a[0]), true)); });
+    // Move and MoveSmooth are UE2's MoveActor: what is based on the actor moves with it.
+    static constexpr auto move_and_carry = [](Runtime& rt, Object* self, const unreal::Vec3& delta, bool slide) {
+        World& w = W(rt);
+        const unreal::Vec3 before = vec_of(w.prop(self, "Location"));
+        const bool ok = w.move_actor(self, delta, slide);
+        const unreal::Vec3 after = vec_of(w.prop(self, "Location"));
+        const unreal::Vec3 d{after[0] - before[0], after[1] - before[1], after[2] - before[2]};
+        if ((d[0] != 0 || d[1] != 0 || d[2] != 0) && !w.is_mover(self)) w.carry_based(self, d);
+        return ok;
+    };
+    A(Move) { USE; if (rt.world) r = Value::boolean(move_and_carry(rt, self, vec_of(*a[0]), false)); });
+    A(MoveSmooth) { USE; if (rt.world) r = Value::boolean(move_and_carry(rt, self, vec_of(*a[0]), true)); });
     A(SetOwner) {
         USE;
         if (!rt.world) return;

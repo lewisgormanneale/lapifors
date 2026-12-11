@@ -96,6 +96,7 @@ int usage() {
                  "                                     [--goto T,ACTOR,STATE] [--pad BUTTON,FROM,TO] [--stick left|right,X,Y,FROM,TO]\n"
                  "                                     [--shot-at SECONDS,FILE] [--menu-tree] [--probe X,Y,Z,T[,DX,DY,DZ]]\n"
                  "                                     [--observe FILE] [--watch ACTOR|CLASS] [--sample T,ACTOR.Prop] [--sample-every S]\n"
+                 "                                     [--react T0,T1,ACTOR,STATE,TARGET[,KEY[,DEGREES[,HOLD]]]]\n"
                  "       lapifors vm <system folder> --defaults Package.Class|Package.Object\n"
                  "       lapifors vm <system folder> --decompile Package[.Class[.Function|.State]]\n"
                  "       lapifors vm <system folder> --audit\n"
@@ -680,6 +681,14 @@ int run_vm(std::span<char*> args) {
         // The verification harness (docs/VERIFICATION.md): --observe FILE
         // writes the observation log, --watch NAME follows an actor or class,
         // --sample T,ACTOR.Prop logs a property at a time, --sample-every S.
+        // --react T0,T1,ACTOR,STATE,TARGET[,KEY[,DEGREES[,HOLD]]]: from T0 to T1,
+        // whenever ACTOR is in STATE (something the player can see, such as an
+        // opened crate), turn the view onto TARGET and press KEY (1, fire, by
+        // default) once aimed within DEGREES (1.5 by default; the spell cursor
+        // locks on from a little way off), holding it HOLD seconds (0.8 by
+        // default; a quick click casts sooner), as a player reacting to it would.
+        struct React { float t0, t1; std::string actor, state, target; int key = 1; float tolerance = 1.5f; float hold = 0.8f; float pressed = -1, until = 0; };
+        std::vector<React> reacts;
         std::string observe_file;
         std::vector<std::string> watch;
         std::vector<std::pair<float, std::string>> samples;
@@ -779,6 +788,20 @@ int run_vm(std::span<char*> args) {
                 const auto comma = text.find(',');
                 if (comma == std::string::npos) return usage();
                 shots_at.emplace_back(static_cast<float>(std::atof(text.c_str())), text.substr(comma + 1));
+            } else if (opt == "--react") {
+                std::vector<std::string> f;
+                const std::string text = args[i + 1];
+                for (std::size_t at = 0; at <= text.size();) {
+                    const auto c = std::min(text.find(',', at), text.size());
+                    f.push_back(text.substr(at, c - at));
+                    at = c + 1;
+                }
+                if (f.size() < 5) return usage();
+                React r{static_cast<float>(std::atof(f[0].c_str())), static_cast<float>(std::atof(f[1].c_str())), f[2], f[3], f[4]};
+                if (f.size() > 5) r.key = std::atoi(f[5].c_str());
+                if (f.size() > 6) r.tolerance = static_cast<float>(std::atof(f[6].c_str()));
+                if (f.size() > 7) r.hold = static_cast<float>(std::atof(f[7].c_str()));
+                reacts.push_back(r);
             } else if (opt == "--observe") {
                 observe_file = args[i + 1];
             } else if (opt == "--watch") {
@@ -1003,6 +1026,50 @@ int run_vm(std::span<char*> args) {
                     while (turn < -3.14159265f) turn += 6.2831853f;
                     engine.mouse_look(std::clamp(turn * 57.29578f * 56 * 0.5f, -2000.0f, 2000.0f), 0);
                     if (!r.down) engine.key_event(87, 1), r.down = true;
+                }
+                {
+                    // At most one reaction at a time: the first whose actor is in its state.
+                    bool busy = false;
+                    for (React& r : reacts) {
+                        if (r.pressed >= 0) {
+                            if (t >= r.until) {
+                                engine.key_event(r.key, 3);
+                                observer.input(t, "react release " + std::to_string(r.key));
+                                r.pressed = -1;
+                                r.until = t + 0.4f;  // a short pause before the next press
+                            }
+                            busy = true;
+                            break;
+                        }
+                    }
+                    for (React& r : reacts) {
+                        if (busy || t < r.t0 || t >= r.t1 || t < r.until) continue;
+                        vm::Object* who = nullptr;
+                        vm::Object* target = nullptr;
+                        for (vm::Object* a : engine.world().actors) {
+                            if (iequals(vm::name_text(a->name), r.actor)) who = a;
+                            if (iequals(vm::name_text(a->name), r.target)) target = a;
+                        }
+                        if (!who || !target || !who->state || !iequals(vm::name_text(who->state->name), r.state)) continue;
+                        busy = true;
+                        const auto view = engine.view();
+                        const vm::Value& at = rt.prop(target, "Location");
+                        if (!view.valid || at.elems.size() < 3) break;
+                        const float dx = at.elems[0].as_float() - view.location[0], dy = at.elems[1].as_float() - view.location[1],
+                                    dz = at.elems[2].as_float() - view.location[2];
+                        auto wrap = [](float a) { while (a > 3.14159265f) a -= 6.2831853f; while (a < -3.14159265f) a += 6.2831853f; return a; };
+                        const float dyaw = wrap(std::atan2(dy, dx) - view.rotation[1]) * 57.29578f;
+                        const float dpitch = wrap(std::atan2(dz, std::sqrt(dx * dx + dy * dy)) - view.rotation[0]) * 57.29578f;
+                        if (std::fabs(dyaw) > 0.05f || std::fabs(dpitch) > 0.05f)
+                            engine.mouse_look(std::clamp(dyaw * 56 * 0.5f, -2000.0f, 2000.0f), std::clamp(-dpitch * 56 * 0.5f, -2000.0f, 2000.0f));
+                        if (std::fabs(dyaw) < r.tolerance && std::fabs(dpitch) < r.tolerance) {
+                            engine.key_event(r.key, 1);
+                            observer.input(t, "react press " + std::to_string(r.key) + " at " + r.target);
+                            r.pressed = t;
+                            r.until = t + r.hold;
+                        }
+                        break;
+                    }
                 }
                 for (const auto& [when, name] : aims) {
                     if (t < when || t >= when + 1.5f) continue;

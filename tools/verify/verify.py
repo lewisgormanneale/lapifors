@@ -41,7 +41,7 @@ SCENARIOS = HERE / "scenarios"
 
 # Inputs a player could give. Anything else changes the game from outside and
 # makes the run a shortcut run (docs/VERIFICATION.md, "Evidence grades").
-PLAYER_INPUTS = {"key", "look", "aim", "route", "click", "mouse", "pad", "stick"}
+PLAYER_INPUTS = {"key", "look", "aim", "route", "react", "click", "mouse", "pad", "stick"}
 SHORTCUT_INPUTS = {"warp", "trigger", "goto", "exec"}
 # exec commands a player could type at the game's own console, or that only
 # save and load (the menus do the same).
@@ -181,6 +181,8 @@ def to_args(line: str, where: str = "") -> list[str]:
             return ["--aim", f"{rest[0]},{rest[1]}"]
         if verb == "route" and len(rest) == 2:
             return ["--route", f"{rest[0]},{rest[1]}"]
+        if verb == "react" and 5 <= len(rest) <= 8:
+            return ["--react", ",".join(rest)]
         if verb == "trigger" and len(rest) == 2:
             return ["--trigger", f"{rest[0]},{rest[1]}"]
         if verb == "goto" and len(rest) == 3:
