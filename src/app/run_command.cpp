@@ -335,6 +335,11 @@ public:
         pan_scene_textures(r_, *scene_, uploaded_, engine.world().rt.time);
         queue_scene(r_, *scene_, uploaded_);
         queue_lumos();
+        {
+            const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+            set_frustum(render::multiply(render::perspective(render::unreal_fov_y(v.fov, aspect), aspect, 4.0f, 65536.0f),
+                                         render::unreal_view(v.location, v.rotation[1], v.rotation[0])));
+        }
         queue_actors(engine.world());
         play_movie_textures(engine.world().rt.time);
         set_scene_fog(r_, *scene_, v.location);
@@ -667,9 +672,37 @@ private:
             up.model = model;
             for (const auto& m : model->drawable.meshes) up.parts.push_back(r_.add_mesh(m.vertices, m.indices));
             up.bones = unreal::reference_pose(model->mesh);
+            for (const auto& m : model->drawable.meshes)
+                for (const auto& vert : m.vertices)
+                    up.radius = std::max(up.radius, std::sqrt(vert.position[0] * vert.position[0] + vert.position[1] * vert.position[1] +
+                                                              vert.position[2] * vert.position[2]));
             it = actors_.insert_or_assign(a, std::move(up)).first;
         }
         UploadedActor& up = it->second;
+        // Where it is drawn (on its base's bone if it is attached to one).
+        render::Mat4 t;
+        vm::NameId bone_name = 0;
+        if (vm::Object* base = attachment_base(rt, a, bone_name)) {
+            const auto bp = placed_.find(base);
+            const auto bu = actors_.find(base);
+            if (bp == placed_.end() || bu == actors_.end()) return;
+            const int bone = scene::find_bone(*bu->second.model, vm::name_text(bone_name));
+            if (bone < 0 || static_cast<std::size_t>(bone) >= bu->second.bones.size()) return;
+            t = attached_mesh_transform(rt, a, model->drawable, bp->second, bu->second.bones[static_cast<std::size_t>(bone)]);
+        } else {
+            t = actor_mesh_transform(rt, a, model->drawable);
+        }
+        // Nowhere near the screen: neither posed nor drawn (posing every
+        // character in a big level each frame took longer than the game's
+        // tick). It is posed again once in view; what is attached to it is
+        // left out with it. Twice the reference pose's reach, and a little
+        // more, allows for animations that stretch further.
+        {
+            float scale = 0;
+            for (int c = 0; c < 3; ++c)
+                scale = std::max(scale, std::sqrt(t.m[4 * c] * t.m[4 * c] + t.m[4 * c + 1] * t.m[4 * c + 1] + t.m[4 * c + 2] * t.m[4 * c + 2]));
+            if (outside_view({t.m[12], t.m[13], t.m[14]}, 2.0f * up.radius * scale + 64.0f)) return;
+        }
         // Posed by every animation channel playing on it, when any changed.
         std::vector<scene::AnimLayer> layers = actor_anim_layers(world, a);
         std::vector<scene::BoneTurn> turns = actor_bone_turns(world, a);
@@ -692,8 +725,8 @@ private:
         bool reupload = tint != up.tint;
         if (!layers.empty() && (!same(layers, up.layers) || !same_turns(turns, up.turns)) &&
             scene::pose_actor_layers(*model, layers, posed_, bones_, turns)) {
-            up.posed = posed_;
-            up.bones = bones_;
+            up.posed.swap(posed_);  // posed_ is scratch: its old buffers are reused next time
+            up.bones.swap(bones_);
             up.layers = std::move(layers);
             up.turns = std::move(turns);
             reupload = true;
@@ -706,18 +739,6 @@ private:
                 else r_.update_mesh(up.parts[p], tinted(verts, tint));
             }
             up.tint = tint;
-        }
-        render::Mat4 t;
-        vm::NameId bone_name = 0;
-        if (vm::Object* base = attachment_base(rt, a, bone_name)) {
-            const auto bp = placed_.find(base);
-            const auto bu = actors_.find(base);
-            if (bp == placed_.end() || bu == actors_.end()) return;
-            const int bone = scene::find_bone(*bu->second.model, vm::name_text(bone_name));
-            if (bone < 0 || static_cast<std::size_t>(bone) >= bu->second.bones.size()) return;
-            t = attached_mesh_transform(rt, a, model->drawable, bp->second, bu->second.bones[static_cast<std::size_t>(bone)]);
-        } else {
-            t = actor_mesh_transform(rt, a, model->drawable);
         }
         placed_[a] = t;
         for (std::size_t p = 0; p < up.parts.size(); ++p) {
@@ -887,7 +908,35 @@ private:
         std::vector<scene::BoneTurn> turns;
         std::vector<std::vector<render::Vertex>> posed;  // as last posed, per part (empty: reference pose)
         std::array<float, 3> tint{1, 1, 1};              // the skin tint its vertices have
+        float radius = 0;  // how far its reference pose reaches from the mesh origin (mesh space)
     };
+    // The view's frustum this frame, as six planes (inside: a.x + b.y + c.z +
+    // d >= 0), for leaving out characters nowhere near the screen.
+    std::array<std::array<float, 4>, 6> frustum_{};
+    bool have_frustum_ = false;
+    void set_frustum(const render::Mat4& vp) {
+        // Gribb and Hartmann: the clip-space planes from the matrix's rows
+        // (column-major; depth 0..1).
+        const auto row = [&](int i) { return std::array<float, 4>{vp.m[i], vp.m[4 + i], vp.m[8 + i], vp.m[12 + i]}; };
+        const auto r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
+        const auto add = [](const std::array<float, 4>& a, const std::array<float, 4>& b, float k) {
+            return std::array<float, 4>{a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2], a[3] + k * b[3]};
+        };
+        frustum_ = {add(r3, r0, 1), add(r3, r0, -1), add(r3, r1, 1), add(r3, r1, -1), r2, add(r3, r2, -1)};
+        for (auto& pl : frustum_) {
+            const float l = std::sqrt(pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2]);
+            if (l > 0)
+                for (float& c : pl) c /= l;
+        }
+        have_frustum_ = true;
+    }
+    // Whether a sphere is wholly outside the view.
+    bool outside_view(const std::array<float, 3>& c, float r) const {
+        if (!have_frustum_) return false;
+        for (const auto& pl : frustum_)
+            if (pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -r) return true;
+        return false;
+    }
     std::map<vm::Object*, render::Mat4> placed_;  // this frame: actor -> mesh to world
     std::vector<vm::Object*> attached_;
     std::vector<unreal::BoneTransform> bones_;

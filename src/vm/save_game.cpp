@@ -627,6 +627,7 @@ bool World::load_game(const std::filesystem::path& file, const std::filesystem::
 
     // The level.
     actors.clear();
+    colliders_changed();
     const std::uint32_t n_actors = r.count(4);
     for (std::uint32_t k = 0; k < n_actors && !r.bad; ++k) {
         const std::int32_t i = r.i32();
