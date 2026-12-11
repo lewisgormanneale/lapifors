@@ -78,7 +78,7 @@ class LauncherTests(unittest.TestCase):
             (saves / name).write_bytes(b"LAPSAVE\0")
         listed = self.launcher("--list-saves").stdout.splitlines()
         names = sorted(line.split("\t")[0] for line in listed)
-        self.assertEqual(names, ["Autosave", "Slot 1", "Slot 3"])
+        self.assertEqual(names, ["Autosave", "Slot 3"])
 
     def test_updater(self):
         r = self.launcher("--check-updater")

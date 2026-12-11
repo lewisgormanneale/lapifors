@@ -256,11 +256,9 @@ std::vector<SaveInfo> list_saves() {
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(saves_dir(), ec)) {
         const std::string name = path_to_utf8(e.path().filename());
-        // Lapifors writes SaveN.lapsave; the original game wrote SaveN.usa.
-        std::string stem;
-        if (ends_with_icase(name, ".lapsave")) stem = name.substr(0, name.size() - 8);
-        else if (ends_with_icase(name, ".usa")) stem = name.substr(0, name.size() - 4);
-        else continue;
+        // Lapifors' own saves (the original game's .usa files can't be loaded).
+        if (!ends_with_icase(name, ".lapsave")) continue;
+        const std::string stem = name.substr(0, name.size() - 8);
         const auto t = fs::last_write_time(e.path(), ec);
         std::string label = stem;
         if (stem.size() > 4 && (stem.compare(0, 4, "Save") == 0 || stem.compare(0, 4, "save") == 0)) {
