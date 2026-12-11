@@ -522,7 +522,8 @@ void Updater::install() {
         const fs::path old_root = dir / "old";
         std::string error;
         for (auto it = fs::recursive_directory_iterator(from, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-            const fs::path rel = fs::relative(it->path(), from, ec);
+            // Lexically: relative() would follow a symlink and name its target.
+            const fs::path rel = it->path().lexically_relative(from);
             const fs::path target = root / rel;
             const auto st = it->symlink_status(ec);
             if (fs::is_directory(st)) {
