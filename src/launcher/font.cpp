@@ -60,9 +60,9 @@ struct Text::Atlas {
 
 Text::Text(SDL_Renderer* r) : r_(r) {
     const std::pair<const unsigned char*, std::size_t> data[] = {
-        {fonts::cinzel, fonts::cinzel_size},
-        {fonts::lato_regular, fonts::lato_regular_size},
-        {fonts::lato_bold, fonts::lato_bold_size},
+        {fonts::garamond, fonts::garamond_size},
+        {fonts::fira_regular, fonts::fira_regular_size},
+        {fonts::fira_medium, fonts::fira_medium_size},
     };
     for (const auto& [bytes, size] : data) {
         auto f = std::make_unique<Face>();

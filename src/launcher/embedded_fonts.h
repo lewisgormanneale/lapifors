@@ -7,11 +7,11 @@
 
 namespace lapifors::launcher::fonts {
 
-extern const unsigned char cinzel[];  // Cinzel (titles)
-extern const std::size_t cinzel_size;
-extern const unsigned char lato_regular[];  // Lato (text)
-extern const std::size_t lato_regular_size;
-extern const unsigned char lato_bold[];
-extern const std::size_t lato_bold_size;
+extern const unsigned char garamond[];  // EB Garamond (titles)
+extern const std::size_t garamond_size;
+extern const unsigned char fira_regular[];  // Fira Sans (text)
+extern const std::size_t fira_regular_size;
+extern const unsigned char fira_medium[];
+extern const std::size_t fira_medium_size;
 
 }  // namespace lapifors::launcher::fonts

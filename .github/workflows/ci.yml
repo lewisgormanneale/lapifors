@@ -91,6 +91,26 @@ jobs:
           "$exe" fly --test check.png --size 64x40
           LAPIFORS_DATA_DIR="$RUNNER_TEMP/pkgdata" "$exe" launcher --check-run
           LAPIFORS_DATA_DIR="$RUNNER_TEMP/pkgdata" "$exe" launcher --screenshot launcher.png --size 960x620
+      - name: Check the package updates itself
+        # A stand-in for GitHub's releases/latest answer, offering this package
+        # as a later version: the launcher's updater downloads it, checks its
+        # SHA-256 and puts it in place of the unpacked copy.
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/pkgtest"
+          pkg=$(ls lapifors-*.tar.gz lapifors-*.zip 2>/dev/null | head -1)
+          name="lapifors-99.0.0-$(echo "$pkg" | sed -E 's/^lapifors-[0-9.]+-//')"
+          mkdir -p rel && cp "$pkg" "rel/$name"
+          if command -v sha256sum >/dev/null; then sum=$(sha256sum "rel/$name" | cut -d' ' -f1); else sum=$(shasum -a 256 "rel/$name" | cut -d' ' -f1); fi
+          dir=$(pwd); command -v cygpath >/dev/null && dir=$(cygpath -m "$dir")
+          printf '{"tag_name":"v99.0.0","html_url":"https://example.invalid","assets":[{"name":"%s","browser_download_url":"file:///%s/rel/%s","digest":"sha256:%s"}]}' \
+            "$name" "${dir#/}" "$name" "$sum" > rel/latest.json
+          exe=$(echo lapifors-*/bin/lapifors)
+          [ -f "$exe" ] || exe=$(echo lapifors-*/Lapifors.app/Contents/MacOS/lapifors)
+          [ -f "$exe" ] || exe=$(echo lapifors-*/lapifors.exe)
+          LAPIFORS_DATA_DIR="$RUNNER_TEMP/pkgdata" LAPIFORS_UPDATE_URL="file:///${dir#/}/rel/latest.json" "$exe" launcher --update | tee update.txt
+          grep -q "update: installed" update.txt
+          "$exe" version
       - uses: actions/upload-artifact@v4
         with:
           name: lapifors-${{ runner.os }}
@@ -107,13 +127,23 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: The tag matches the project version
+        run: |
+          version=$(sed -nE 's/^ *VERSION ([0-9.]+).*/\1/p' CMakeLists.txt | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match VERSION $version in CMakeLists.txt"
+            exit 1
+          fi
       - name: Publish the packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          (cd artifacts && sha256sum */lapifors-* | sed 's| [^ ]*/| |') > SHA256SUMS.txt
+          cat SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Lapifors $GITHUB_REF_NAME" \
-            --notes "Lapifors $GITHUB_REF_NAME. No game files included: import your own copy with 'lapifors import'." \
-            artifacts/*/*
+            --generate-notes --notes "No game files are included: Lapifors asks for your own copy of the game." \
+            artifacts/*/* SHA256SUMS.txt
