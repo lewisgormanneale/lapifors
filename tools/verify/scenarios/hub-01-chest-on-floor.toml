@@ -1,0 +1,21 @@
+id = "hub-01-chest-on-floor"
+title = "Gold chests stand on the floor, not sunk into it"
+covers = ["HP3_InsideHub", "Actor.bAlignBottom (KW)", "ChestSpawner"]
+reports = ["Lewis 2026-12-11: chests seem slightly sunken into floor again - can see floor texture instead of chest bottom"]
+expect = "pass"
+start = "map:HP3_InsideHub"
+seconds = 3
+sources = [
+  "binary: Engine.dll USkeletalMeshInstance::MeshToWorld (0x104e88de..0x104e89a3): a bottom-aligned mesh leaves out the height of its Origin, drops by CollisionHeight, and by 5 more only when Physics is not PHYS_None",
+  "data: ChestSpawner7 (GoldTrunk, CollisionHeight 24, PHYS_None) at z 55; a trace straight down hits the floor at z 32",
+]
+watch = ["ChestSpawner7"]
+inputs = []
+
+[[check]]
+name = "the chest's bottom is not below the floor (z 32)"
+expr = "mesh ChestSpawner7 bottom >= 30"
+
+[[check]]
+name = "the chest's bottom is not floating above the floor"
+expr = "mesh ChestSpawner7 bottom <= 34"

@@ -14,6 +14,7 @@
 // See docs/VERIFICATION.md.
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -62,6 +63,28 @@ public:
         if (!out_) return;
         std::fprintf(out_, "{\"t\":%.3f,\"k\":\"prop\",\"actor\":%s,\"prop\":%s,\"value\":%s,\"found\":%s}\n", t,
                      quote(actor).c_str(), quote(name).c_str(), quote(value).c_str(), found ? "true" : "false");
+    }
+
+    // A sound a script started: how loud it starts for the listener (its
+    // volume, scaled by distance fall-off unless it plays flat).
+    void sound(float t, vm::Runtime& rt, const vm::SoundRequest& r, const vm::SoundSystem::Listener& l) {
+        if (!out_ || !r.sound) return;
+        float gain = r.volume, dist = -1;
+        if (r.actor && !r.no3d) {
+            const vm::Value& loc = rt.prop(r.actor, "Location");
+            if (loc.elems.size() >= 3 && l.valid) {
+                const std::array<float, 3> at{loc.elems[0].as_float(), loc.elems[1].as_float(), loc.elems[2].as_float()};
+                dist = std::sqrt((at[0] - l.location[0]) * (at[0] - l.location[0]) +
+                                 (at[1] - l.location[1]) * (at[1] - l.location[1]) +
+                                 (at[2] - l.location[2]) * (at[2] - l.location[2]));
+                if (r.attenuate) gain *= vm::SoundSystem::spatialize(l, at, r.radius > 0 ? r.radius : 80).gain;
+            } else if (loc.elems.size() >= 3) {
+                gain = 0;  // no listener yet: held silent until there is one, then placed
+            }
+        }
+        std::fprintf(out_, "{\"t\":%.3f,\"k\":\"sound\",\"sound\":%s,\"actor\":%s,\"flat\":%s,\"dist\":%.0f,\"radius\":%.0f,\"gain\":%.4f}\n", t,
+                     quote(vm::name_text(r.sound->name)).c_str(), quote(r.actor ? vm::name_text(r.actor->name) : std::string()).c_str(),
+                     r.no3d ? "true" : "false", dist, r.radius, gain);
     }
 
     // The text lines the run's last frame drew, each marked when a later
@@ -275,6 +298,7 @@ private:
         if (world.particles) {
             std::map<vm::Object*, std::size_t> live;
             std::map<vm::Object*, float> reach;  // farthest live particle from the actor
+            std::map<vm::Object*, std::array<float, 3>> far_at;  // where that particle is
             std::map<vm::Object*, unreal::FireTexture*> fires;  // effects drawn with a fire texture
             std::map<vm::Object*, std::set<std::string>> blends;  // how its emitters blend
             for (const auto& d : world.particles->draws()) {
@@ -290,7 +314,10 @@ private:
                         const float dk = p.location[k] - at.elems[k].as_float();
                         d2 += dk * dk;
                     }
-                    far = std::max(far, std::sqrt(d2));
+                    if (std::sqrt(d2) >= far) {
+                        far = std::sqrt(d2);
+                        far_at[d.actor] = {p.location[0], p.location[1], p.location[2]};
+                    }
                 }
                 reach[d.actor] = far;
             }
@@ -305,6 +332,10 @@ private:
                               n, reach[a], age, level_actors_.count(a->name) ? "true" : "false");
                 line += b;
                 line.pop_back();
+                if (auto fa = far_at.find(a); fa != far_at.end()) {
+                    std::snprintf(b, sizeof b, ",\"far_at\":[%.0f,%.0f,%.0f]", fa->second[0], fa->second[1], fa->second[2]);
+                    line += b;
+                }
                 line += ",\"blends\":[";
                 bool first_blend = true;
                 for (const auto& bl : blends[a]) line += (first_blend ? "" : ",") + quote(bl), first_blend = false;

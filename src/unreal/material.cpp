@@ -70,7 +70,13 @@ std::optional<ResolvedMaterial> resolve_material(PackageSet& set, const Package&
         ObjectRef next = 0;
         if (iequals(cls, "Shader")) {
             next = props->get_object("Diffuse");
-            if (props->get_object("Opacity") && out.blend == BlendMode::Opaque) out.blend = BlendMode::Masked;
+            if (const ObjectRef opacity = props->get_object("Opacity")) {
+                if (out.blend == BlendMode::Opaque) out.blend = BlendMode::Masked;
+                if (!out.opacity && opacity != next) {  // the same texture already carries its alpha
+                    std::string ignored;
+                    if (auto o = resolve_material(set, *p, opacity, ignored)) out.opacity = o->texture;
+                }
+            }
         } else if (iequals(cls, "Combiner")) {
             next = props->get_object("Material1");
             if (!next) next = props->get_object("Material2");
@@ -191,6 +197,25 @@ std::optional<RgbaImage> load_texture(PackageSet& set, ObjectHandle texture, std
     img.rgba = std::move(*rgba);
     img.masked = tex->masked;
     img.alpha = tex->alpha;
+    return img;
+}
+
+std::optional<RgbaImage> load_texture(PackageSet& set, const ResolvedMaterial& material, std::string& error) {
+    auto img = load_texture(set, material.texture, error);
+    if (!img || !material.opacity || img->fire) return img;
+    if (material.opacity.pkg == material.texture.pkg && material.opacity.ref == material.texture.ref) return img;
+    std::string opacity_error;
+    const auto mask = load_texture(set, material.opacity, opacity_error);
+    if (!mask || mask->width <= 0 || mask->height <= 0) return img;
+    // UE2's Shader takes its alpha from the Opacity material's alpha channel,
+    // sampled at the same texture coordinates (so sizes need not match).
+    for (int y = 0; y < img->height; ++y)
+        for (int x = 0; x < img->width; ++x) {
+            const int mx = x * mask->width / img->width, my = y * mask->height / img->height;
+            img->rgba[(static_cast<std::size_t>(y) * img->width + x) * 4 + 3] =
+                mask->rgba[(static_cast<std::size_t>(my) * mask->width + mx) * 4 + 3];
+        }
+    img->masked = true;
     return img;
 }
 

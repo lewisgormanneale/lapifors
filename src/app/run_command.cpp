@@ -150,7 +150,7 @@ private:
         if (material->source) {
             std::string error;
             if (auto m = unreal::resolve_material(rt_.packages(), *material->source.pkg, material->source.ref, error)) {
-                if (auto img = unreal::load_texture(rt_.packages(), m->texture, error)) {
+                if (auto img = unreal::load_texture(rt_.packages(), *m, error)) {
                     t.id = r_.add_texture(img->rgba, img->width, img->height);
                     fire_.add(*img, t.id);
                     t.masked = img->masked;
@@ -1329,17 +1329,18 @@ int run_run(std::span<char*> args_in) {
                     // The world part way from the last tick to the next one
                     // (drawn a tick behind, so always between two real ticks).
                     // A skipped cutscene that the game makes unskippable runs
-                    // on unseen (GameEngine::tick): the screen stays black
-                    // until it is over, so a skip is a plain cut.
+                    // on unseen (GameEngine::tick): the world is not drawn
+                    // until it is over, only the HUD, which shows the game's
+                    // bypass hourglass on black as for any skipped cutscene.
                     render::Mat4 vp{};
                     if (!engine.fast_forwarding()) {
                         engine.begin_blend(static_cast<float>(pending / kTick));
                         vp = level.queue(engine, pw, ph);
                         if (engine.dev_tools().show_collision) level.queue_debug_shapes(engine);
                         engine.end_blend();
-                        engine.draw(width, height, frame);
-                        draw2d.draw(frame);
                     }
+                    engine.draw(width, height, frame);
+                    draw2d.draw(frame);
                     if (!renderer->render_frame(vp, black, error)) {
                         std::fprintf(stderr, "lapifors run: %s\n", error.c_str());
                         rc = 1;

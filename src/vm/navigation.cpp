@@ -616,6 +616,33 @@ void World::check_sight() {
     }
 }
 
+Object* World::local_view_target() {
+    static Class* player_controller = nullptr;
+    if (!player_controller) player_controller = rt.find_class("Engine.PlayerController");
+    if (!player_controller) return nullptr;
+    auto usable = [&](Object* c) {
+        return c && !prop(c, "bDeleteMe").as_bool() && prop(c, "Player").o && c->is_a(player_controller);
+    };
+    if (!usable(local_player_) || std::find(actors.begin(), actors.end(), local_player_) == actors.end()) {
+        local_player_ = nullptr;
+        for (Object* c : actors)
+            if (usable(c)) {
+                local_player_ = c;
+                break;
+            }
+    }
+    if (!local_player_) return nullptr;
+    Object* view = prop(local_player_, "ViewTarget").o;
+    if (!view || prop(view, "bDeleteMe").as_bool()) view = prop(local_player_, "Pawn").o;
+    return view ? view : local_player_;
+}
+
+bool World::owned_by(Object* actor, Object* owner) {
+    for (int depth = 0; actor && depth < 64; ++depth, actor = prop(actor, "Owner").o)
+        if (actor == owner) return true;
+    return false;
+}
+
 // Unreal's AActor::PlayerCanSeeMe / TestCanSeeMe: some player's view target
 // is the actor, or the actor is close enough for its size (distance squared
 // under 100000 x (its larger collision size + 3.6)) with a clear line from

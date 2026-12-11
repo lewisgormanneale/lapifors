@@ -13,7 +13,7 @@ const unreal::RgbaImage* SoftwareCanvas::image(Object* material) {
         if (material->source) {
             std::string error;
             if (auto m = unreal::resolve_material(rt_.packages(), *material->source.pkg, material->source.ref, error))
-                img = unreal::load_texture(rt_.packages(), m->texture, error);
+                img = unreal::load_texture(rt_.packages(), *m, error);
             if (!img && rt_.log) rt_.log("canvas texture " + name_text(material->name) + ": " + error);
         }
         it = images_.emplace(material, std::move(img)).first;

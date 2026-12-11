@@ -841,6 +841,8 @@ int run_vm(std::span<char*> args) {
                 std::fprintf(stderr, "lapifors vm: cannot write %s\n", observe_file.c_str());
                 return 1;
             }
+            if (observer.active())
+                engine.on_sound = [&](const vm::SoundRequest& r) { observer.sound(observe_t, rt, r, engine.sound().listener()); };
             if (!engine.start(path_from_utf8(args[2]), error)) {
                 std::fprintf(stderr, "lapifors vm: %s\n", error.c_str());
                 return 1;

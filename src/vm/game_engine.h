@@ -144,6 +144,8 @@ public:
     // pulls samples from it on its own thread.
     media::Mixer& mixer() { return mixer_; }
     SoundSystem& sound() { return sound_; }
+    // Told of every sound a script starts (for the test observer).
+    std::function<void(const SoundRequest&)> on_sound;
     // Observers of the music the game starts and stops (it plays through the
     // mixer either way).
     std::function<void(int handle, const media::AudioClip&, float fade_in, bool loop)> on_music_play;

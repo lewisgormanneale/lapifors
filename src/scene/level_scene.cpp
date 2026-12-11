@@ -106,9 +106,9 @@ public:
     // picture do not switch with it).
     int texture(const ResolvedMaterial& m, std::string& error) {
         const bool keep_alpha = !(m.blend == BlendMode::Opaque || m.blend == BlendMode::Modulated);
-        const TextureKey tkey{m.texture, m.pan_u, m.pan_v, m.material_switch, keep_alpha};
+        const TextureKey tkey{m.texture, m.pan_u, m.pan_v, m.material_switch, keep_alpha, m.opacity};
         if (auto it = textures_.find(tkey); it != textures_.end()) return it->second;
-        auto img = load_texture(set_, m.texture, error);
+        auto img = load_texture(set_, m, error);
         if (!img) return -1;
         if (m.blend == BlendMode::Opaque || m.blend == BlendMode::Modulated) {
             for (std::size_t i = 3; i < img->rgba.size(); i += 4) img->rgba[i] = 255;
@@ -419,7 +419,9 @@ private:
         float pan_u = 0, pan_v = 0;
         ObjectHandle via_switch;
         bool keep_alpha = false;
+        ObjectHandle opacity;
         bool operator<(const TextureKey& o) const {
+            if (opacity < o.opacity || o.opacity < opacity) return opacity < o.opacity;
             if (texture < o.texture || o.texture < texture) return texture < o.texture;
             if (pan_u != o.pan_u) return pan_u < o.pan_u;
             if (pan_v != o.pan_v) return pan_v < o.pan_v;

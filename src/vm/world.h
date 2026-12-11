@@ -291,6 +291,11 @@ struct World {
     void update_zone(Object* actor, bool quiet = false);
     // Actor.PlayerCanSeeMe: whether some player's view can see the actor.
     bool player_can_see(Object* actor);
+    // The local player's view target (APlayerController::GetViewTarget:
+    // ViewTarget, else its Pawn, else the controller), or null.
+    Object* local_view_target();
+    // AActor::IsOwnedBy: the actor or one of its Owners is `owner`.
+    bool owned_by(Object* actor, Object* owner);
     // SetCollision/SetCollisionSize: touch and untouch at once.
     void touch_now(Object* actor);
     bool find_spot(Object* actor, unreal::Vec3& spot);
@@ -303,6 +308,7 @@ struct World {
 private:
     bool ticked_ = false;
     Class* player_controller_class_ = nullptr;
+    Object* local_player_ = nullptr;  // cache for local_view_target
     Class* controller_class_ = nullptr;
     std::map<std::pair<Class*, NameId>, Property*> prop_cache_;
     // Sequence lengths by mesh object: frames and frames per second.

@@ -250,7 +250,9 @@ EXPRS = {
     "effects-settle": r"effects-settle\s+([\d.]+)" + _OPT,
     "pawn-class": r"pawn-class\s+(\S+)" + _OPT,
     "effect": r"effect\s+(\S+)\s+(\d+)(?:\s+reach\s+([\d.]+))?" + _OPT,
+    "effect-tip": r"effect-tip\s+(\S+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([\d.]+)" + _OPT,
     "no-effect": r"no-effect\s+(\S+)" + _OPT,
+    "sound-gain": r"sound-gain\s+(\S+)\s+(\S+)\s+(<=|>=|<|>)\s+([-\d.]+)(?:\s+beyond\s+([\d.]+))?(?:\s+radius\s+([\d.]+))?" + _OPT,
     "fire-texture": r"fire-texture\s+(\S+)" + _OPT,
     "effect-blend": r"effect-blend\s+(\S+)\s+(\S+)" + _OPT,
     "text": r"text\s+/(.+)/",
@@ -485,6 +487,36 @@ def check(c: Check, log: Log) -> None:
         ok = best[2] is not None and best[0] >= need and best[1] >= need_reach
         detail = (f"{best[0]} live particles reaching {best[1]:.0f} units at {best[2]:.1f} s" if best[2] is not None
                   else "never seen with live particles")
+    elif verb == "effect-tip":
+        # The effect's farthest live particle comes within R of a point: it
+        # reaches the right place, not only far enough.
+        want, radius = [float(g[1]), float(g[2]), float(g[3])], float(g[4])
+        best = None
+        for s in log.samples:
+            if not in_span(s["t"], times):
+                continue
+            for e in s.get("effects", []):
+                if (ieq(e["class"], g[0]) or ieq(e["actor"], g[0])) and "far_at" in e:
+                    d = sum((a - b) ** 2 for a, b in zip(e["far_at"], want)) ** 0.5
+                    if best is None or d < best[0]:
+                        best = (d, e["far_at"], s["t"])
+        ok = best is not None and best[0] <= radius
+        detail = (f"farthest particle at ({best[1][0]:.0f},{best[1][1]:.0f},{best[1][2]:.0f}), {best[0]:.0f} units from the point at {best[2]:.1f} s"
+                  if best else "never seen with live particles")
+    elif verb == "sound-gain":
+        # Every start of a sound (name prefix) by actors (name prefix), at
+        # least `beyond` units from the listener, compared by its starting
+        # gain: the loudest for <, <=, the quietest for >, >=.
+        snd, actor, op, value = g[0].lower(), g[1].lower(), g[2], float(g[3])
+        beyond = float(g[4]) if g[4] else 0.0
+        seen = [e for e in log.kinds("sound") if in_span(e["t"], times) and e["sound"].lower().startswith(snd)
+                and (not g[5] or abs(e.get("radius", 0) - float(g[5])) < 0.5)
+                and e["actor"].lower().startswith(actor) and (e["dist"] >= beyond or (beyond == 0 and e["dist"] < 0))]
+        pick = (max if op in ("<", "<=") else min)(seen, key=lambda e: e["gain"]) if seen else None
+        ok = pick is not None and cmp(pick["gain"], op, value)
+        detail = (f"{len(seen)} starts; {'loudest' if op in ('<', '<=') else 'quietest'} {pick['gain']:.3f} "
+                  f"({pick['sound']} by {pick['actor']}, {pick['dist']:.0f} units{', flat' if pick['flat'] else ''}, {pick['t']:.1f} s)"
+                  if pick else "never started")
     elif verb == "no-effect":
         seen = [(s["t"], e["particles"]) for s in log.samples if in_span(s["t"], times)
                 for e in s.get("effects", []) if ieq(e["class"], g[0]) or ieq(e["actor"], g[0])]

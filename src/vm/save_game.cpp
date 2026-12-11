@@ -615,11 +615,17 @@ bool World::load_game(const std::filesystem::path& file, const std::filesystem::
                     if (latent == kLatentMoveTo || latent == kLatentMoveToward) restarted_moves.push_back(o);
                 }
         }
+        // Saves from before "Name#N" wrote a shadowing property under its
+        // plain name again: the second time a plain name and index come up,
+        // it is the second property of that name.
+        std::map<std::pair<std::string, std::int32_t>, int> plain_seen;
         for (std::uint32_t n = 0; n < props && !r.bad; ++n) {
-            const std::string name = r.str();
+            std::string name = r.str();
             const std::int32_t index = r.i32();
             Value v = read_value(r, objects);
             if (!o || !o->cls) continue;
+            if (name.find('#') == std::string::npos)
+                if (const int nth = ++plain_seen[{name, index}]; nth > 1) name += "#" + std::to_string(nth);
             Property* p = saved_property(*o->cls, name);
             if (p && index >= 0 && index < p->array_dim) rt.property_ref(o, *p, index) = std::move(v);
         }

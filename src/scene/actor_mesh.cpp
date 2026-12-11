@@ -1,5 +1,6 @@
 #include "scene/actor_mesh.h"
 
+#include <array>
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -31,7 +32,15 @@ std::optional<ActorMesh> build(PackageSet& set, ObjectHandle handle, const Skele
         mesh->scale);
     const render::Mat4 shift = render::unreal_transform({-mesh->origin[0], -mesh->origin[1], -mesh->origin[2]}, {0, 0, 0}, {1, 1, 1});
     out.local = render::multiply(rs, shift);
-    out.local_without_origin = rs;
+    {
+        // Bottom-aligned: the origin still shifts the mesh across, only its
+        // height is left out (Engine.dll USkeletalMeshInstance::MeshToWorld
+        // 0x104e88de adds the X and Y of the turned origin, then Z only when
+        // the mesh is not bottom-aligned).
+        std::array<float, 3> across = render::transform_direction(rs, {-mesh->origin[0], -mesh->origin[1], -mesh->origin[2]});
+        across[2] = 0;
+        out.local_without_origin = render::multiply(render::unreal_transform(across, {0, 0, 0}, {1, 1, 1}), rs);
+    }
     if (!points.empty()) {
         out.bottom = 1e30f;
         for (const Vec3& p : points) out.bottom = std::min(out.bottom, render::transform_point(out.local, p)[2]);
@@ -109,7 +118,7 @@ std::optional<ActorMaterial> load_actor_material(PackageSet& set, ObjectHandle m
     }
     auto r = resolve_material(set, *material.pkg, material.ref, error);
     if (!r) return std::nullopt;
-    auto img = load_texture(set, r->texture, error);
+    auto img = load_texture(set, *r, error);
     if (!img) return std::nullopt;
     ActorMaterial out;
     out.name = r->texture.pkg->object_path(r->texture.ref);
