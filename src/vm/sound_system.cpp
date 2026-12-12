@@ -262,7 +262,7 @@ void SoundSystem::update(World* world, const Listener& listener, float dt,
     std::erase_if(music_, [&](const auto& e) { return !mixer_.playing(e.first); });
 
     // Actors' ambient sounds: on while the listener is within earshot.
-    std::map<Object*, int> wanted;
+    ObjectMap<int> wanted;
     if (world) {
         const float ambient_scale = settings_.ambient_volume;
         for (Object* a : world->actors) {

@@ -37,7 +37,7 @@ public:
 private:
     World& world_;
     Class* class_ = nullptr;
-    std::map<Object*, std::unique_ptr<Surface>> surfaces_;
+    ObjectMap<std::unique_ptr<Surface>> surfaces_;
     std::mt19937 random_{777};
     Surface* surface(Object* fluid);
     void disturb(Surface& s, int x, int y, float strength, float radius);

@@ -646,6 +646,7 @@ struct Runtime::Impl {
     Object* new_object(Class* cls, Object* outer, NameId name, bool apply_defaults = true) {
         heap.emplace_back();
         Object* o = &heap.back();
+        o->serial = heap.size() - 1;  // objects are never freed: the heap only grows
         o->cls = cls;
         o->outer = outer;
         o->name = name;
@@ -681,7 +682,7 @@ struct Runtime::Impl {
     Class* actor_class = nullptr;
     bool looked_for_actor = false;
     void instance_subobjects(Object* o, bool copy_templates, int depth = 0) {
-        std::map<Object*, Object*> copies;
+        ObjectMap<Object*> copies;
         auto is_template = [&](const Object* t) {
             return copy_templates && t && t != o && t->outer && t->outer->as_class && o->cls->is_a(t->outer->as_class);
         };

@@ -21,7 +21,7 @@ public:
 private:
     const unreal::RgbaImage* image(Object* material);
     Runtime& rt_;
-    std::map<Object*, std::optional<unreal::RgbaImage>> images_;
+    ObjectMap<std::optional<unreal::RgbaImage>> images_;
 };
 
 }  // namespace lapifors::vm

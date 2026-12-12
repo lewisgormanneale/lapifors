@@ -185,7 +185,7 @@ struct Reader {
 struct ObjectTable {
     Runtime& rt;
     const unreal::Package* level_package;
-    const std::map<Object*, std::string>& engine_objects;
+    const ObjectMap<std::string>& engine_objects;
     std::vector<Object*> objects;
     std::unordered_map<Object*, std::int32_t> index;
     std::vector<Object*> pending;  // full objects whose values are not walked yet
@@ -302,7 +302,7 @@ Struct* find_code(Runtime& rt, const std::string& path) {
 
 }  // namespace
 
-bool World::save_game(const std::filesystem::path& file, const std::map<Object*, std::string>& engine_objects,
+bool World::save_game(const std::filesystem::path& file, const ObjectMap<std::string>& engine_objects,
                       [[maybe_unused]] std::string& error) {  // write errors come from save_files_settled()
     const unreal::Package* pkg = rt.packages().get(map_name);
     ObjectTable t{rt, pkg, engine_objects, {}, {}, {}};

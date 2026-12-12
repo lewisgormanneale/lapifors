@@ -70,7 +70,7 @@ private:
 
     Runtime& rt_;
     std::vector<Row> rows_;
-    std::map<Object*, const Row*> controls_;
+    ObjectMap<const Row*> controls_;
     bool showing_ = false;  // the controls Lapifors added, by object
 };
 

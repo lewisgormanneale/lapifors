@@ -259,13 +259,13 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
         raster.clear_depth();
     }
     draw_level(vp);
-    std::map<vm::Object*, std::optional<scene::ActorModel>> models;
+    vm::ObjectMap<std::optional<scene::ActorModel>> models;
     std::map<std::tuple<const unreal::Package*, unreal::ObjectRef, std::uint32_t>, std::optional<scene::ActorMaterial>> materials;
     std::vector<std::vector<render::Vertex>> posed;
     std::size_t drawn = 0;
-    std::map<vm::Object*, std::pair<render::Mat4, std::vector<unreal::BoneTransform>>> placed;
+    vm::ObjectMap<std::pair<render::Mat4, std::vector<unreal::BoneTransform>>> placed;
     std::vector<unreal::BoneTransform> bones;
-    std::map<vm::Object*, std::optional<std::vector<scene::StaticMeshPart>>> static_parts;
+    vm::ObjectMap<std::optional<std::vector<scene::StaticMeshPart>>> static_parts;
     const auto draw_actor = [&](vm::Object* a) {
         if (!actor_drawn(rt, a)) return;
         if (rt.prop(a, "DrawType").as_int() == 8) {
@@ -409,8 +409,8 @@ bool save_world_shot(vm::Runtime& rt, vm::GameEngine& engine, const std::string&
         vm::camera_axes(v.rotation[1], v.rotation[0], right, up);
         std::vector<render::Vertex> verts;
         std::vector<std::uint32_t> indices;
-        std::map<std::pair<vm::Object*, render::Blend>, std::optional<scene::ActorMaterial>> textures;
-        std::map<vm::Object*, std::optional<std::vector<scene::StaticMeshPart>>> meshes;
+        vm::ObjectMap<std::optional<scene::ActorMaterial>, std::pair<vm::Object*, render::Blend>> textures;
+        vm::ObjectMap<std::optional<std::vector<scene::StaticMeshPart>>> meshes;
         std::map<unreal::ObjectHandle, std::optional<scene::ActorMaterial>> mesh_materials;
         for (const auto& d : engine.world().particles->draws()) {
             if (d.particles.empty()) continue;
@@ -1169,7 +1169,7 @@ int run_vm(std::span<char*> args) {
             if (actors) {
                 // What `lapifors run` draws for actors with a skeletal mesh:
                 // each mesh once, with its size, to check it loads and scales.
-                std::map<vm::Object*, std::size_t> users;
+                vm::ObjectMap<std::size_t> users;
                 for (vm::Object* a : engine.world().actors)
                     if (!rt.prop(a, "bDeleteMe").as_bool() && rt.prop(a, "DrawType").as_int() == 2)
                         if (vm::Object* m = rt.prop(a, "Mesh").o) ++users[m];

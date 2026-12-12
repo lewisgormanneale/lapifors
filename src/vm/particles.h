@@ -71,7 +71,7 @@ public:
 private:
     World& world_;
     Class* emitter_class_ = nullptr;
-    std::map<Object*, std::unique_ptr<State>> states_;  // by ParticleEmitter
+    ObjectMap<std::unique_ptr<State>> states_;  // by ParticleEmitter
     std::mt19937 random_{12345};
     State& state(Object* emitter, Object* actor);
     void update(State& s, float dt);

@@ -241,8 +241,8 @@ void GameEngine::accept_travel(const TravelInfo& travel) {
     rt_.call(carrier, "TravelPostAccept", {});
 }
 
-std::map<Object*, std::string> GameEngine::engine_objects() const {
-    std::map<Object*, std::string> out;
+ObjectMap<std::string> GameEngine::engine_objects() const {
+    ObjectMap<std::string> out;
     if (viewport_) out[viewport_] = "Viewport";
     if (master_) out[master_] = "InteractionMaster";
     if (console_) out[console_] = "Console";

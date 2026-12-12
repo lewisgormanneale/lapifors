@@ -128,8 +128,8 @@ private:
     World* world_ = nullptr;
     float time_ = 0;
     std::map<int, Voice> voices_;                    // effects and ambient loops, by voice id
-    std::map<std::pair<Object*, int>, int> slots_;   // (actor, slot) -> voice id
-    std::map<Object*, int> ambients_;                // actor -> voice id
+    ObjectMap<int, std::pair<Object*, int>> slots_;   // (actor, slot) -> voice id
+    ObjectMap<int> ambients_;                // actor -> voice id
     std::map<int, float> music_;                     // voice id -> its own gain
     bool paused_ = false;
     std::vector<int> held_;                          // voices held by pause_all

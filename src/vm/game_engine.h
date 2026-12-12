@@ -169,7 +169,7 @@ private:
     // Saved games (as the original engine's): a save the player controller
     // queued (bQueuedToSaveGame, iSaveSlotID) is written after the tick, and
     // "open ?load=N" loads slot N in place of the level.
-    std::map<Object*, std::string> engine_objects() const;
+    ObjectMap<std::string> engine_objects() const;
     void save_queued_game();
     TravelInfo collect_travel();
     void accept_travel(const TravelInfo& travel);
@@ -253,7 +253,7 @@ private:
     Object* player_ = nullptr;
     std::string pending_travel_;
     // Decoded game sounds, by Sound object (nullopt: could not be decoded).
-    std::map<const Object*, media::Mixer::Clip> sounds_;
+    ObjectMap<media::Mixer::Clip, const Object*> sounds_;
     media::Mixer::Clip sound_clip(Object* sound);
     // Decoded songs by lower-case name, and the handles still playing
     // (true: a stab, which plays over the song rather than replacing it).
