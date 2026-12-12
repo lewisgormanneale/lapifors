@@ -240,7 +240,7 @@ private:
         }
         return it->second.get();
     }
-    std::map<vm::Object*, std::shared_ptr<unreal::FireTexture>> fire_textures_;
+    vm::ObjectMap<std::shared_ptr<unreal::FireTexture>> fire_textures_;
     static bool is_effect(vm::Runtime&, vm::Object* a) { return is_a_named(a, "Emitter") || is_a_named(a, "Projectile"); }
 
     static std::string vec(const vm::Value& v) {
@@ -296,11 +296,11 @@ private:
         // Effects: each Emitter actor with particles alive, how many and how
         // long it has been followed; map-placed ones are marked.
         if (world.particles) {
-            std::map<vm::Object*, std::size_t> live;
-            std::map<vm::Object*, float> reach;  // farthest live particle from the actor
-            std::map<vm::Object*, std::array<float, 3>> far_at;  // where that particle is
-            std::map<vm::Object*, unreal::FireTexture*> fires;  // effects drawn with a fire texture
-            std::map<vm::Object*, std::set<std::string>> blends;  // how its emitters blend
+            vm::ObjectMap<std::size_t> live;
+            vm::ObjectMap<float> reach;  // farthest live particle from the actor
+            vm::ObjectMap<std::array<float, 3>> far_at;  // where that particle is
+            vm::ObjectMap<unreal::FireTexture*> fires;  // effects drawn with a fire texture
+            vm::ObjectMap<std::set<std::string>> blends;  // how its emitters blend
             for (const auto& d : world.particles->draws()) {
                 if (!d.actor) continue;
                 if (!d.particles.empty()) blends[d.actor].insert(blend_name(d.blend));

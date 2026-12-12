@@ -81,7 +81,7 @@ struct World {
     // The same against the level's own geometry only (BSP, meshes, terrain).
     std::optional<unreal::BspHit> trace_level(const unreal::Vec3& start, const unreal::Vec3& end) const;
     // Whether two actors' collision cylinders overlap (as of the last tick).
-    bool touching(Object* a, Object* b) const { return touching_.count(a < b ? std::make_pair(a, b) : std::make_pair(b, a)) > 0; }
+    bool touching(Object* a, Object* b) const { return touching_.count(object_pair(a, b)) > 0; }
     // The material a trace hit (a static mesh section's or BSP surface's), if known.
     Object* hit_material(const unreal::BspHit& hit);
     bool begun_play = false;       // spawning runs begin-play events only after this
@@ -97,7 +97,7 @@ struct World {
     // `engine_objects` and found again by those names when loading.
     // The level is read at once; compressing and writing the file happen in
     // the background (see save_files_settled).
-    bool save_game(const std::filesystem::path& file, const std::map<Object*, std::string>& engine_objects, std::string& error);
+    bool save_game(const std::filesystem::path& file, const ObjectMap<std::string>& engine_objects, std::string& error);
     // Restores a saved level into this (new, empty) World: the map is read
     // afresh from `maps_dir` and its objects take the saved values; then
     // every actor gets PostLoadGame(true).
@@ -119,11 +119,11 @@ struct World {
         bool looping = false, playing = false;
         float tween = 0;  // seconds of blending in left before frame 0 plays (PlayAnim/TweenAnim TweenTime)
     };
-    std::map<Object*, Anim> anims;  // channel 0
+    ObjectMap<Anim> anims;  // channel 0
     // Lumos surfaces drawn see-through this frame, by actor: their opacity
     // (AActor::SetOpacity), 0..1. See World::update_lumos.
-    std::map<Object*, float> lumos_opacity;
-    std::map<std::pair<Object*, int>, Anim> channel_anims;  // the other channels
+    ObjectMap<float> lumos_opacity;
+    ObjectMap<Anim, std::pair<Object*, int>> channel_anims;  // the other channels
     // How a channel above 0 blends over the ones below (AnimBlendParams): its
     // weight, the bone whose subtree it moves (None: the whole skeleton), and
     // a fade toward a target weight (AnimBlendToAlpha).
@@ -132,14 +132,14 @@ struct World {
         NameId bone = 0;
         float target = 0, rate = 0;  // weight per second while fading
     };
-    std::map<std::pair<Object*, int>, ChannelBlend> channel_blends;
+    ObjectMap<ChannelBlend, std::pair<Object*, int>> channel_blends;
     // Turns scripts give bones on top of their animation (SetBoneRotation):
     // the rotator (Unreal units) and its weight, by actor and bone.
     struct BoneTurn {
         int pitch = 0, yaw = 0, roll = 0;
         float alpha = 0;
     };
-    std::map<std::pair<Object*, NameId>, BoneTurn> bone_turns;
+    ObjectMap<BoneTurn, std::pair<Object*, NameId>> bone_turns;
     // Where a bone of an actor's skeletal mesh is now, in the world (its
     // animation posed, the mesh placed as it is drawn): origin and X/Y/Z
     // axes. False when the actor has no such bone.
@@ -157,9 +157,9 @@ struct World {
         std::shared_ptr<const unreal::LipSync> lip;
         float time = 0;
     };
-    std::map<Object*, Speech> speech;
+    ObjectMap<Speech> speech;
     void start_speech(Object* actor, Object* sound);
-    std::map<Object*, std::shared_ptr<const unreal::LipSync>> lip_syncs;  // by sound; null: none
+    ObjectMap<std::shared_ptr<const unreal::LipSync>> lip_syncs;  // by sound; null: none
     // Starts `sequence` on an actor (play_rate 1 is the sequence's own speed);
     // false when the actor's mesh has no such sequence.
     bool play_anim(Object* actor, NameId sequence, float play_rate, bool loop, int channel = 0, float tween = 0);
@@ -174,7 +174,7 @@ struct World {
     bool anim_in_group(Object* actor, int channel, NameId group);
     // Animation sets linked to an actor at run time (LinkSkelAnim), searched
     // after its mesh's own; and a sequence's frames and fps from either.
-    std::map<Object*, std::vector<Object*>> linked_anims;
+    ObjectMap<std::vector<Object*>> linked_anims;
     const std::pair<float, float>* find_sequence(Object* actor, NameId sequence);
     const std::map<std::string, std::pair<float, float>>& anim_set_sequences(Object* set);
     // Seconds until a non-looping animation ends (0 when none plays).
@@ -208,7 +208,7 @@ struct World {
         NameId event = 0;   // AddNotify: the actor's event to call
         Object* object = nullptr;  // AddNotifyObj: the AnimNotify
     };
-    std::map<Object*, std::vector<AnimNotifyEntry>> anim_notifies;
+    ObjectMap<std::vector<AnimNotifyEntry>> anim_notifies;
     void add_anim_notify(Object* actor, const AnimNotifyEntry& e) { anim_notifies[actor].push_back(e); }
     void add_notify_object(Object* actor, Object* notify);
 
@@ -264,7 +264,7 @@ struct World {
     // keyframe move ends.
     void wait_for_interpolation(Object* mover);
     // Actors attached to another's bone (AttachToBone), and placing them.
-    std::map<Object*, Object*> bone_attachments;
+    ObjectMap<Object*> bone_attachments;
     void place_bone_attachments();
     // Skeletons (bones.cpp): an actor's bone (None: the root) posed as it is
     // now, in the world, as a matrix (origin and unit axes); its turn
@@ -312,12 +312,12 @@ private:
     Class* controller_class_ = nullptr;
     std::map<std::pair<Class*, NameId>, Property*> prop_cache_;
     // Sequence lengths by mesh object: frames and frames per second.
-    std::map<Object*, std::map<std::string, std::pair<float, float>>> sequences_;
+    ObjectMap<std::map<std::string, std::pair<float, float>>> sequences_;
     const std::map<std::string, std::pair<float, float>>& sequences(Object* mesh);
-    std::map<Object*, std::map<std::string, std::pair<float, float>>> anim_sets_;
+    ObjectMap<std::map<std::string, std::pair<float, float>>> anim_sets_;
     // Each sequence's groups (lower case), by mesh or animation set, then sequence.
-    std::map<Object*, std::map<std::string, std::vector<std::string>>> sequence_groups_;
-    std::map<Object*, int> finish_anim_waits_;  // actors in FinishAnim, by channel
+    ObjectMap<std::map<std::string, std::vector<std::string>>> sequence_groups_;
+    ObjectMap<int> finish_anim_waits_;  // actors in FinishAnim, by channel
     const unreal::Package* level_pkg_ = nullptr;
     std::vector<Object*> colliders_;
     std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> collider_cells_;
@@ -335,7 +335,7 @@ private:
     mutable int mover_kind_ = 0;
     std::vector<Object*> collision_materials_;  // static mesh materials by triangle tag - 1
     void tick_anims(float dt);
-    std::set<Object*> notifies_asked_;
+    ObjectSet<> notifies_asked_;
     void ask_anim_notifys(Object* actor);
     void fire_anim_notify(Object* actor, const AnimNotifyEntry& e);
     float notify_fraction(Object* actor, const AnimNotifyEntry& e);
@@ -357,7 +357,7 @@ private:
     // reaches nothing: two shapes further apart than the sum of theirs
     // cannot overlap (touch_shapes_overlap), so most pairs need no shape.
     static float touch_reach(const CollisionProps& c);
-    void apply_touching(std::set<std::pair<Object*, Object*>> now);
+    void apply_touching(ObjectPairSet now);
     struct Guard {
         bool& flag;
         explicit Guard(bool& f) : flag(f) { flag = true; }
@@ -369,10 +369,10 @@ private:
     bool phys_logged(Object* a);
     std::size_t next_actor_number_ = 0;  // spawned actors' names: Class + number
     bool collides_as_cylinder(Object* o);
-    std::set<std::pair<Object*, Object*>> touching_;
-    std::map<Object*, unreal::Vec3> last_location_;
+    ObjectPairSet touching_;
+    ObjectMap<unreal::Vec3> last_location_;
     bool touching_primed_ = false;  // update_touching has run once in this level  // for touch tests: who moved
-    std::set<std::pair<Object*, Object*>> bumped_;  // pairs in blocking contact
+    ObjectPairSet bumped_;  // pairs in blocking contact
     // Movers (see mover.cpp): their collision in their own space, the ones in
     // the level, pawns walking into one this tick and last tick, and the
     // movers whose state code waits in FinishInterpolation.
@@ -381,8 +381,8 @@ private:
     mutable std::unordered_map<const Object*, std::shared_ptr<MoverShape>> mover_shapes_;
     std::vector<Object*> movers_;
     mutable Class* mover_class_ = nullptr;
-    std::set<std::pair<Object*, Object*>> mover_contacts_, mover_contacts_now_;
-    std::set<Object*> waiting_interpolation_;
+    ObjectPairSet mover_contacts_, mover_contacts_now_;
+    ObjectSet<> waiting_interpolation_;
     const MoverShape* mover_shape(const Object* m) const;
     MoverPose mover_pose(const Object* m) const;
     bool encroaches(const MoverShape& shape, const MoverPose& pose, Object* other) const;
@@ -416,9 +416,9 @@ private:
         unreal::Vec3 destination{};
         float offset = 0, timer = 0, best = 1e30f, stuck = 0;
     };
-    std::map<Object*, Move> moves_;               // by controller
-    std::map<Object*, bool> moving_anim_;         // pawns playing a movement animation
-    std::map<Object*, float> landing_wait_;       // WaitForLanding: seconds waited
+    ObjectMap<Move> moves_;               // by controller
+    ObjectMap<bool> moving_anim_;         // pawns playing a movement animation
+    ObjectMap<float> landing_wait_;       // WaitForLanding: seconds waited
     float sight_timer_ = 0;                        // seconds to the next SeePlayer check
     void check_sight();
     std::shared_ptr<NavGraph> nav_;
@@ -432,8 +432,8 @@ private:
     bool ai_moving(Object* pawn) const;  // an AI MoveTo/MoveToward steers it
     void build_mesh_collision(const unreal::Package& pkg, const std::vector<unreal::ObjectRef>& refs);
     struct BonePose;
-    std::map<Object*, std::shared_ptr<const scene::ActorModel>> skeletons_;  // by mesh; null: not skeletal
-    std::map<Object*, std::shared_ptr<BonePose>> bone_poses_;              // by actor
+    ObjectMap<std::shared_ptr<const scene::ActorModel>> skeletons_;  // by mesh; null: not skeletal
+    ObjectMap<std::shared_ptr<BonePose>> bone_poses_;              // by actor
     const BonePose* bone_pose(Object* actor);
     struct VolumeShape;
     // Where a volume's brush sits (volumes.cpp): its world bounds `lo`/`hi`.
@@ -444,11 +444,11 @@ private:
         render::Mat4 rot;
         unreal::Vec3 lo{}, hi{};
     };
-    std::map<Object*, std::shared_ptr<VolumePlace>> volume_places_;
+    ObjectMap<std::shared_ptr<VolumePlace>> volume_places_;
     const VolumePlace& volume_place(Object* volume);
     static unreal::Vec3 place_local(const VolumePlace& place, const unreal::Vec3& point, bool direction = false);
     bool shape_contains(const VolumeShape& shape, const VolumePlace& place, const unreal::Vec3& point);
-    std::map<const Object*, std::shared_ptr<VolumeShape>> volume_shapes_;  // by brush model
+    ObjectMap<std::shared_ptr<VolumeShape>, const Object*> volume_shapes_;  // by brush model
     std::unordered_map<const Object*, const VolumeShape*> volume_shape_by_brush_;
     const VolumeShape* load_volume_shape(Object* brush);
     std::vector<Object*> physics_volumes_;

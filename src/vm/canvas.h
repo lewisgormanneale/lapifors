@@ -115,8 +115,8 @@ private:
     Object* canvas_ = nullptr;
     DrawList* target_ = nullptr;
     int width_ = 0, height_ = 0;
-    std::map<Object*, std::unique_ptr<LoadedFont>> fonts_;
-    std::map<Object*, std::array<float, 2>> sizes_;
+    ObjectMap<std::unique_ptr<LoadedFont>> fonts_;
+    ObjectMap<std::array<float, 2>> sizes_;
     int color_slots_[4] = {-1, -1, -1, -1};  // R, G, B, A within Color
 };
 

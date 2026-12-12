@@ -193,7 +193,7 @@ void World::move_projectile(Object* a, float dt) {
         }
         std::sort(met.begin(), met.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
         for (const auto& [t, o] : met) {
-            const auto pair = a < o ? std::make_pair(a, o) : std::make_pair(o, a);
+            const auto pair = object_pair(a, o);
             if (touching_.count(pair) || prop(o, "bDeleteMe").as_bool()) continue;
             touching_.insert(pair);
             put(along(t));

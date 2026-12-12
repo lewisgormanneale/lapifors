@@ -191,7 +191,7 @@ private:
 
     vm::Runtime& rt_;
     render::Renderer& r_;
-    std::map<vm::Object*, Texture> textures_;
+    vm::ObjectMap<Texture> textures_;
     std::map<const unreal::RgbaImage*, MovieTexture> movies_;
 };
 
@@ -457,7 +457,7 @@ private:
         render::Blend blend = render::Blend::Opaque;
         std::vector<std::uint32_t> indices;
     };
-    std::map<vm::Object*, FluidMesh> fluid_meshes_;
+    vm::ObjectMap<FluidMesh> fluid_meshes_;
 
     // A mesh emitter's static mesh on the GPU, part by part.
     struct MeshPart {
@@ -481,7 +481,7 @@ private:
         }
         return particle_mesh_parts_.emplace(mesh, std::move(parts)).first->second;
     }
-    std::map<vm::Object*, std::vector<MeshPart>> particle_mesh_parts_;
+    vm::ObjectMap<std::vector<MeshPart>> particle_mesh_parts_;
 
     struct ParticleMesh {
         render::MeshId mesh = 0;
@@ -491,8 +491,8 @@ private:
     };
     std::multimap<int, render::MeshId> spare_particle_meshes_;  // by capacity
     std::uint64_t frame_ = 0;
-    std::map<vm::Object*, ParticleMesh> particle_meshes_;
-    std::map<std::pair<vm::Object*, render::Blend>, render::TextureId> particle_textures_;
+    vm::ObjectMap<ParticleMesh> particle_meshes_;
+    vm::ObjectMap<render::TextureId, std::pair<vm::Object*, render::Blend>> particle_textures_;
     std::vector<render::Vertex> particle_vertices_;
 
     // A cylinder of radius 1 from z -1 to 1, drawn from both sides, with
@@ -591,7 +591,7 @@ private:
         float opacity;
     };
     std::vector<LumosDraw> lumos_now_;
-    std::map<std::pair<vm::Object*, std::size_t>, render::MeshId> lumos_meshes_;
+    vm::ObjectMap<render::MeshId, std::pair<vm::Object*, std::size_t>> lumos_meshes_;
     std::vector<render::Vertex> lumos_vertices_;
 
     void queue_lumos() {
@@ -615,7 +615,7 @@ private:
     std::vector<std::pair<vm::Object*, const std::vector<std::size_t>*>> movers_;
     std::map<std::string, const std::vector<std::size_t>*> mover_draws_;  // by lower-case actor name
     bool movers_found_ = false;
-    std::set<vm::Object*> seen_scene_actors_;
+    vm::ObjectSet<> seen_scene_actors_;
 
     std::array<render::MeshId, 3> cylinders_{};
     bool have_cylinders_ = false;
@@ -817,7 +817,7 @@ private:
             default: return std::nullopt;
         }
     }
-    std::map<std::pair<vm::Object*, std::size_t>, render::MeshId> lumos_actor_meshes_;
+    vm::ObjectMap<render::MeshId, std::pair<vm::Object*, std::size_t>> lumos_actor_meshes_;
     FireUploads fire_;  // level, actor and particle textures that are fire textures
     struct StaticPart {
         render::MeshId mesh;
@@ -825,7 +825,7 @@ private:
         std::vector<render::Vertex> vertices;  // kept for Lumos surfaces, which fade per vertex
         std::vector<std::uint32_t> indices;
     };
-    std::map<vm::Object*, std::vector<StaticPart>> static_mesh_parts_;
+    vm::ObjectMap<std::vector<StaticPart>> static_mesh_parts_;
 
     // A material on the GPU, decoded once and shared by every actor using it
     // with the same poly flags. No material draws white.
@@ -937,11 +937,11 @@ private:
             if (pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -r) return true;
         return false;
     }
-    std::map<vm::Object*, render::Mat4> placed_;  // this frame: actor -> mesh to world
+    vm::ObjectMap<render::Mat4> placed_;  // this frame: actor -> mesh to world
     std::vector<vm::Object*> attached_;
     std::vector<unreal::BoneTransform> bones_;
-    std::map<vm::Object*, std::shared_ptr<scene::ActorModel>> models_;
-    std::map<vm::Object*, UploadedActor> actors_;
+    vm::ObjectMap<std::shared_ptr<scene::ActorModel>> models_;
+    vm::ObjectMap<UploadedActor> actors_;
     std::map<std::tuple<const unreal::Package*, unreal::ObjectRef, std::uint32_t>, GpuMaterial> materials_;
     std::map<std::string, std::shared_ptr<media::Movie>> movie_players_;  // by lower-case file name
     std::vector<std::vector<render::Vertex>> posed_;

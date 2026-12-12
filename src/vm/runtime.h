@@ -11,9 +11,12 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "unreal/ini.h"
@@ -126,6 +129,7 @@ struct Class : State {
 
 struct Object {
     Class* cls = nullptr;
+    std::uint64_t serial = 0;  // creation order (ObjectOrder)
     NameId name = 0;
     Object* outer = nullptr;
     std::vector<Value> props;  // cls->num_slots values
@@ -149,6 +153,31 @@ struct Object {
     }
     bool is_a(const Class* c) const { return cls && cls->is_a(c); }
 };
+
+// Objects in the order they were created (None first). Containers keyed by
+// objects use it, so what the engine does in their order (Touch and UnTouch
+// events, animation notifies, moves...) happens in the same order on every
+// run: ordered by address, it changed from run to run with where the memory
+// allocator put each block of objects.
+struct ObjectOrder {
+    static std::uint64_t key(const Object* o) { return o ? o->serial + 1 : 0; }
+    bool operator()(const Object* a, const Object* b) const { return key(a) < key(b); }
+    template <class O, class T>
+        requires std::is_convertible_v<O, const Object*>
+    bool operator()(const std::pair<O, T>& a, const std::pair<O, T>& b) const {
+        if (key(a.first) != key(b.first)) return key(a.first) < key(b.first);
+        if constexpr (std::is_convertible_v<T, const Object*>) return key(a.second) < key(b.second);
+        else return a.second < b.second;
+    }
+};
+template <class V, class K = Object*>
+using ObjectMap = std::map<K, V, ObjectOrder>;
+template <class K = Object*>
+using ObjectSet = std::set<K, ObjectOrder>;
+// An unordered pair of objects, the one created first first.
+using ObjectPair = std::pair<Object*, Object*>;
+using ObjectPairSet = ObjectSet<ObjectPair>;
+inline ObjectPair object_pair(Object* a, Object* b) { return ObjectOrder::key(a) < ObjectOrder::key(b) ? ObjectPair{a, b} : ObjectPair{b, a}; }
 
 class Runtime;
 

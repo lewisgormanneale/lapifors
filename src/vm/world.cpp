@@ -679,7 +679,7 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
                 }
             }
     }
-    std::map<const Object*, std::optional<unreal::StaticMesh>> meshes;
+    ObjectMap<std::optional<unreal::StaticMesh>, const Object*> meshes;
     for (Object* a : actors) {
         if (is_mover(a)) continue;  // movers collide where they are now (mover.cpp)
         Object* mesh = prop(a, "StaticMesh").o;
@@ -1140,7 +1140,7 @@ void World::walk_or_fall(Object* a, float dt) {
             unreal::Vec3 nw{};
             const unreal::Vec3 slid{stop[0] + rx, stop[1] + ry, stop[2]};
             if ((rx != 0 || ry != 0) && sweep(stop, rx, ry, n2, who2) > 1 && !blocked(slid, tw, nw)) target = slid;
-            if (who && bumped_.insert(a < who ? std::make_pair(a, who) : std::make_pair(who, a)).second) {
+            if (who && bumped_.insert(object_pair(a, who)).second) {
                 notify_bump(a, who);
                 notify_bump(who, a);
             }
@@ -1565,8 +1565,7 @@ void World::touch_now(Object* a) {
         return;
     }
     Guard guard(in_touching_);
-    std::set<std::pair<Object*, Object*>> now;
-    const auto pair_of = [](Object* x, Object* y) { return x < y ? std::make_pair(x, y) : std::make_pair(y, x); };
+    ObjectPairSet now;
     if (!prop(a, "bDeleteMe").as_bool() && prop(a, "bCollideActors").as_bool()) {
         const TouchShape m = touch_shape(a);
         const float a_reach = touch_reach(collision_props(a));
@@ -1588,7 +1587,7 @@ void World::touch_now(Object* a) {
                     a_player = controlled_by_player(a);
                 }
                 if (a_player ? prop(o, "bBlockPlayers").as_bool() : a_blocks && prop(o, "bBlockActors").as_bool()) continue;
-                if (volume_overlaps(o, a)) now.insert(pair_of(o, a));
+                if (volume_overlaps(o, a)) now.insert(object_pair(o, a));
                 continue;
             }
             const CollisionProps oc = collision_props(o);
@@ -1599,11 +1598,11 @@ void World::touch_now(Object* a) {
                 const float reach = a_reach + touch_reach(oc);
                 if (dx * dx + dy * dy + dz * dz > reach * reach) continue;
             }
-            if (touch_shapes_overlap(m, touch_shape(o))) now.insert(pair_of(a, o));
+            if (touch_shapes_overlap(m, touch_shape(o))) now.insert(object_pair(a, o));
         }
     }
     // Only this actor's pairs change.
-    std::set<std::pair<Object*, Object*>> next;
+    ObjectPairSet next;
     for (const auto& pair : touching_)
         if (pair.first != a && pair.second != a) next.insert(pair);
     for (const auto& pair : now) next.insert(pair);
@@ -1743,7 +1742,7 @@ std::vector<std::uint32_t> World::colliders_near(float x0, float y0, float x1, f
 void World::update_touching() {
     if (in_touching_) return;
     Guard guard(in_touching_);
-    std::set<std::pair<Object*, Object*>> now;
+    ObjectPairSet now;
     std::vector<Object*> colliders;
     // Movers touch by their shape, not a cylinder: left out for now.
     // Volumes touch by their brush's shape (below), not a cylinder.
@@ -1760,8 +1759,8 @@ void World::update_touching() {
     // Actors that moved this tick, by physics or by SetLocation (the spell
     // cursor), are tested against everything; pairs where neither moved keep
     // touching as they were.
-    std::set<Object*> moved;
-    std::map<Object*, unreal::Vec3> seen;
+    ObjectSet<> moved;
+    ObjectMap<unreal::Vec3> seen;
     for (Object* m : colliders) {
         if (prop(m, "bStatic").as_bool()) continue;
         const unreal::Vec3 l = vec_of(prop(m, "Location"));
@@ -1809,7 +1808,7 @@ void World::update_touching() {
         // One record per pair, whichever moved.
         Object* a = colliders[mi];
         Object* b = colliders[oi];
-        now.insert(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
+        now.insert(object_pair(a, b));
     };
     for (std::size_t mi = 0; mi < colliders.size(); ++mi) {
         if (!moved.count(colliders[mi])) continue;
@@ -1856,7 +1855,7 @@ void World::update_touching() {
                 }
                 // An actor the volume blocks bumps it rather than touching it.
                 if (o_player ? b.blocks_players : o_blocks && b.blocks_actors) continue;
-                if (volume_overlaps(b.v, o)) now.insert(b.v < o ? std::make_pair(b.v, o) : std::make_pair(o, b.v));
+                if (volume_overlaps(b.v, o)) now.insert(object_pair(b.v, o));
             }
         }
     apply_touching(std::move(now));
@@ -1864,7 +1863,7 @@ void World::update_touching() {
 
 // Sends Touch for pairs in `now` not touching before and UnTouch for pairs
 // no longer in it, keeping each actor's Touching array, then keeps `now`.
-void World::apply_touching(std::set<std::pair<Object*, Object*>> now) {
+void World::apply_touching(ObjectPairSet now) {
     static const bool log = std::getenv("LAPIFORS_TOUCH_LOG") != nullptr;
     // UE2 keeps each actor's Touching array: BeginTouch adds both actors to
     // each other's before the Touch events, EndTouch takes each out after its
