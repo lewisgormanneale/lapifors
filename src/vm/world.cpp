@@ -49,7 +49,8 @@ void World::fill_collision_slots(const Class* cls) {
     static const char* const kNames[] = {"bDeleteMe", "bCollideActors", "bBlockActors", "Location", "CollisionRadius",
                                          "CollisionHeight", "bBlockZeroExtentTraces", "bBlockNonZeroExtentTraces",
                                          "DrawType", "bUseCylinderCollision", "bBlockPlayers",
-                                         "StaticMesh", "DrawScale3D", "DrawScale", "Rotation", "CollisionWidth", "CollideType", "Physics"};
+                                         "StaticMesh", "DrawScale3D", "DrawScale", "Rotation", "CollisionWidth", "CollideType", "Physics",
+                                         "Base", "bStatic", "AttachmentBone"};
     static_assert(std::size(kNames) == std::tuple_size_v<decltype(cls->collision_slots)>);
     for (std::size_t k = 0; k < std::size(kNames); ++k) {
         const Property* p = cls->find_property(intern(kNames[k]));
@@ -1909,9 +1910,12 @@ void World::check_kill_z(Object* a, float old_z) {
 
 void World::carry_based(Object* base, const unreal::Vec3& delta, int depth) {
     if (depth > 8) return;  // a loop of bases
-    for (Object* o : std::vector<Object*>(actors)) {
-        if (o == base || prop(o, "Base").o != base || prop(o, "bDeleteMe").as_bool() || prop(o, "bStatic").as_bool()) continue;
-        if (prop(o, "AttachmentBone").i) continue;  // follows its bone (bones.cpp)
+    // Carrying moves only Locations: the actor list does not change under it.
+    for (std::size_t i = 0; i < actors.size(); ++i) {
+        Object* o = actors[i];
+        const CollisionProps c = collision_props(o);
+        if (o == base || c.obj(c.Base) != base || c.b(c.DeleteMe) || c.b(c.Static)) continue;
+        if (const Value* bone = c.v(c.AttachmentBone); bone && bone->i) continue;  // follows its bone (bones.cpp)
         Value& loc = prop(o, "Location");
         if (loc.elems.size() < 3) continue;
         for (std::size_t k = 0; k < 3; ++k) loc.elems[k] = Value::flt(loc.elems[k].as_float() + delta[k]);

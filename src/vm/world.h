@@ -219,11 +219,13 @@ struct World {
 
     // A property by name (cached per class); a dummy if the class has none.
     Value& prop(Object* o, std::string_view name);
-    // The properties the collision loops read for every actor, by slot (the
-    // loops over all actors ask each one for these many times a tick).
+    // The properties the collision and physics loops read for every actor, by
+    // slot (the loops over all actors ask each one for these many times a
+    // tick).
     struct CollisionProps {
         enum Which { DeleteMe, CollideActors, BlockActors, Location, Radius, Height, BlockZeroExtent, BlockExtent,
-                     DrawType, UseCylinder, BlockPlayers, StaticMesh, DrawScale3D, DrawScale, Rotation, Width, CollideType, Physics };
+                     DrawType, UseCylinder, BlockPlayers, StaticMesh, DrawScale3D, DrawScale, Rotation, Width, CollideType, Physics,
+                     Base, Static, AttachmentBone };
         Object* o;
         const std::int16_t* slots;
         const Value* v(Which w) const {

@@ -169,6 +169,7 @@ std::optional<ActorModel> build_actor_model(PackageSet& set, ObjectHandle handle
         }
         std::string aerr;
         if (anim) model.animation = read_mesh_animation(*anim.pkg, anim.ref, aerr);
+        if (model.animation) model.bone_tracks = bone_tracks(model.mesh, *model.animation);
     }
     return model;
 }
@@ -189,7 +190,7 @@ bool pose_actor_model(const ActorModel& model, std::string_view sequence, float 
     if (index == seqs.size()) return false;
     const float frames = static_cast<float>(seqs[index].num_frames);
     std::string error;
-    auto bones = animated_pose(model.mesh, *model.animation, index, std::clamp(frame, 0.0f, 1.0f) * frames, error);
+    auto bones = animated_pose(model.mesh, *model.animation, model.bone_tracks, index, std::clamp(frame, 0.0f, 1.0f) * frames, error);
     if (!bones) return false;
     const std::vector<Vec3> points = skin(model.mesh, *bones);
     parts.resize(model.drawable.meshes.size());
@@ -214,7 +215,7 @@ std::optional<std::vector<BoneTransform>> sequence_pose(const ActorModel& model,
     for (std::size_t i = 0; i < seqs.size(); ++i)
         if (iequals(seqs[i].name, sequence)) {
             std::string error;
-            return animated_pose(model.mesh, *model.animation, i,
+            return animated_pose(model.mesh, *model.animation, model.bone_tracks, i,
                                  std::clamp(frame, 0.0f, 1.0f) * static_cast<float>(seqs[i].num_frames), error);
         }
     return std::nullopt;
