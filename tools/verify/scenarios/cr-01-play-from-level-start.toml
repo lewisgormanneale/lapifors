@@ -1,0 +1,93 @@
+id = "cr-01-play-from-level-start"
+title = "Load the Carpe Retractum level-start save and play past the block climb, the jump tutorial, the rope swing and the rope beams"
+covers = ["HP3_Ch1CarpeRetractum", "load game", "Carpe Retractum pulls", "Spongify pad", "mounting a ledge from a jump", "double jump", "Retractum rope swing", "rope beams"]
+reports = ["Lewis 2026-12-12: sweep for bugs before release"]
+start = "load:train-16-play-to-the-grounds"
+seconds = 266
+skip_cutscenes = true
+inputs = [
+  "key 13 30 30.2",
+  "key 13 40 40.2",
+  "key 1 56 59",
+  "look -56 7 66 67",
+  "key 1 71 74",
+  "aim 80 RetractumTarget26",
+  "key 1 83 86",
+  "aim 102 SpellTrigger11",
+  "key 1 104 107",
+  "key 13 112 112.2",
+  "key 13 115 115.2",
+  "aim 118 SpongifyPad4",
+  "key 1 120 123",
+  "key 13 126 126.2",
+  "key 13 129 129.2",
+  "route 132 SpongifyPad4",
+  "key 32 133 133.2",
+  "route 138 CutSceneTrigger3",
+  "key 13 145 145.2",
+  "key 13 148 148.2",
+  "key 13 151 151.2",
+  "key 13 154 154.2",
+  "aim 156 SpellTrigger0",
+  "key 1 158 161",
+  "key 87 166 172",
+  "key 32 167 167.2",
+  "key 32 169 169.2",
+  "key 32 171 171.2",
+  "aim 174 SpellTrigger28",
+  "key 1 176 179",
+  "aim 183 Mover98",
+  "key 87 185 186.2",
+  "key 32 185.5 185.7",
+  "key 32 188 188.2",
+  "key 87 188.02 190",
+  "route 191 Trigger42+navShortcut0+CutSceneTrigger11",
+  "aim 193 CutSceneTrigger11",
+  "key 87 194.6 195.2",
+  "aim 198 Trigger40",
+  "key 87 201 203",
+  "key 32 201.3 201.4",
+  "key 32 201.6 201.7",
+  "route 204 navShortcut19+CutSceneTrigger39+navShortcut1",
+  "aim 208 RetractumTarget11",
+  "key 1 210 213",
+  "aim 222 SpellTrigger20",
+  "key 1 224 227",
+  "aim 240 SpellTrigger9",
+  "key 1 242 245",
+  "route 249 Mover57+Mover52+ChallengeStar10",
+  "key 32 257.15 257.25",
+  "key 32 257.45 257.55",
+]
+
+[[check]]
+name = "the level loads from its level-start save"
+expr = "loaded HP3_Ch1CarpeRetractum by 20"
+
+[[check]]
+name = "the first lever and the Spongify pad lead to the block cutscene"
+expr = "log /6025CH1INTROBLOCK.CutScene\\]:SceneStarted/ by 145"
+
+[[check]]
+name = "a jump from the pulled block mounts the ledge"
+expr = "near 3660 -160 622 60 by 191"
+
+[[check]]
+name = "the jump tutorial starts on the ledge"
+expr = "log /6026CH1INTROJUMP.CutScene\\]:SceneStarted/ by 196"
+
+[[check]]
+name = "a double jump crosses the first gap"
+expr = "near 2945 80 624 40 by 204"
+
+[[check]]
+name = "the Retractum swing crosses the pit to the rope cutscene"
+expr = "log /6028CH1INTROROPE.CutScene\\]:SceneStarted/ by 218"
+
+[[check]]
+name = "both rope beams fall and a double jump from the second crosses to the far side"
+expr = "near 991 720 624 40 by 264"
+
+[[check]]
+name = "no spell or lever effect is left glowing after the Spongify pad (a pad glows while it is on, about 14 s)"
+expr = "effects-settle 10 from 140 to 256"

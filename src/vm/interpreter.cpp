@@ -271,8 +271,11 @@ public:
             return Value();
         }
         struct Depth { ~Depth() { --call_depth; } } depth_guard;
-        if (!rt_.trace.empty() && rt_.log && rt_.trace.count(fn->name))
-            rt_.log("trace: " + fn->path + " on " + rt_.describe(Value::object(callee.self)));
+        if (!rt_.trace.empty() && rt_.log && rt_.trace.count(fn->name)) {
+            // Numbered, so the log's cap on repeated lines keeps every call.
+            static std::uint64_t traced = 0;
+            rt_.log("trace: " + fn->path + " on " + rt_.describe(Value::object(callee.self)) + " #" + std::to_string(++traced));
+        }
         Value result = fn->return_value ? fn->return_value->default_value() : Value();
         if (fn->is(kFuncNative)) {
             const NativeFn* nf = rt_.native(*fn);
