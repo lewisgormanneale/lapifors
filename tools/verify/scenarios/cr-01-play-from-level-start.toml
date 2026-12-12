@@ -87,3 +87,7 @@ expr = "log /6028CH1INTROROPE.CutScene\\]:SceneStarted/ by 218"
 [[check]]
 name = "both rope beams fall and a double jump from the second crosses to the far side"
 expr = "near 991 720 624 40 by 264"
+
+[[check]]
+name = "no spell or lever effect is left glowing after the Spongify pad (a pad glows while it is on, about 14 s)"
+expr = "effects-settle 10 from 140 to 256"
