@@ -1,0 +1,115 @@
+id = "train-16-play-to-the-grounds"
+title = "The whole train level played from New Game with player inputs only, to the Grounds and on to Carpe Retractum"
+covers = ["HP3_Adv1Express", "HP3_GroundsDada", "new game", "tutorials", "save book", "character switching", "flying books", "Monster Book", "Dementor encounter", "level travel"]
+reports = ["Lewis 2026-12-09: earlier 'verified' runs reached the Grounds only by warping; every train scenario until this one warps past the middle of the level"]
+sources = ["system/Cutscenes/*.int: the tutorials' OnExit commands (SwitchControlToMe: Hermione after the Depulso tutorial, Ron at the cabinet, Harry at the swap)"]
+start = "new-game"
+seconds = 500
+skip_cutscenes = true
+watch = ["DementorEncounter0", "MonsterBook0"]
+inputs = [
+  "key 13 45 45.2",   # Enter skips the intro
+  "key 87 58 62",
+  "key 13 64 64.2",
+  "key 13 67 67.2",
+  "key 13 70 70.2",
+  "aim 72 AlohomoraPadLock3",   # Alohomora tutorial: cast at the padlock
+  "key 1 74 77",
+  "key 87 82 90",
+  "key 87 96 99",
+  "key 32 97 97.2",   # climb the crates (jump at the ledge)
+  "key 87 111 117",
+  "key 32 112 112.2",   # jump-climb tutorial: up onto the luggage, past the beans
+  "aim 126 RictusempraTrigger0",   # Hermione is the player: Depulso the trunk
+  "key 1 128 130",
+  "key 87 137 139",
+  "key 13 141 141.2",
+  "key 13 144 144.2",
+  "key 13 147 147.2",
+  "aim 150 HPGenericSpawner4",   # chest tutorial: Alohomora both chests
+  "key 1 152 154",
+  "aim 158 Hpgenericspawner6",
+  "key 1 160 162",
+  "route 166 PathNode37+PathNode40+PathNode34+PathNode43",   # round the crates to the save tutorial trigger
+  "aim 169 SaveBook4",
+  "key 87 171 172",
+  "key 13 173 173.2",
+  "key 13 176 176.2",
+  "key 13 179 179.2",
+  "route 183 SaveBook4",   # walk into the save book: the game saves
+  "key 87 184 186",
+  "key 13 190 190.2",
+  "key 13 193 193.2",
+  "key 13 196 196.2",
+  "key 13 199 199.2",
+  "aim 203 CompanionSpellTrigger0",   # all three cast at the cabinet (Ron is the player)
+  "key 1 205 208",
+  "key 13 210 210.2",
+  "aim 214 gargoyle0",   # Lumos at the gargoyle: the wall fades
+  "key 1 216 219",
+  "key 13 222 222.2",
+  "route 226 CutSceneTrigger10",   # through the Lumos wall to the flying books
+  "key 87 227 228",
+  "react 230 250 FlyingBook5 statePause FlyingBook5 1 6 0.25",   # Depulso each flying book
+  "react 230 250 FlyingBook5 stateMove FlyingBook5 1 6 0.25",
+  "react 230 250 FlyingBook0 statePause FlyingBook0 1 6 0.25",
+  "react 230 250 FlyingBook0 stateMove FlyingBook0 1 6 0.25",
+  "react 230 250 FlyingBook2 statePause FlyingBook2 1 6 0.25",
+  "react 230 250 FlyingBook2 stateMove FlyingBook2 1 6 0.25",
+  "react 230 250 FlyingBook7 statePause FlyingBook7 1 6 0.25",
+  "react 230 250 FlyingBook7 stateMove FlyingBook7 1 6 0.25",
+  "route 251 CutSceneTrigger7+Trigger34+Trigger35+CutSceneTrigger3",   # on to the swap (Harry again)
+  "key 13 262 262.2",
+  "key 13 265 265.2",
+  "key 13 268 268.2",
+  "key 13 271 271.2",
+  "route 276 PathNode246+PathNode16+PathNode257+PathNode259+PathNode264+CutSceneTrigger4",   # round the cages to Draco's cutscene
+  "key 13 286 286.2",
+  "key 13 289 289.2",
+  "key 13 292 292.2",
+  "react 287 336 MonsterBookPageController stateAirAttack pawn 1 4 0.25",   # Monster Book: cast at its pages
+  "react 287 336 MonsterBookPageController stateGroundAttack pawn 1 4 0.25",
+  "react 287 336 MonsterBookPageController stateWaiting pawn 1 4 0.25",
+  "route 337 CutSceneTrigger1",   # to the end of the train: the Dementor encounter
+  "key 13 345 345.2",
+  "react 347 445 DementorEncounter0 StateFirstPuzzle SpellTrigger0",   # Depulso at each lock as it opens
+  "react 347 675 DementorCrate0 Exposed SpellTrigger2 1 6 0.25",
+  "react 347 675 DementorCrate1 Exposed SpellTrigger4 1 6 0.25",
+  "react 347 675 DementorCrate2 Exposed SpellTrigger3 1 6 0.25",
+]
+
+[[check]]
+name = "the train level starts from New Game"
+expr = "level HP3_Adv1Express by 20"
+
+[[check]]
+name = "the save book saves the game"
+expr = "log /saved Save0.lapsave: HP3_Adv1Express/ by 190"
+
+[[check]]
+name = "the Lumos tutorial's quick cutscene plays (the wall was lit)"
+expr = "log /LUMOSQUICKCUT.CutScene\\]:SceneStarted/ by 225"
+
+[[check]]
+name = "the flying books are beaten (the pixie exit cutscene follows)"
+expr = "log /0127ADV1PIXIEEXIT.CutScene\\]:SceneStarted/ by 250"
+
+[[check]]
+name = "the swap puts Harry back in control"
+expr = "pawn-class harry at 275"
+
+[[check]]
+name = "the Monster Book is beaten"
+expr = "log /0157ADV1MBOMVICTORY.CutScene\\]:SceneStarted/ by 336"
+
+[[check]]
+name = "the door lock opens (first puzzle)"
+expr = "state DementorEncounter0 StateBetweenPuzzles by 360"
+
+[[check]]
+name = "winning the encounter travels to the Grounds"
+expr = "level HP3_GroundsDada by 470"
+
+[[check]]
+name = "the Grounds cutscene level travels on to Carpe Retractum"
+expr = "level HP3_Ch1CarpeRetractum by 500"

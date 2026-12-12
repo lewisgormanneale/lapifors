@@ -131,7 +131,10 @@ T0 to T1, whenever ACTOR is in STATE, turn onto TARGET and press KEY, fire
 by default, once within DEGREES, 1.5 unless given, holding it HOLD seconds,
 0.8 unless given: a player reacting to something they can see, such as a
 crate opening; key it only on states the player can see. A spell is cast
-when fire is let go, so a short HOLD is a quick click), `pad BUTTON FROM TO`
+when fire is let go, so a short HOLD is a quick click; ACTOR may be a
+class, meaning the first of its actors in STATE, and TARGET `self` (that
+actor) or `pawn` (its Pawn, when it is a controller), for enemies the
+level spawns), `pad BUTTON FROM TO`
 (a virtual game controller: a, b, x, y, start, back, lb, rb, lt, rt, up,
 down, left, right, rs), `stick left|right X Y FROM TO` (-1 to 1; up is
 negative Y); shortcuts: `warp X Y Z T`, `trigger T EVENT`,

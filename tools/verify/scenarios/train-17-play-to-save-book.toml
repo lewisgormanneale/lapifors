@@ -1,0 +1,46 @@
+id = "train-17-play-to-save-book"
+title = "Played from New Game with player inputs only to the save book (makes the save train-18 loads)"
+covers = ["HP3_Adv1Express", "new game", "save book", "character switching"]
+start = "new-game"
+seconds = 192
+skip_cutscenes = true
+inputs = [
+  "key 13 45 45.2",   # Enter skips the intro
+  "key 87 58 62",
+  "key 13 64 64.2",
+  "key 13 67 67.2",
+  "key 13 70 70.2",
+  "aim 72 AlohomoraPadLock3",   # Alohomora tutorial: cast at the padlock
+  "key 1 74 77",
+  "key 87 82 90",
+  "key 87 96 99",
+  "key 32 97 97.2",   # climb the crates (jump at the ledge)
+  "key 87 111 117",
+  "key 32 112 112.2",   # jump-climb tutorial: up onto the luggage, past the beans
+  "aim 126 RictusempraTrigger0",   # Hermione is the player: Depulso the trunk
+  "key 1 128 130",
+  "key 87 137 139",
+  "key 13 141 141.2",
+  "key 13 144 144.2",
+  "key 13 147 147.2",
+  "aim 150 HPGenericSpawner4",   # chest tutorial: Alohomora both chests
+  "key 1 152 154",
+  "aim 158 Hpgenericspawner6",
+  "key 1 160 162",
+  "route 166 PathNode37+PathNode40+PathNode34+PathNode43",   # round the crates to the save tutorial trigger
+  "aim 169 SaveBook4",
+  "key 87 171 172",
+  "key 13 173 173.2",
+  "key 13 176 176.2",
+  "key 13 179 179.2",
+  "route 183 SaveBook4",   # walk into the save book: the game saves
+  "key 87 184 186",
+]
+
+[[check]]
+name = "Hermione is the player at the book (the Depulso tutorial switched to her)"
+expr = "pawn-class Hermione at 185"
+
+[[check]]
+name = "the save book saves the game"
+expr = "log /saved Save0.lapsave: HP3_Adv1Express/ by 190"

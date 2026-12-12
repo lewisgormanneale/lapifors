@@ -1,0 +1,26 @@
+id = "train-19-left-cage-alohomora"
+title = "Alohomora at the left cage's padlock from in front of it leaves no spell effect behind"
+covers = ["HP3_Adv1Express", "Alohomora", "spell touching its target at launch", "events on destroyed actors"]
+reports = ["Lewis (playtest): an Alohomora effect is left behind at the left cage by the save book"]
+sources = [
+  "binary: Core.dll UObject::ProcessEvent (0x1012b600) returns at once when the object's virtual IsPendingKill() is true; Engine.dll AActor::IsPendingKill (0x10321950) returns bDeleteMe (flags +0x70 bit 0x1000)",
+  "script: HGame.baseSpell.Launch is SetCollision(true) then GotoState('StateFlying'); StateFlying.BeginState spawns the fly effect (fxFlyParticleEffect), which only baseSpell.Destroyed fades out",
+  "script: a spell cast from beside AlohomoraTrigger1 already overlaps it, so SetCollision's Touch hits the trigger and destroys the spell before the GotoState",
+]
+start = "load:train-17-play-to-save-book"
+seconds = 60
+skip_cutscenes = true
+watch = ["AlohomoraPadLock5", "AloFlyEmitter"]
+inputs = [
+  "route 18 PathNode42",               # back past the book, in front of the left cage
+  "aim 22 AlohomoraPadLock5",
+  "key 1 24 27",                       # Alohomora
+]
+
+[[check]]
+name = "the spell opens the left cage's padlock"
+expr = "state AlohomoraPadLock5 stateEnd by 30"
+
+[[check]]
+name = "no spell effect lives on after the cast"
+expr = "effects-settle 10 from 20"

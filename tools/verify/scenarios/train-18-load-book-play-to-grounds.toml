@@ -1,0 +1,73 @@
+id = "train-18-load-book-play-to-grounds"
+title = "Load Game at the save book (Hermione is the player) and play the rest of the train to the Grounds"
+covers = ["HP3_Adv1Express", "HP3_GroundsDada", "load game", "character switching after load", "flying books", "Monster Book", "Dementor encounter", "level travel"]
+reports = ["Lewis 2026-12-09: fixes must be proven by real play, including after loading a save"]
+start = "load:train-17-play-to-save-book"
+seconds = 320
+skip_cutscenes = true
+watch = ["DementorEncounter0", "MonsterBook0"]
+inputs = [
+  "key 87 18.0 20.0",
+  "key 13 24.0 24.2",
+  "key 13 27.0 27.2",
+  "key 13 30.0 30.2",
+  "key 13 33.0 33.2",
+  "aim 37.0 CompanionSpellTrigger0",
+  "key 1 39.0 42.0",
+  "key 13 44.0 44.2",
+  "aim 48.0 gargoyle0",
+  "key 1 50.0 53.0",
+  "key 13 56.0 56.2",
+  "route 60.0 CutSceneTrigger10",
+  "key 87 61.0 62.0",
+  "react 64.0 84.0 FlyingBook5 statePause FlyingBook5 1 6 0.25",
+  "react 64.0 84.0 FlyingBook5 stateMove FlyingBook5 1 6 0.25",
+  "react 64.0 84.0 FlyingBook0 statePause FlyingBook0 1 6 0.25",
+  "react 64.0 84.0 FlyingBook0 stateMove FlyingBook0 1 6 0.25",
+  "react 64.0 84.0 FlyingBook2 statePause FlyingBook2 1 6 0.25",
+  "react 64.0 84.0 FlyingBook2 stateMove FlyingBook2 1 6 0.25",
+  "react 64.0 84.0 FlyingBook7 statePause FlyingBook7 1 6 0.25",
+  "react 64.0 84.0 FlyingBook7 stateMove FlyingBook7 1 6 0.25",
+  "route 85.0 CutSceneTrigger7+Trigger34+Trigger35+CutSceneTrigger3",
+  "key 13 96.0 96.2",
+  "key 13 99.0 99.2",
+  "key 13 102.0 102.2",
+  "key 13 105.0 105.2",
+  "route 110.0 PathNode246+PathNode16+PathNode257+PathNode259+PathNode264+CutSceneTrigger4",
+  "key 13 120.0 120.2",
+  "key 13 123.0 123.2",
+  "key 13 126.0 126.2",
+  "react 121.0 170.0 MonsterBookPageController stateAirAttack pawn 1 4 0.25",
+  "react 121.0 170.0 MonsterBookPageController stateGroundAttack pawn 1 4 0.25",
+  "react 121.0 170.0 MonsterBookPageController stateWaiting pawn 1 4 0.25",
+  "route 171.0 CutSceneTrigger1",
+  "key 13 179.0 179.2",
+  "react 181.0 279.0 DementorEncounter0 StateFirstPuzzle SpellTrigger0",
+  "react 181.0 509.0 DementorCrate0 Exposed SpellTrigger2 1 6 0.25",
+  "react 181.0 509.0 DementorCrate1 Exposed SpellTrigger4 1 6 0.25",
+  "react 181.0 509.0 DementorCrate2 Exposed SpellTrigger3 1 6 0.25",
+]
+
+[[check]]
+name = "the train loads at the save book"
+expr = "loaded HP3_Adv1Express by 20"
+
+[[check]]
+name = "Hermione is still the player after the load"
+expr = "pawn-class Hermione at 18"
+
+[[check]]
+name = "the cabinet and the Lumos wall work after the load"
+expr = "log /LUMOSQUICKCUT.CutScene\\]:SceneStarted/ by 60"
+
+[[check]]
+name = "the swap puts Harry back in control"
+expr = "pawn-class harry at 109"
+
+[[check]]
+name = "the Monster Book is beaten"
+expr = "log /0157ADV1MBOMVICTORY.CutScene\\]:SceneStarted/ by 170"
+
+[[check]]
+name = "winning the encounter travels to the Grounds"
+expr = "level HP3_GroundsDada by 315"

@@ -687,6 +687,8 @@ int run_vm(std::span<char*> args) {
         // default) once aimed within DEGREES (1.5 by default; the spell cursor
         // locks on from a little way off), holding it HOLD seconds (0.8 by
         // default; a quick click casts sooner), as a player reacting to it would.
+        // ACTOR may name a class (the first of its actors in STATE); TARGET
+        // may be "self" (that actor) or "pawn" (its Pawn, for a controller).
         struct React { float t0, t1; std::string actor, state, target; int key = 1; float tolerance = 1.5f; float hold = 0.8f; float pressed = -1, until = 0; };
         std::vector<React> reacts;
         std::string observe_file;
@@ -1046,13 +1048,22 @@ int run_vm(std::span<char*> args) {
                     }
                     for (React& r : reacts) {
                         if (busy || t < r.t0 || t >= r.t1 || t < r.until) continue;
+                        // ACTOR is an actor's name, or a class: then the first actor of
+                        // that class in STATE. TARGET "self" is that actor, "pawn" its Pawn.
                         vm::Object* who = nullptr;
                         vm::Object* target = nullptr;
+                        auto in_state = [&](vm::Object* a) { return a->state && iequals(vm::name_text(a->state->name), r.state); };
                         for (vm::Object* a : engine.world().actors) {
                             if (iequals(vm::name_text(a->name), r.actor)) who = a;
+                            else if (!who && a->cls && iequals(vm::name_text(a->cls->name), r.actor) && in_state(a)) who = a;
                             if (iequals(vm::name_text(a->name), r.target)) target = a;
                         }
-                        if (!who || !target || !who->state || !iequals(vm::name_text(who->state->name), r.state)) continue;
+                        if (who && iequals(r.target, "self")) target = who;
+                        if (who && iequals(r.target, "pawn")) {
+                            const vm::Value& p = rt.prop(who, "Pawn");
+                            target = p.type == vm::ValueType::Object ? p.o : nullptr;
+                        }
+                        if (!who || !target || !in_state(who)) continue;
                         busy = true;
                         const auto view = engine.view();
                         const vm::Value& at = rt.prop(target, "Location");

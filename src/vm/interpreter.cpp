@@ -825,6 +825,7 @@ Value Runtime::call(Object* self, Function* fn, std::vector<Value> args) {
 }
 
 Value Runtime::call_out(Object* self, std::string_view function, std::vector<Value>& args) {
+    if (self && !self->as_class && prop(self, "bDeleteMe").as_bool()) return Value();  // as call() above
     Function* fn = find_function(self, intern(function));
     if (!fn) return Value();
     Interpreter in(*this);
@@ -847,9 +848,13 @@ Value Runtime::call_out(Object* self, std::string_view function, std::vector<Val
 }
 
 Value Runtime::call(Object* self, std::string_view function, std::vector<Value> args) {
-    // Events the engine sends: one the object has disabled is not sent.
+    // Events the engine sends: one the object has disabled is not sent, and
+    // none reaches an actor already destroyed (UObject::ProcessEvent returns
+    // when IsPendingKill(), which for an actor is bDeleteMe): a GotoState a
+    // destroyed actor's own script makes runs no BeginState or EndState.
     const NameId name = intern(function);
     if (self && !self->probing(name)) return Value();
+    if (self && !self->as_class && prop(self, "bDeleteMe").as_bool()) return Value();
     return call(self, find_function(self, name), std::move(args));
 }
 
