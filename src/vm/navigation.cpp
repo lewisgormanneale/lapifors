@@ -35,17 +35,6 @@ constexpr int kRouteCacheSize = 16;
 constexpr int kReachProscribed = 128;
 constexpr float kPi = 3.14159265f;
 
-Vec vec_of(const Value& v) {
-    Vec out{};
-    for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
-    return out;
-}
-
-void set_vec(Value& v, const Vec& x) {
-    if (v.elems.size() < 3) return;
-    for (std::size_t i = 0; i < 3; ++i) v.elems[i] = Value::flt(x[i]);
-}
-
 // The unit vector a rotator (Pitch, Yaw, Roll in 65536ths of a turn) faces.
 Vec dir_of(const Value& rot) {
     const float pitch = rot.elems.size() > 0 ? rot.elems[0].as_float() * 2 * kPi / 65536 : 0;

@@ -50,7 +50,7 @@ struct Text::Atlas {
     SDL_Texture* tex = nullptr;
     int size_px = 0;
     float scale = 0;  // font units -> pixels
-    float ascent = 0, descent = 0, gap = 0, cap = 0;
+    float ascent = 0, descent = 0, gap = 0;
     std::map<char32_t, stbtt_packedchar> glyphs;
     std::map<char32_t, int> index;  // codepoint -> glyph index, for kerning
     ~Atlas() {
@@ -93,9 +93,6 @@ Text::Atlas& Text::atlas(FontId f, float size) {
     a->ascent = static_cast<float>(asc) * a->scale;
     a->descent = static_cast<float>(desc) * a->scale;
     a->gap = static_cast<float>(gap) * a->scale;
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    if (stbtt_GetCodepointBox(&info, 'H', &x0, &y0, &x1, &y1)) a->cap = static_cast<float>(y1) * a->scale;
-    else a->cap = a->ascent * 0.7f;
 
     std::vector<int> cps;
     for (int c = 32; c < 127; ++c) cps.push_back(c);
@@ -199,11 +196,6 @@ float Text::width(FontId f, float size, std::string_view s, float tracking) {
 float Text::line_height(FontId f, float size) {
     Atlas& a = atlas(f, size);
     return (a.ascent - a.descent + a.gap) / density_;
-}
-
-float Text::cap_height(FontId f, float size) {
-    Atlas& a = atlas(f, size);
-    return a.cap / density_;
 }
 
 std::vector<std::string> Text::wrap(FontId f, float size, std::string_view s, float max_w) {

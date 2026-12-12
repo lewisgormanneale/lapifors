@@ -34,17 +34,6 @@ constexpr int kNumKeys = 24;  // KeyPos[24] in this game's Mover
 constexpr float kRotToRad = 3.14159265358979f / 32768.0f;
 constexpr double kUntilInterpolationEnds = 1e300;  // sleep_until while in FinishInterpolation
 
-Vec3 vec_of(const Value& v) {
-    Vec3 out{};
-    for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
-    return out;
-}
-
-void set_vec(Value& v, const Vec3& x) {
-    if (v.elems.size() < 3) return;
-    for (std::size_t i = 0; i < 3; ++i) v.elems[i] = Value::flt(x[i]);
-}
-
 Vec3 add(const Vec3& a, const Vec3& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 Vec3 sub(const Vec3& a, const Vec3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
 Vec3 scale(const Vec3& a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }

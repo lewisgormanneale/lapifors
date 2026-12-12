@@ -16,14 +16,11 @@
 namespace lapifors::vm {
 
 namespace {
+// Debug logs, switched on by environment variables (read once: some are
+// asked many times a tick).
+const bool kProjLog = std::getenv("LAPIFORS_PROJ_LOG") != nullptr;
 
 using unreal::Vec3;
-
-Vec3 vec_of(const Value& v) {
-    Vec3 out{};
-    for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
-    return out;
-}
 
 // Where a segment enters an upright cylinder (0..1 along it), if it does; a
 // segment that starts inside does not hit it, as in Unreal.
@@ -197,7 +194,7 @@ void World::move_projectile(Object* a, float dt) {
             if (touching_.count(pair) || prop(o, "bDeleteMe").as_bool()) continue;
             touching_.insert(pair);
             put(along(t));
-            if (std::getenv("LAPIFORS_PROJ_LOG"))
+            if (kProjLog)
                 std::fprintf(stderr, "projectile: %s touches %s at %.2f\n", rt.describe(Value::object(a)).c_str(),
                              rt.describe(Value::object(o)).c_str(), t);
             rt.call(a, "Touch", {Value::object(o)});
@@ -206,7 +203,7 @@ void World::move_projectile(Object* a, float dt) {
             if (prop(a, "bDeleteMe").as_bool() || prop(a, "Physics").as_int() != kPhysProjectile) return;
         }
     }
-    if (std::getenv("LAPIFORS_PROJ_LOG"))
+    if (kProjLog)
         std::fprintf(stderr, "projectile: %s at (%.0f %.0f %.0f) vel (%.0f %.0f %.0f)%s\n", rt.describe(Value::object(a)).c_str(), start[0],
                      start[1], start[2], vel[0], vel[1], vel[2], level_hit ? " hits a wall" : "");
     if (level_hit) {

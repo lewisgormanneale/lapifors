@@ -28,6 +28,15 @@ std::vector<BoneTransform> reference_pose(const SkeletalMesh& mesh);
 // sequence `seq`. Bones the animation does not move keep their reference pose.
 std::optional<std::vector<BoneTransform>> animated_pose(const SkeletalMesh& mesh, const MeshAnimation& anim,
                                                         std::size_t seq, float frame, std::string& error);
+// For each of the mesh's bones, the animation's track that moves it (the
+// first whose bone has the same name, case ignored), or -1. Posing many
+// frames of one mesh and animation can match the names once with this.
+std::vector<int> bone_tracks(const SkeletalMesh& mesh, const MeshAnimation& anim);
+// animated_pose with `tracks` from bone_tracks(mesh, anim) (matched again
+// when it does not have one entry per bone).
+std::optional<std::vector<BoneTransform>> animated_pose(const SkeletalMesh& mesh, const MeshAnimation& anim,
+                                                        const std::vector<int>& tracks, std::size_t seq, float frame,
+                                                        std::string& error);
 
 // Points moved from the reference pose to `pose` with linear blend skinning.
 // Points without influences follow the root bone.

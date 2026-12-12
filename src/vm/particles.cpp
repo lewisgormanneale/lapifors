@@ -14,6 +14,9 @@
 namespace lapifors::vm {
 
 namespace {
+// Debug logs, switched on by environment variables (read once: some are
+// asked many times a tick).
+const bool kParticleLog = std::getenv("LAPIFORS_PARTICLE_LOG") != nullptr;
 
 using V3 = std::array<float, 3>;
 constexpr float kPi = std::numbers::pi_v<float>;
@@ -665,7 +668,7 @@ void ParticleSystem::kill(Object* actor) {
         s.reset_wait = -1;
     }
     world_.prop(actor, "AutoDestroy") = Value::boolean(true);
-    if (std::getenv("LAPIFORS_PARTICLE_LOG")) std::fprintf(stderr, "particles: kill %s\n", std::string(name_text(actor->name)).c_str());
+    if (kParticleLog) std::fprintf(stderr, "particles: kill %s\n", std::string(name_text(actor->name)).c_str());
 }
 
 std::size_t ParticleSystem::live_particles() const {

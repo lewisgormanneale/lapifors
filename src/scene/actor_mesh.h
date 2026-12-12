@@ -58,6 +58,7 @@ std::optional<ActorMesh> build_actor_mesh(unreal::PackageSet& set, unreal::Objec
 struct ActorModel {
     unreal::SkeletalMesh mesh;
     std::optional<unreal::MeshAnimation> animation;
+    std::vector<int> bone_tracks;  // unreal::bone_tracks(mesh, *animation)
     ActorMesh drawable;
     std::vector<std::vector<std::uint16_t>> part_wedges;  // per part, per vertex
 };

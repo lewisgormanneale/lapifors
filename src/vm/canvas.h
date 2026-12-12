@@ -100,9 +100,8 @@ public:
 
     // The canvas object's DrawColor as RGBA.
     Rgba draw_color();
-    // Reads or writes a Color struct value.
+    // Reads a Color struct value.
     Rgba color_of(const Value& c);
-    Value make_color(Rgba c);
 
 private:
     struct LoadedFont {

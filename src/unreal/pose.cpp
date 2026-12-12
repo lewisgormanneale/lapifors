@@ -114,8 +114,25 @@ std::vector<BoneTransform> reference_pose(const SkeletalMesh& mesh) {
     return world;
 }
 
+std::vector<int> bone_tracks(const SkeletalMesh& mesh, const MeshAnimation& anim) {
+    std::vector<int> tracks(mesh.bones.size(), -1);
+    for (std::size_t i = 0; i < mesh.bones.size(); ++i)
+        for (std::size_t k = 0; k < anim.bones.size(); ++k)
+            if (iequals(anim.bones[k].name, mesh.bones[i].name)) {
+                tracks[i] = static_cast<int>(k);
+                break;
+            }
+    return tracks;
+}
+
 std::optional<std::vector<BoneTransform>> animated_pose(const SkeletalMesh& mesh, const MeshAnimation& anim,
                                                         std::size_t seq, float frame, std::string& error) {
+    return animated_pose(mesh, anim, bone_tracks(mesh, anim), seq, frame, error);
+}
+
+std::optional<std::vector<BoneTransform>> animated_pose(const SkeletalMesh& mesh, const MeshAnimation& anim,
+                                                        const std::vector<int>& tracks, std::size_t seq, float frame,
+                                                        std::string& error) {
     if (seq >= anim.moves.size() || seq >= anim.sequences.size()) {
         error = "no such sequence";
         return std::nullopt;
@@ -125,17 +142,13 @@ std::optional<std::vector<BoneTransform>> animated_pose(const SkeletalMesh& mesh
         error = "the sequence has the wrong number of tracks";
         return std::nullopt;
     }
+    if (tracks.size() != mesh.bones.size()) return animated_pose(mesh, anim, bone_tracks(mesh, anim), seq, frame, error);
     std::vector<BoneTransform> world(mesh.bones.size());
     for (std::size_t i = 0; i < mesh.bones.size(); ++i) {
         const auto& b = mesh.bones[i];
         const bool root = i == 0;
-        BoneTransform l = local(b.orientation, b.position, root);
-        for (std::size_t k = 0; k < anim.bones.size(); ++k) {
-            if (iequals(anim.bones[k].name, b.name)) {
-                l = sample(move.tracks[k], frame, root);
-                break;
-            }
-        }
+        const int k = tracks[i];
+        const BoneTransform l = k >= 0 ? sample(move.tracks[static_cast<std::size_t>(k)], frame, root) : local(b.orientation, b.position, root);
         world[i] = root ? l : compose(world[static_cast<std::size_t>(b.parent)], l);
     }
     return world;

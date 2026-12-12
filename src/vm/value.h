@@ -37,4 +37,17 @@ struct Value {
     float as_float() const { return type == ValueType::Float ? f : static_cast<float>(i); }
 };
 
+// A vector struct value (X, Y, Z) as floats; members it lacks read as 0.
+inline std::array<float, 3> vec_of(const Value& v) {
+    std::array<float, 3> out{};
+    for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
+    return out;
+}
+
+// Writes X, Y, Z into a vector struct value (left alone without 3 members).
+inline void set_vec(Value& v, const std::array<float, 3>& x) {
+    if (v.elems.size() < 3) return;
+    for (std::size_t i = 0; i < 3; ++i) v.elems[i] = Value::flt(x[i]);
+}
+
 }  // namespace lapifors::vm
