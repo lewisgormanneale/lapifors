@@ -874,7 +874,8 @@ private:
     const GpuMaterial& material(unreal::PackageSet& set, unreal::ObjectHandle source, std::uint32_t poly_flags) {
         const auto key = std::make_tuple(source.pkg, source.ref, poly_flags);
         if (auto it = materials_.find(key); it != materials_.end()) return it->second;
-        GpuMaterial m{r_.white_texture()};
+        GpuMaterial m;
+        m.texture = r_.white_texture();
         if (source) {
             std::string error;
             if (auto mat = scene::load_actor_material(set, source, poly_flags, error)) {

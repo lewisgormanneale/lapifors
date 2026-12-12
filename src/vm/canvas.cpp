@@ -251,16 +251,6 @@ Rgba CanvasSystem::color_of(const Value& c) {
     return {at(0), at(1), at(2), at(3)};
 }
 
-Value CanvasSystem::make_color(Rgba c) {
-    color_of(Value());  // resolves the slots
-    Value v;
-    v.type = ValueType::Struct;
-    v.elems.resize(4, Value::byte(0));
-    const std::uint8_t parts[4] = {c.r, c.g, c.b, c.a};
-    for (int k = 0; k < 4; ++k) v.elems[static_cast<std::size_t>(color_slots_[k])] = Value::byte(parts[k]);
-    return v;
-}
-
 Rgba CanvasSystem::draw_color() { return color_of(rt_.prop(canvas_, "DrawColor")); }
 
 // ---- Natives ----

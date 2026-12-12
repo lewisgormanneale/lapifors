@@ -45,8 +45,6 @@ public:
 
     void open();
     void close();
-    // Testing aid (lapifors vm): what the menu shows now, one row a line.
-    std::string describe();
 
 private:
     struct Item {

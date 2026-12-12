@@ -19,6 +19,12 @@
 
 namespace lapifors::vm {
 
+namespace {
+// Debug logs, switched on by environment variables (read once: some are
+// asked many times a tick).
+const bool kCaptionLog = std::getenv("LAPIFORS_CAPTION_LOG") != nullptr;
+}  // namespace
+
 void GameEngine::register_caption_hooks() {
     // KWPawn.DeliverLocalizedDialog(DlgID, bPlaySound, fDisplayDuration,
     //   IntFileName, ExplicitString, No3D, fVolume, bNoSubtitle, ...)
@@ -54,7 +60,7 @@ void GameEngine::show_caption(const std::string& line, std::string text, float s
     if (text.empty() || text[0] == '<') return;  // "<?...?>": no such line
     caption_ = text;
     caption_left_ = std::clamp(seconds > 0 ? seconds : 3.0f, 1.0f, 20.0f);
-    if (std::getenv("LAPIFORS_CAPTION_LOG")) std::fprintf(stderr, "caption: %.1f s: %s\n", caption_left_, text.c_str());
+    if (kCaptionLog) std::fprintf(stderr, "caption: %.1f s: %s\n", caption_left_, text.c_str());
 }
 
 void GameEngine::tick_captions(float dt) {

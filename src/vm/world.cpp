@@ -19,9 +19,13 @@
 #include "render/types.h"
 
 namespace lapifors::vm {
+
 namespace {
-unreal::Vec3 vec_of(const Value& v);
-void set_vec(Value& v, const unreal::Vec3& x);
+// Debug logs, switched on by environment variables (read once: some are
+// asked many times a tick).
+const bool kPhysLog = std::getenv("LAPIFORS_PHYS_LOG") != nullptr;
+const bool kSpotLog = std::getenv("LAPIFORS_SPOT_LOG") != nullptr;
+const bool kMoverLog = std::getenv("LAPIFORS_MOVER_LOG") != nullptr;
 }  // namespace
 
 World::World(Runtime& r) : rt(r) {
@@ -638,17 +642,6 @@ constexpr float kMaxStepHeight = 35.0f;     // as Unreal's walking code
 constexpr float kMinFloorZ = 0.7f;          // steeper than this is a wall
 constexpr float kMaxAiDrop = 100.0f;        // the furthest an AI-steered pawn steps down
 
-unreal::Vec3 vec_of(const Value& v) {
-    unreal::Vec3 out{};
-    for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
-    return out;
-}
-
-void set_vec(Value& v, const unreal::Vec3& x) {
-    if (v.elems.size() < 3) return;
-    for (std::size_t i = 0; i < 3; ++i) v.elems[i] = Value::flt(x[i]);
-}
-
 }  // namespace
 
 // Blocking static mesh actors and terrain, as triangles for traces.
@@ -766,7 +759,7 @@ void World::build_mesh_collision(const unreal::Package& pkg, const std::vector<u
         }
     }
     mesh_collision.build();
-    if (std::getenv("LAPIFORS_PHYS_LOG")) std::fprintf(stderr, "phys: %zu collision triangles\n", mesh_collision.size());
+    if (kPhysLog) std::fprintf(stderr, "phys: %zu collision triangles\n", mesh_collision.size());
 }
 
 // The material a trace hit: a static mesh section's, or the BSP surface's.
@@ -795,7 +788,6 @@ std::optional<unreal::BspHit> World::trace_level(const unreal::Vec3& start, cons
     if (auto m = mesh_collision.line_trace(start, end, gone); m && (!hit || m->time < hit->time)) hit = m;
     return hit;
 }
-
 
 // Walking and falling against the level's BSP, for actors that collide with
 // the world: a simplified version of Unreal's physWalking and physFalling
@@ -1252,7 +1244,7 @@ void World::walk_or_fall(Object* a, float dt) {
         target = {loc[0], loc[1], loc[2]};
         vel[0] = vel[1] = 0;
     } else if (physics == kPhysWalking) {
-        if (std::getenv("LAPIFORS_PHYS_LOG")) {
+        if (kPhysLog) {
             const auto below = trace(target, {target[0], target[1], target[2] - 2000});
             std::fprintf(stderr, "phys: %s falls at (%.1f %.1f %.1f) from (%.1f %.1f %.1f); height %.1f; ground %.1f n.z %.2f\n",
                          rt.describe(Value::object(a)).c_str(), target[0], target[1], target[2], loc[0], loc[1], loc[2],
@@ -1357,7 +1349,7 @@ bool World::try_mount(Object* pawn, const unreal::Vec3& wall_normal, Object* wal
     // Where the pawn would stand: a cylinder's width past its front.
     const float reach = radius * 2.0f + 4.0f;
     const float x = loc[0] - nx * reach, y = loc[1] - ny * reach;
-    const bool log = std::getenv("LAPIFORS_PHYS_LOG") != nullptr;
+    const bool log = kPhysLog;
     auto refuse = [&](const char* why) {
         if (log) std::fprintf(stderr, "phys: %s can't mount at (%.0f %.0f), feet %.0f: %s\n", rt.describe(Value::object(pawn)).c_str(), x, y, feet, why);
         return false;
@@ -1423,7 +1415,7 @@ bool World::find_spot(Object* a, unreal::Vec3& spot) {
             if (!hit || (who && is_mover(who))) return;
             const float depth = (1.0f - hit->time) * len;
             if (depth < 0.5f) return;  // touching, not cut into
-            if (std::getenv("LAPIFORS_SPOT_LOG")) std::fprintf(stderr, "spot: probe (%.0f %.0f %.0f) dir (%.1f %.1f %.1f) len %.0f hits at %.2f%s%s\n", from[0], from[1], from[2], d[0], d[1], d[2], len, hit->time, who ? " actor " : "", who ? rt.describe(Value::object(who)).c_str() : "");
+            if (kSpotLog) std::fprintf(stderr, "spot: probe (%.0f %.0f %.0f) dir (%.1f %.1f %.1f) len %.0f hits at %.2f%s%s\n", from[0], from[1], from[2], d[0], d[1], d[2], len, hit->time, who ? " actor " : "", who ? rt.describe(Value::object(who)).c_str() : "");
             for (int i = 0; i < 3; ++i)
                 if (std::fabs(d[i]) > 0.01f && std::fabs(-d[i] * depth) > std::fabs(push[i])) push[i] = -d[i] * depth;
             any = true;
@@ -1511,7 +1503,7 @@ bool World::move_actor(Object* a, const unreal::Vec3& delta, bool slide) {
                     const float full = std::sqrt((e[0] - s[0]) * (e[0] - s[0]) + (e[1] - s[1]) * (e[1] - s[1]) + (e[2] - s[2]) * (e[2] - s[2]));
                     const float lead_len = full - l;
                     const float t = (hit->time * full - lead_len) / l;
-                    if (std::getenv("LAPIFORS_SPOT_LOG")) std::fprintf(stderr, "spot: move probe (%.0f %.0f %.0f)->(%.0f %.0f %.0f) hits at %.2f normal (%.2f %.2f %.2f)%s owner %u\n", s[0], s[1], s[2], e[0], e[1], e[2], hit->time, hit->normal[0], hit->normal[1], hit->normal[2], who ? rt.describe(Value::object(who)).c_str() : "", hit->owner);
+                    if (kSpotLog) std::fprintf(stderr, "spot: move probe (%.0f %.0f %.0f)->(%.0f %.0f %.0f) hits at %.2f normal (%.2f %.2f %.2f)%s owner %u\n", s[0], s[1], s[2], e[0], e[1], e[2], hit->time, hit->normal[0], hit->normal[1], hit->normal[2], who ? rt.describe(Value::object(who)).c_str() : "", hit->owner);
                     if (t < best) {
                         best = std::max(0.0f, t);
                         normal = hit->normal;
@@ -1910,7 +1902,7 @@ void World::check_kill_z(Object* a, float old_z) {
     const float z = vec_of(prop(a, "Location"))[2];
     const bool soft = prop(zone, "bSoftKillZ").as_bool() && prop(a, "Physics").as_int() == kPhysFalling && old_z >= kill_z - 2000.0f;
     if (z >= (soft ? kill_z - 2000.0f : kill_z)) return;
-    if (std::getenv("LAPIFORS_PHYS_LOG"))
+    if (kPhysLog)
         std::fprintf(stderr, "phys: %s fell out of the world at z %.0f (KillZ %.0f)\n", rt.describe(Value::object(a)).c_str(), z, kill_z);
     rt.call(a, "FellOutOfWorld", {Value::byte(static_cast<std::uint8_t>(prop(zone, "KillZType").as_int()))});
 }
@@ -1981,7 +1973,7 @@ void World::tick_physics(float dt) {
     // Bump once when an actor walks into a mover (not every tick it pushes).
     for (const auto& [pawn, mover] : mover_contacts_now_) {
         if (mover_contacts_.count({pawn, mover}) || prop(pawn, "bDeleteMe").as_bool() || prop(mover, "bDeleteMe").as_bool()) continue;
-        if (std::getenv("LAPIFORS_MOVER_LOG"))
+        if (kMoverLog)
         {
             const unreal::Vec3 at = vec_of(prop(pawn, "Location"));
             std::fprintf(stderr, "mover: %s at (%.0f,%.0f,%.0f) bumps %s\n", rt.describe(Value::object(pawn)).c_str(), at[0], at[1],

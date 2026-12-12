@@ -32,8 +32,6 @@ public:
     float draw(FontId f, float size, float x, float y, std::string_view s, SDL_FColor color, float tracking = 0);
     float width(FontId f, float size, std::string_view s, float tracking = 0);
     float line_height(FontId f, float size);
-    // Height of capital letters, for centring caps in buttons.
-    float cap_height(FontId f, float size);
 
     // Breaks text into lines no wider than `max_w` (at spaces; "\n" forces a break).
     std::vector<std::string> wrap(FontId f, float size, std::string_view s, float max_w);

@@ -18,6 +18,9 @@
 namespace lapifors::vm {
 
 namespace {
+// Debug logs, switched on by environment variables (read once: some are
+// asked many times a tick).
+const bool kInputLog = std::getenv("LAPIFORS_INPUT_LOG") != nullptr;
 
 std::string trim(std::string_view s) {
     while (!s.empty() && s.front() == ' ') s.remove_prefix(1);
@@ -722,7 +725,7 @@ void GameEngine::key_event(int key, int action, float delta) {
     if (gui_.key_event(key, action, delta)) return;
     if (quick_save_key(key, action)) return;
     const bool menu_was_open = gui_.active();
-    if (std::getenv("LAPIFORS_INPUT_LOG")) std::fprintf(stderr, "input: key %d action %d past menus\n", key, action);
+    if (kInputLog) std::fprintf(stderr, "input: key %d action %d past menus\n", key, action);
     if (!master_ || !viewport_) return;
     if (Function* fn = rt_.find_function(master_, intern("Process_KeyEvent"))) {
         for (const char* list : {"LocalInteractions", "GlobalInteractions"}) {
@@ -830,7 +833,7 @@ void GameEngine::bound_key(int key, int action) {
     Object* controller = viewport_ ? rt_.prop(viewport_, "Actor").o : nullptr;
     if (!controller) return;
     const std::string binding = key_binding(key);
-    if (std::getenv("LAPIFORS_INPUT_LOG"))
+    if (kInputLog)
         std::fprintf(stderr, "input: key %d action %d -> '%s'\n", key, action, binding.c_str());
     if (binding.empty()) return;
     if (action == 1 && std::find(held_keys_.begin(), held_keys_.end(), key) == held_keys_.end())
@@ -884,7 +887,7 @@ void GameEngine::bound_axis(int key, float delta) {
             }
             *v = Value::flt(v->as_float() + delta * speed * invert);
         }
-        if (std::getenv("LAPIFORS_INPUT_LOG"))
+        if (kInputLog)
             std::fprintf(stderr, "input: axis key %d delta %g: %s -> %g\n", key, delta, command.c_str(), v->as_float());
     }
 }
@@ -905,7 +908,7 @@ void GameEngine::apply_held_axes() {
             }
             Value* v = input_property(rt_, controller, axis);
             if (v) *v = Value::flt(v->as_float() + speed * invert);
-            if (std::getenv("LAPIFORS_INPUT_LOG"))
+            if (kInputLog)
                 std::fprintf(stderr, "input: %s %s = %g\n", rt_.describe(Value::object(controller)).c_str(),
                              axis.c_str(), v ? v->as_float() : -1.0);
         }

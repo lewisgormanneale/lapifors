@@ -42,20 +42,19 @@ EnhancedOptions::EnhancedOptions(Runtime& rt) : rt_(rt) {
     rows_ = {
         {"FrameRateLimit", "Frame Rate", "How many frames a second are drawn. The game itself always runs at 60, as the original did.",
          Row::Combo, {{"60 (original)", 60}, {"75", 75}, {"90", 90}, {"120", 120}, {"144", 144}, {"165", 165}, {"240", 240}, {"Unlimited", 0}},
-         0, 0, 2},
-        {"VSync", "Vertical Sync", "Wait for the screen before showing a frame (as the original did).", Row::Check, {}, 0, 1, 3},
-        {"FieldOfView", "Field of View", "How wide the view is outside cutscenes. 90 is the game's own.", Row::Slider, {}, 80, 120, 6},
+         0, 0, 2, "Tab_OptionsAdvanced"},
+        {"VSync", "Vertical Sync", "Wait for the screen before showing a frame (as the original did).", Row::Check, {}, 0, 1, 3, "Tab_OptionsAdvanced"},
+        {"FieldOfView", "Field of View", "How wide the view is outside cutscenes. 90 is the game's own.", Row::Slider, {}, 80, 120, 6, "Tab_OptionsAdvanced"},
         {"Anisotropy", "Texture Filtering", "Sharper textures on floors and walls seen at an angle.", Row::Combo,
-         {{"Original", 1}, {"2x Anisotropic", 2}, {"4x Anisotropic", 4}, {"8x Anisotropic", 8}, {"16x Anisotropic", 16}}, 0, 0, 7},
+         {{"Original", 1}, {"2x Anisotropic", 2}, {"4x Anisotropic", 4}, {"8x Anisotropic", 8}, {"16x Anisotropic", 16}}, 0, 0, 7, "Tab_OptionsAdvanced"},
         {"AntiAliasing", "Anti-aliasing", "Smooths jagged edges. Higher settings cost more GPU time.", Row::Combo,
-         {{"Off (original)", 1}, {"2x MSAA", 2}, {"4x MSAA", 4}, {"8x MSAA", 8}}, 0, 0, 9},
+         {{"Off (original)", 1}, {"2x MSAA", 2}, {"4x MSAA", 4}, {"8x MSAA", 8}}, 0, 0, 9, "Tab_OptionsAdvanced"},
         {"Controller", "", "Play with a game controller: the left stick moves, the right stick looks, A jumps, the right trigger casts, B uses, Y opens the map and Start the menu.",
-         Row::Check, {}, 0, 1, 11},
+         Row::Check, {}, 0, 1, 11, "Tab_OptionsAdvanced"},
         {"SpellCursor", "Spell Cursor", "The spell cursor turns from yellow to orange when it reaches something in range. Blue is easier to tell apart with red-green colour blindness.",
-         Row::Combo, {{"Original", 0}, {"Colour-blind (blue)", 1}}, 0, 0, 10},
+         Row::Combo, {{"Original", 0}, {"Colour-blind (blue)", 1}}, 0, 0, 10, "Tab_OptionsAdvanced"},
     };
     for (Row& row : rows_) {
-        row.tab = "Tab_OptionsAdvanced";
         if (row.key == "Controller") {
             row.caption = rt_.localize("All", "optionsmenu_17", "HPMenu");  // "Enable Joystick": the game's own, unused, label
             if (row.caption.empty() || row.caption.find('?') == 0) row.caption = "Enable Joystick";

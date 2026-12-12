@@ -22,12 +22,6 @@ namespace {
 
 using Vec3 = unreal::Vec3;
 
-Vec3 vec_of(const Value& v) {
-    Vec3 out{};
-    for (std::size_t i = 0; i < 3 && i < v.elems.size(); ++i) out[i] = v.elems[i].as_float();
-    return out;
-}
-
 // A brush's FScale (Scale, SheerRate, SheerAxis): its Scale, 1 where unset.
 Vec3 brush_scale(const Value& s) {
     Vec3 out{1, 1, 1};

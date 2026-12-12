@@ -689,13 +689,4 @@ void DevMenu::draw(CanvasSystem& canvas, Object* canvas_object, DrawList& out) {
     fill(mouse_x_, mouse_y_, 6, 2, kText);
 }
 
-std::string DevMenu::describe() {
-    std::string s;
-    const auto list = items();
-    for (std::size_t i = 0; i < list.size(); ++i)
-        s += std::string(static_cast<int>(i) == selected_ ? "> " : "  ") + list[i].label +
-             (list[i].value.empty() ? "" : "  [" + list[i].value + "]") + "\n";
-    return s;
-}
-
 }  // namespace lapifors::vm
